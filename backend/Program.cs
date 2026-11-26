@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Hive;
+using Hive.Documents.Office;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.FileProviders;
 using static Hive.J;
@@ -327,6 +328,7 @@ async Task Run()
     _ = shell.ReadInput(app.Lifetime.StopApplication, (method, body) => method switch
     {
         "about-info" => development ? developmentBuild.Value : Updates.DesktopBuildInfo(project, dist, false),
+        "office.open-repository" => OpenRepositoryOffice(body),
         _ when method.StartsWith("office.", StringComparison.Ordinal) => office.Native(method, body, app.Lifetime.ApplicationStopping),
         _ when method.StartsWith("update-", StringComparison.Ordinal) => updates.Handle(method, body),
         _ => native.Handle(method, body),
@@ -334,6 +336,12 @@ async Task Run()
     await app.WaitForShutdownAsync();
     await shell.Drain();
     await updates.Drain();
+}
+Task<JsonNode> OpenRepositoryOffice(JsonNode body)
+{
+    var id = body.S("workspaceId");
+    Require(id.Length > 0, "Office 文件缺少写作空间。");
+    return office.OpenRepository(spaces.Capture(id).Root, body.S("path"), app.Lifetime.ApplicationStopping);
 }
 int Fail(Exception error)
 {

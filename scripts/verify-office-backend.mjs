@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
-  copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile,
+  copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const work = path.resolve(process.env.HIVE_BUILD_WORK_DIR || path.join(project, '..', '.work', '020-office-experiment'));
+const work = path.resolve(process.env.HIVE_BUILD_WORK_DIR || path.join(project, '..', '.work', '021-office-ribbon-theme'));
 const runtime = path.resolve(process.env.HIVE_OFFICE_RUNTIME || path.join(work, 'third-party', 'onlyoffice-9.1.0-runtime'));
 const executable = path.resolve(process.env.HIVE_VERIFY_BACKEND || path.join(work, 'dotnet', 'bin', 'Hive.Backend', 'debug', 'Hive.Backend.exe'));
 const converter = path.join(runtime, 'converter', 'x2t.exe');
@@ -89,6 +89,7 @@ async function request(url, options = {}, status = 200, code = null) {
 }
 const get = async session => (await request(endpoint(session))).json();
 const open = file => rpc('office.open', { path: file });
+const json = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const editor = async session => Buffer.from(await (await request(endpoint(session, '/editor'))).arrayBuffer());
 const upload = bytes => ({ headers: { 'content-type': 'application/octet-stream' }, body: bytes });
 const stage = async (session, bytes, revision = session.revision, status = 200, code = null) =>
@@ -131,7 +132,7 @@ async function withRealFileLock(file, action) {
     lines.close();
   }
 }
-async function addRelationship(file, target, mode) {
+async function addRelationship(file, target, mode, type = 'image') {
   await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName System.IO.Compression
@@ -148,7 +149,7 @@ async function addRelationship(file, target, mode) {
       } else {
         $relationship = $xml.CreateElement('Relationship', $xml.DocumentElement.NamespaceURI)
         $relationship.SetAttribute('Id', 'rIdHiveOfficeVerification')
-        $relationship.SetAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image')
+        $relationship.SetAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + $env:HIVE_VERIFY_RELATIONSHIP_TYPE)
         $relationship.SetAttribute('Target', $env:HIVE_VERIFY_RELATIONSHIP_TARGET)
         $relationship.SetAttribute('TargetMode', $env:HIVE_VERIFY_RELATIONSHIP_MODE)
       }
@@ -158,7 +159,8 @@ async function addRelationship(file, target, mode) {
     } finally { $archive.Dispose() }
   `], {
     windowsHide: true,
-    env: { ...process.env, HIVE_VERIFY_RELATIONSHIP_FILE: file, HIVE_VERIFY_RELATIONSHIP_TARGET: target, HIVE_VERIFY_RELATIONSHIP_MODE: mode },
+    env: { ...process.env, HIVE_VERIFY_RELATIONSHIP_FILE: file, HIVE_VERIFY_RELATIONSHIP_TARGET: target,
+      HIVE_VERIFY_RELATIONSHIP_MODE: mode, HIVE_VERIFY_RELATIONSHIP_TYPE: type },
   });
 }
 async function snapshots(target) {
@@ -200,6 +202,69 @@ try {
   });
   const wordPath = await reset('word');
   const cellPath = await reset('cell');
+  await verify('仓库索引可见三种格式，Markdown /file 仍只处理文本', async () => {
+    const note = 'note.md';
+    const text = '正文 Markdown\n';
+    const mdFile = path.join(documents, note);
+    await writeFile(mdFile, text, 'utf8');
+    const legacyWord = await reset('word', 'legacy.DOC');
+    const legacyCell = await reset('cell', 'legacy.XLS');
+    const ignored = await reset('word', 'ignored.docm');
+    const tree = await (await request('/api/tree?refresh=1')).json();
+    const names = new Set(tree.entries.map(entry => entry.path));
+    for (const file of [mdFile, wordPath, cellPath, legacyWord, legacyCell]) assert.ok(names.has(path.basename(file)));
+    assert.equal(names.has(path.basename(ignored)), false);
+    assert.equal((await (await request('/api/file?path=' + note)).json()).text, text);
+    for (const file of [wordPath, cellPath, legacyWord, legacyCell]) {
+      const name = path.basename(file);
+      const before = await fileHash(file);
+      const read = await (await request('/api/file?path=' + encodeURIComponent(name), {}, 400)).json();
+      const write = await (await request('/api/file', json('POST', { path: name, text }), 400)).json();
+      assert.match(read.error, /只处理 \.md/);
+      assert.match(write.error, /只处理 \.md/);
+      assert.equal(await fileHash(file), before);
+    }
+    return { indexed: [...names] };
+  });
+  await verify('私有 Office 仓库打开拒绝逃逸、联接和过期写作空间', async () => {
+    let workspace = await (await request('/api/workspace')).json();
+    const startingWorkspace = workspace;
+    const wordName = path.basename(wordPath);
+    const fromRepository = (name, id = workspace.id, ok = true) =>
+      rpc('office.open-repository', { path: name, workspaceId: id }, ok);
+    assert.equal(workspace.root, documents);
+    for (const [file, signature] of [[wordPath, 'DOCY'], [cellPath, 'XLSY']]) {
+      const session = await fromRepository(path.basename(file));
+      assert.equal((await editor(session)).subarray(0, 4).toString(), signature);
+      await close(session);
+    }
+    assert.match(await fromRepository('note.md', workspace.id, false), /请选择/);
+    assert.match(await fromRepository(wordName, '', false), /缺少写作空间/);
+    const outside = path.join(run, 'outside-repository');
+    await mkdir(outside);
+    const outsideFile = path.join(outside, wordName);
+    await copyFile(wordPath, outsideFile);
+    for (const invalid of [outsideFile, '../outside-repository/' + wordName])
+      assert.match(await fromRepository(invalid, workspace.id, false), /文件名称无效/);
+    const junction = path.join(documents, 'linked-folder');
+    await symlink(outside, junction, 'junction');
+    try { assert.match(await fromRepository('linked-folder/' + wordName, workspace.id, false), /不跟随符号链接或目录联接/); }
+    finally { await unlink(junction); }
+    workspace = await (await request('/api/workspace/repositories', json('POST', {
+      action: 'add', root: outside, revision: workspace.revision,
+    }))).json();
+    workspace = await (await request('/api/workspace', json('POST', {
+      root: outside, autoSave: workspace.autoSave, revision: workspace.revision,
+    }))).json();
+    assert.notEqual(workspace.id, startingWorkspace.id);
+    assert.match(await fromRepository(wordName, startingWorkspace.id, false), /写作空间已在其他窗口切换/);
+    await close(await fromRepository(wordName));
+    workspace = await (await request('/api/workspace', json('POST', {
+      root: startingWorkspace.root, autoSave: startingWorkspace.autoSave, revision: workspace.revision,
+    }))).json();
+    assert.equal(workspace.id, startingWorkspace.id);
+    return { restoredWorkspace: workspace.id, original: await fileHash(wordPath), outside: await fileHash(outsideFile) };
+  });
   let word, cell, wordBinary, cellBinary;
   await verify('Windows x2t 打开 DOCX/XLSX 与二进制流', async () => {
     word = await open(wordPath);
@@ -218,6 +283,17 @@ try {
       word: { bytes: wordBinary.length, header: wordBinary.subarray(0, 20).toString('latin1').split(';').slice(0, 3) },
       cell: { bytes: cellBinary.length, header: cellBinary.subarray(0, 20).toString('latin1').split(';').slice(0, 3) },
     };
+  });
+  await verify('Word 和 Excel 拒绝另一格式的文件及编辑器二进制', async () => {
+    for (const [kind, name] of [['word', 'word-misnamed.xlsx'], ['cell', 'excel-misnamed.docx']]) {
+      const file = await reset(kind, name);
+      assert.match(await rpc('office.open', { path: file }, false), /文件内容无效/);
+      assert.equal(await fileHash(file), result.inputs[kind].sha256);
+    }
+    await stage(word, cellBinary, word.revision, 422, 'OFFICE_INVALID_EDITOR');
+    await stage(cell, wordBinary, cell.revision, 422, 'OFFICE_INVALID_EDITOR');
+    assert.deepEqual(await get(word), word);
+    assert.deepEqual(await get(cell), cell);
   });
   await verify('来源、会话和媒体隔离', async () => {
     await request(endpoint(word), { headers: { origin: 'https://example.invalid' } }, 403);
@@ -258,16 +334,27 @@ try {
     assert.deepEqual(await get(word), word);
   });
   await verify('拒绝外部资源和逃出 Office 包根的引用', async () => {
-    for (const [name, target, mode] of [
-      ['external.docx', 'https://example.invalid/image.png', 'External'],
-      ['outside-package.docx', '%2E%2E/needle-image.png', 'Internal'],
-      ['nested-outside-package.docx', '%252e%252e/needle-image.png', 'Internal'],
+    for (const [kind, name, type, target, mode, diagnostic] of [
+      ['word', 'external.docx', 'image', 'https://example.invalid/image.png', 'External', /链接图片/],
+      ['word', 'external-template.docx', 'attachedTemplate', 'file:///C:/hive-private-template.dotx', 'External', /外部模板/],
+      ['cell', 'external-workbook.xlsx', 'externalLinkPath', 'file:///C:/hive-private-workbook.xlsx', 'External', /外部工作簿/],
+      ['word', 'outside-package.docx', 'image', '%2E%2E/needle-image.png', 'Internal', /越出文件包的关系/],
+      ['word', 'nested-outside-package.docx', 'image', '%252e%252e/needle-image.png', 'Internal', /越出文件包的关系/],
     ]) {
-      const invalid = await reset('word', name);
-      await addRelationship(invalid, target, mode);
+      const invalid = await reset(kind, name);
+      await addRelationship(invalid, target, mode, type);
       const disk = await fileHash(invalid);
-      assert.match(await rpc('office.open', { path: invalid }, false), /外部资源引用/);
+      const error = await rpc('office.open', { path: invalid }, false);
+      assert.match(error, diagnostic);
+      assert.match(error, /包内来源 _rels\/\.rels/);
+      assert.doesNotMatch(error, /hive-private|example\.invalid|needle-image/);
       assert.equal(await fileHash(invalid), disk);
+    }
+    const hyperlinks = await reset('word', 'ordinary-hyperlinks.docx');
+    for (const target of ['https://example.invalid/report', 'http://example.invalid/path', 'mailto:author@example.invalid']) {
+      const linked = await reset('word', path.basename(hyperlinks));
+      await addRelationship(linked, target, 'External', 'hyperlink');
+      await close(await open(linked));
     }
   });
   await verify('拒绝包内关系缺失的嵌入图片', async () => {

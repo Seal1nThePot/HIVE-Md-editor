@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using static Hive.J;
-using static Hive.OfficeFiles;
+using static Hive.Documents.Office.OfficeStorage;
 
-namespace Hive;
+namespace Hive.Documents.Office;
 
 sealed class OfficeBackups(string root)
 {

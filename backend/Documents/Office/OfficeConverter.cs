@@ -5,7 +5,7 @@ using System.Text;
 using System.Xml.Linq;
 using static Hive.J;
 
-namespace Hive;
+namespace Hive.Documents.Office;
 
 sealed class OfficeConverter(string? root)
 {
@@ -22,9 +22,9 @@ sealed class OfficeConverter(string? root)
     public async Task Run(string source, string output, int? from, int? to, string working, CancellationToken cancel)
     {
         if (!Available) throw new ApiException("本地 Office 编辑引擎不可用。", 503, "OFFICE_ENGINE_UNAVAILABLE");
-        OfficeFiles.ValidateUnder(root!, Executable);
-        if (Directory.Exists(FontRoot)) OfficeFiles.ValidateUnder(root!, FontRoot);
-        if (Directory.Exists(ThemeRoot)) OfficeFiles.ValidateUnder(root!, ThemeRoot);
+        OfficeStorage.ValidateUnder(root!, Executable);
+        if (Directory.Exists(FontRoot)) OfficeStorage.ValidateUnder(root!, FontRoot);
+        if (Directory.Exists(ThemeRoot)) OfficeStorage.ValidateUnder(root!, ThemeRoot);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(Deadline);
         // x2t adds its own unpacked-document directories below this one.
@@ -39,7 +39,7 @@ sealed class OfficeConverter(string? root)
             Directory.CreateDirectory(job);
             var config = Path.Combine(job, "task.xml");
             var allFonts = Path.Combine(FontRoot, "AllFonts.js");
-            if (File.Exists(allFonts)) OfficeFiles.ValidateUnder(root!, allFonts);
+            if (File.Exists(allFonts)) OfficeStorage.ValidateUnder(root!, allFonts);
             var xml = new XDocument(new XElement("TaskQueueDataConvert",
                 new XElement("m_sKey", "hive_office"),
                 new XElement("m_sFileFrom", source),
@@ -90,7 +90,7 @@ sealed class OfficeConverter(string? root)
             }
             if (process.ExitCode != 0 || !File.Exists(output) || new FileInfo(output).Length == 0)
                 throw new ApiException($"Office 文件转换失败（x2t：{process.ExitCode}）。", 422, "OFFICE_CONVERSION_FAILED");
-            OfficeFiles.ValidateUnder(working, output);
+            OfficeStorage.ValidateUnder(working, output);
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
@@ -99,7 +99,7 @@ sealed class OfficeConverter(string? root)
         finally
         {
             if (entered) slots.Release();
-            OfficeFiles.RemoveDirectory(job);
+            OfficeStorage.RemoveDirectory(job);
         }
     }
 

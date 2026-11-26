@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using static Hive.J;
+using Hive.Documents.Office;
 
 namespace Hive;
 
@@ -43,7 +44,7 @@ public sealed class Explorer(Repository repository, ShellBridge shell)
             var action = b.S("action");
             if (action == "create") { var p = PrepareCreate(b); var dest = repository.Files.Resolve(p.S("path"), true); Require(!Exists(dest), "同名文件已存在，已阻止覆盖。", 409); if (p.S("type") == "folder") FileSystemIdentity.NewDirectory(dest); else { await using var stream = new FileStream(dest, FileMode.CreateNew); } return N(new { path = p.S("path"), type = p.S("type") }); }
             if (action == "restore") { var record = (await Snapshot(b.S("id"), false)).Item; Require(!record.B("missing"), "文稿内容已不在回收站中。", 404); var path = record.S("path"); Parent(J.Parent(path)); var source = Path.Combine(Trash, b.S("id")); WalkPlain(source); await Relocate("@trash/" + b.S("id"), path, source, repository.Files.Resolve(path, true)); File.Delete(Path.Combine(Trash, b.S("id") + ".json")); return N(new { path, type = record.S("type") }); }
-            var relative = b.S("path"); var target = repository.Files.Resolve(relative, true); if (!Exists(target)) throw new FileNotFoundException(); var folder = Directory.Exists(target); Require(folder || File.Exists(target) && Document(relative), "仅处理 Markdown 和图片文件。"); var type = folder ? "folder" : "file";
+            var relative = b.S("path"); var target = repository.Files.Resolve(relative, true); if (!Exists(target)) throw new FileNotFoundException(); var folder = Directory.Exists(target); Require(folder || File.Exists(target) && (Document(relative) || action == "reveal" && OfficeFormats.Supports(relative)), "此操作仅处理 Markdown 和图片文件。"); var type = folder ? "folder" : "file";
             if (action == "reveal") { await shell.Call("reveal-file", target); return N(new { ok = true }); }
             WalkPlain(target);
             if (action == "trash") { TrashRoot(); var id = Id(); var record = N(new { id, path = relative, type, deletedAt = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") }); var manifest = Path.Combine(Trash, id + ".json"); await Write(manifest, record); try { await Relocate(relative, "@trash/" + id, target, Path.Combine(Trash, id)); } catch { File.Delete(manifest); throw; } return record; }

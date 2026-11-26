@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Hive.J;
-using static Hive.OfficeFiles;
+using static Hive.Documents.Office.OfficeStorage;
 
-namespace Hive;
+namespace Hive.Documents.Office;
 
 static class OfficeMedia
 {

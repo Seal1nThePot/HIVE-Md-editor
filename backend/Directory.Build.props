@@ -1,5 +1,5 @@
 <Project>
   <PropertyGroup>
-    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\.work\020-office-experiment\dotnet</ArtifactsPath>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\.work\021-office-ribbon-theme\dotnet</ArtifactsPath>
   </PropertyGroup>
 </Project>

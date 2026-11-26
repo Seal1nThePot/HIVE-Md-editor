@@ -62,7 +62,7 @@ export function installOfficeProtocol(protocol, runtime) {
       if (entry.test(pathname)) {
         const original = await readFile(target, 'utf8');
         const html = original
-          .replace(/<head([^>]*)>/i, '$&<script src="/app/native.js"></script>')
+          .replace(/<head([^>]*)>/i, '$&<link rel="stylesheet" href="/app/chrome.css"><script src="/app/appearance.js"></script><script src="/app/native.js"></script>')
           .replace(/\+function registerServiceWorker\(\)\{[^\r\n]+\}\(\);/, '');
         if (html === original) throw new Error('ONLYOFFICE entry has no head');
         return new Response(request.method === 'HEAD' ? null : html, { headers });

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { localDocumentError } from '../files/writeDocument';
 import {
   officeChannel, officeOrigin, officeSessionPath, requireOfficeResponse, requiresModernFormat, type OfficeSession,
 } from './officeSession';
+import { readOfficeTheme, type OfficeTheme, type OfficeViewMode } from './officeTheme';
 import './office.css';
 
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
 
 type Snapshot = { binary: ArrayBuffer; generation: number };
 type State = { generation: number; composing: boolean };
@@ -13,16 +15,21 @@ type Pending<T> = {
   resolve: (value: T) => void;
   reject: (error: Error) => void;
 };
+type Appearance = { mode: OfficeViewMode; palette: OfficeTheme };
 type ActiveOffice = {
   session: OfficeSession;
+  bridgeId: string;
   generation: number;
   dirty: boolean;
   ready: boolean;
   composing: boolean;
   loading: AbortController;
+  appearance: Appearance | null;
+  pendingAppearance: (Appearance & { id: string; revision: number; timer: number }) | null;
+  appearanceRevision: number;
 };
 
-export function useOffice() {
+export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
   const active = useRef<ActiveOffice | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const operation = useRef<Promise<boolean> | null>(null);
@@ -33,18 +40,41 @@ export function useOffice() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const publish = () => setDocument(active.current && { ...active.current });
-  const post = (type: string, data: object = {}, transfers: Transferable[] = []) =>
-    frame.current?.contentWindow?.postMessage({ channel: officeChannel, type, ...data }, officeOrigin, transfers);
+  const post = (type: string, data: object = {}, transfers: Transferable[] = []) => {
+    if (!active.current) return;
+    frame.current?.contentWindow?.postMessage({ channel: officeChannel, session: active.current.bridgeId, type, ...data }, officeOrigin, transfers);
+  };
 
-  async function open() {
-    if (active.current || operation.current || !window.hiveDesktop?.openOffice) return;
-    await run(async () => {
-      const session = await window.hiveDesktop!.openOffice!();
-      if (!session) return false;
-      active.current = { session, generation: 0, dirty: false, ready: false, composing: false, loading: new AbortController() };
-      setStatus('正在载入编辑器…');
-      publish();
-      return true;
+  async function open(path?: string, workspaceId?: string) {
+    if (operation.current || !window.hiveDesktop?.openOffice) return false;
+    return run(async () => {
+      const prior = active.current;
+      const element = frame.current;
+      if (prior?.composing) throw new Error('请先完成当前输入，再打开另一份 Office 文档。');
+      if (element) element.inert = true;
+      try {
+        // A second selection can refer to the same target (including after
+        // Save As). Publish the prior edits before converting the candidate.
+        if (prior && !await prepareOwner(prior)) return false;
+        const session = await window.hiveDesktop!.openOffice!(path, workspaceId);
+        if (!session) return false;
+        if (prior) {
+          try { await releaseOwner(prior); }
+          catch (failure) {
+            await fetch(officeSessionPath(session) + '?revision=0', { method: 'DELETE' }).catch(() => {});
+            throw failure;
+          }
+        }
+        active.current = {
+          session, bridgeId: crypto.randomUUID(), generation: 0, dirty: false, ready: false, composing: false,
+          loading: new AbortController(), appearance: null, pendingAppearance: null, appearanceRevision: 0,
+        };
+        setStatus('正在载入编辑器…');
+        publish();
+        return true;
+      } finally {
+        if (element) element.inert = false;
+      }
     });
   }
 
@@ -77,7 +107,9 @@ export function useOffice() {
     }));
     if (active.current !== owner) return;
     const { name, kind, format } = owner.session;
-    post('open', { name, kind, format, binary, media }, [binary, ...media.map(file => file.binary)]);
+    const palette = readOfficeTheme(window.document.documentElement);
+    if (palette) owner.appearance = { mode: 'original', palette };
+    post('open', { name, kind, format, binary, media, palette }, [binary, ...media.map(file => file.binary)]);
   }
 
   async function serialize(fromEditor: boolean) {
@@ -156,6 +188,7 @@ export function useOffice() {
         })).then(response => response.json() as Promise<OfficeSession>);
       if (!result) return false;
       owner.session = result;
+      if (usePicker) onSavedAs?.();
       saved = owner.generation === generation;
       if (saved) owner.dirty = false;
       setStatus(saved ? '已保存' : '文档有新的修改');
@@ -171,22 +204,33 @@ export function useOffice() {
     return owner ? run(() => write(owner, saveAs, fromEditor)) : Promise.resolve(true);
   }
 
+  async function prepareOwner(owner: ActiveOffice) {
+    await refreshState(owner);
+    if (owner.composing) throw new Error('请先完成当前 Office 输入。');
+    return !owner.dirty || await write(owner);
+  }
+
+  async function releaseOwner(owner: ActiveOffice) {
+    if (owner.dirty) throw new Error('当前 Office 文档仍有未保存的修改。');
+    await requireOfficeResponse(await fetch(officeSessionPath(owner.session) + '?revision=' + owner.session.revision, { method: 'DELETE' }));
+    owner.loading.abort();
+    if (owner.pendingAppearance) window.clearTimeout(owner.pendingAppearance.timer);
+    active.current = null;
+    setStatus('');
+    publish();
+  }
+
   function close() {
     const owner = active.current;
-    if (!owner || operation.current) return;
-    void run(async () => {
+    if (!owner) return Promise.resolve(true);
+    if (operation.current) return Promise.resolve(false);
+    return run(async () => {
       const element = frame.current;
       if (owner.composing) throw new Error('请先完成当前输入，再关闭 Office 文档。');
       if (element) element.inert = true;
       try {
-        await refreshState(owner);
-        if (owner.composing) throw new Error('请先完成当前输入，再关闭 Office 文档。');
-        if (owner.dirty && !await write(owner)) return false;
-        await requireOfficeResponse(await fetch(officeSessionPath(owner.session) + '?revision=' + owner.session.revision, { method: 'DELETE' }));
-        owner.loading.abort();
-        active.current = null;
-        setStatus('');
-        publish();
+        if (!await prepareOwner(owner)) return false;
+        await releaseOwner(owner);
         return true;
       } finally {
         if (element) element.inert = false;
@@ -203,22 +247,60 @@ export function useOffice() {
     return !owner.composing && (!owner.dirty || await save());
   }
 
+  function applyAppearance(owner: ActiveOffice, mode?: OfficeViewMode) {
+    if (!owner.ready) return;
+    const prior = owner.pendingAppearance ?? owner.appearance;
+    const palette = readOfficeTheme(window.document.documentElement);
+    if (!palette) return;
+    const appearance = { mode: mode ?? prior?.mode ?? 'original', palette };
+    if (prior && appearance.mode === prior.mode && JSON.stringify(palette) === JSON.stringify(prior.palette)) return;
+    if (owner.pendingAppearance) window.clearTimeout(owner.pendingAppearance.timer);
+    const revision = ++owner.appearanceRevision;
+    const requestId = crypto.randomUUID();
+    const timer = window.setTimeout(() => {
+      if (active.current === owner && owner.pendingAppearance?.id === requestId) {
+        owner.pendingAppearance = null;
+        setError('Office 没有确认显示设置。');
+      }
+    }, 4000);
+    owner.pendingAppearance = { ...appearance, id: requestId, revision, timer };
+    post('appearance', { requestId, revision, appearance });
+  }
+
+  function setViewMode(mode: OfficeViewMode) {
+    const owner = active.current;
+    if (owner?.ready && !owner.composing && !operation.current &&
+      (mode === 'original' || mode === 'styled')) applyAppearance(owner, mode);
+  }
+
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       const owner = active.current;
       const data = event.data;
-      if (!owner || event.origin !== officeOrigin || event.source !== frame.current?.contentWindow || data?.channel !== officeChannel) return;
+      if (!owner || event.origin !== officeOrigin || event.source !== frame.current?.contentWindow ||
+        data?.channel !== officeChannel || data.session !== owner.bridgeId) return;
       if (data.type === 'frame-ready') void load(owner).catch(failure => {
         if (active.current === owner && !owner.loading.signal.aborted) setError(message(failure));
       });
-      if (data.type === 'document-ready') { owner.ready = true; setStatus(''); publish(); }
+      if (data.type === 'document-ready') { owner.ready = true; setStatus(''); applyAppearance(owner); publish(); }
+      if (data.type === 'focus' && owner.ready) onFocus?.();
       if (data.type === 'changed' && Number.isSafeInteger(data.generation)) markChanged(owner, data.generation);
+      if (data.type === 'appearance-result') {
+        const pending = owner.pendingAppearance;
+        if (!pending || pending.id !== data.requestId) return;
+        window.clearTimeout(pending.timer);
+        owner.pendingAppearance = null;
+        if (data.ok === true && data.revision === pending.revision && data.mode === pending.mode) {
+          owner.appearance = { mode: pending.mode, palette: pending.palette };
+          publish();
+        } else setError(typeof data.message === 'string' ? data.message : 'Office 未能应用显示设置。');
+      }
       if (data.type === 'document-state-result' && Number.isSafeInteger(data.generation) && stateRequest.current?.id === data.requestId) {
         const pending = stateRequest.current;
         stateRequest.current = null;
         pending?.resolve({ generation: data.generation, composing: data.composing === true });
       }
-      if (data.type === 'composing') owner.composing = data.active === true;
+      if (data.type === 'composing') { owner.composing = data.active === true; publish(); }
       if (data.type === 'save-requested' && owner.ready) void save(data.saveAs === true, true);
       if (data.type === 'error' && typeof data.message === 'string') setError(data.message);
       if ((data.type === 'serialized' || data.type === 'serialization-error') && serialization.current?.id === data.requestId) {
@@ -235,19 +317,28 @@ export function useOffice() {
     return () => window.removeEventListener('message', receive);
   });
 
-  const panel = document && <section className="office-panel" aria-label="Office 编辑器">
-    <div className="office-toolbar">
-      <strong title={document.session.name}>{document.session.name}{document.dirty ? ' •' : ''}</strong>
-      <span role="status">{busy ? '正在处理…' : status}</span>
-      <button type="button" onClick={() => void save()} disabled={busy || !document.ready || !document.dirty || requiresModernFormat(document.session)}>保存 Office</button>
-      <button type="button" onClick={() => void save(true)} disabled={busy || !document.ready}>另存为</button>
-      <button type="button" onClick={close} disabled={busy}>关闭 Office</button>
-    </div>
+  useEffect(() => {
+    const root = window.document.documentElement;
+    const observer = new MutationObserver(() => {
+      const owner = active.current;
+      if (owner) applyAppearance(owner);
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['style', 'class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  const surface = document && <section className="office-panel" aria-label="Office 编辑器">
+    {!document.ready && !error && <span className="office-loading" role="status">{status}</span>}
     {error && <p className="office-error" role="alert">{error}</p>}
     <iframe key={document.session.sessionId} ref={frame} title="ONLYOFFICE" sandbox="allow-scripts allow-same-origin"
-      src={officeOrigin + '/app/frame.html?parent=' + encodeURIComponent(window.location.origin)} />
+      src={officeOrigin + '/app/frame.html?' + new URLSearchParams({ parent: window.location.origin, session: document.bridgeId })} />
   </section>;
 
-  return { open, save, panel, prepareExit, active: !!document, dirty: !!document?.dirty,
-    canSave: !!document?.ready && !!document.dirty && !busy, busy, openError: !document ? error : '' };
+  return {
+    open, save, saveAs: () => save(true), close, surface, prepareExit,
+    setViewMode, viewMode: document?.appearance?.mode ?? 'original',
+    active: !!document, session: document?.session ?? null, ready: !!document?.ready, dirty: !!document?.dirty, status,
+    canSave: !!document?.ready && !!document.dirty && !busy && !document.composing,
+    busy, composing: !!document?.composing, openError: !document ? error : '',
+  };
 }

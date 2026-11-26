@@ -13,6 +13,7 @@ let serializedGeneration = -1;
 let exportHeader;
 let exportSize;
 let composing = false;
+const appearance = window.hiveOfficeCreateAppearance(owner);
 
 window.RendererProcessVariable = {
   theme: { id: 'theme-white', type: 'light', system: 'light' }, localthemes: {}, rtl: false,
@@ -40,6 +41,8 @@ function changed() {
 window.addEventListener('error', event => { if (event.error?.stack) console.error(event.error.stack); });
 window.addEventListener('compositionstart', () => { composing = true; owner.composing(true); }, true);
 window.addEventListener('compositionend', () => { composing = false; owner.composing(false); }, true);
+window.addEventListener('pointerdown', () => { if (opened) owner.focus(); }, true);
+window.addEventListener('focusin', () => { if (opened) owner.focus(); }, true);
 
 window.AscDesktopEditor = {
   execCommand(command) {
@@ -54,12 +57,13 @@ window.AscDesktopEditor = {
   IsLocalFile() { return true; },
   IsLocalFileExist() { return false; },
   isSupportPlugins() { return false; },
+  isBlockchainSupport() { return false; },
   IsSupportMedia() { return false; },
   IsFilePrinting() { return false; },
   GetSupportedScaleValues() { return [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4]; },
   CheckNeedWheel() { return false; },
   CryptoMode() { return 0; },
-  CreateEditorApi(editor) { api = editor; },
+  CreateEditorApi(editor) { api = editor; appearance.bind(editor); },
   CheckUserId() { return 'hive-local'; },
   SetDocumentName() {},
   LocalFileGetSourcePath() { return owner.name; },
@@ -67,6 +71,12 @@ window.AscDesktopEditor = {
   GetFontsSprite() { return ''; },
   GetFontThumbnailHeight() { return 0; },
   GetSpellCheckLanguages() { return []; },
+  SpellCheck(command) {
+    // No desktop dictionaries are provisioned in the pinned local runtime.
+    // Complete the vendor's queue-clear handshake after disabling spellcheck.
+    if (command === 'clear' || command === '{"type":"clear"}')
+      queueMicrotask(() => window.asc_nativeOnSpellCheck?.('clear'));
+  },
   LocalFileGetOpenChangesCount() { return 0; },
   LocalFileGetSaved() { return saved; },
   LocalFileGetImageUrl(url) { return url; },
@@ -94,12 +104,40 @@ window.AscDesktopEditor = {
   },
   onDocumentModifiedChanged(modified) { if (modified === true) changed(); },
   LocalFileSaveChanges(_changes, _deleteIndex, count) { if (count > 0) changed(); },
-  LocalFileSave(options) { nativeSave = true; owner.save(typeof options === 'string' && options.includes('saveas=true')); },
+  // The SDK emits this notification before LocalFileSave supplies the requested
+  // format and save mode. Only LocalFileSave may initiate a disk write.
+  OnSave() {},
+  LocalFileSave(flags, password, _docInfo, fileType, extra) {
+    // DesktopOfflineAppDocumentStartSave sends the destination type separately
+    // from its 'saveas=true;' flag in both pinned Office editors.
+    const modernType = owner.kind === 'word' ? window.Asc?.c_oAscFileType?.DOCX : window.Asc?.c_oAscFileType?.XLSX;
+    let printing = false;
+    try { printing = typeof extra === 'string' && !!extra && JSON.parse(extra)?.isPrint === true; }
+    catch { printing = true; }
+    if ((flags !== '' && flags !== 'saveas=true;') ||
+      (fileType !== 0 && (flags !== 'saveas=true;' || fileType !== modernType)) || password || printing) {
+      owner.error(owner.kind === 'word' ? '本地只支持保存 Word 或另存为 DOCX。' : '本地只支持保存 Excel 或另存为 XLSX。');
+      queueMicrotask(() => window.DesktopOfflineAppDocumentEndSave?.(1));
+      return;
+    }
+    nativeSave = true;
+    owner.save(flags === 'saveas=true;');
+  },
   GetDropFiles() { return '[]'; },
   SetLocalRestrictions() {},
   OpenFilenameDialog() {},
   SetAdvancedOptions() {},
 };
+
+window.hiveOfficeVendorReady = function(state) {
+  const editor = api || window.Asc?.editor || window.editor;
+  if (!editor) throw new Error('Office 编辑器仍在加载。');
+  appearance.bind(editor);
+  if (owner.kind === 'word') editor.asc_setSpellCheck?.(false);
+  appearance.ready();
+  if (state?.palette) appearance.apply(state);
+};
+window.hiveOfficeAppearance = appearance.apply;
 
 window.hiveOfficeState = function() {
   if (opened && !composing) (api || window.Asc?.editor || window.editor)?.asc_closeCellEditor?.();

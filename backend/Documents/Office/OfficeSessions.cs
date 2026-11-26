@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using Hive.Documents.Common;
 using static Hive.J;
-using static Hive.OfficeFiles;
+using static Hive.Documents.Office.OfficeStorage;
 
-namespace Hive;
+namespace Hive.Documents.Office;
 
 sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
 {
@@ -51,6 +52,12 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
         _ => throw new ApiException("接口不存在。", 404)
     };
 
+    public Task<JsonNode> OpenRepository(string root, string relative, CancellationToken cancel)
+    {
+        Require(OfficeFormats.Supports(relative), "请选择 Word 或 Excel 文档。");
+        return Open(RepositoryDocumentPaths.Resolve(root, relative), cancel);
+    }
+
     static int Revision(JsonNode body)
     {
         Require((body as JsonObject)?["revision"].IsInt() == true, "Office 会话版本无效。");
@@ -67,7 +74,7 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
     async Task<JsonNode> Open(string input, CancellationToken cancel)
     {
         var target = DialogPath(input);
-        var format = OfficeFormat.For(target);
+        var format = OfficeFormats.For(target);
         if (!converter.Available) throw new ApiException("本地 Office 编辑引擎不可用。", 503, "OFFICE_ENGINE_UNAVAILABLE");
         if (!await capacity.WaitAsync(0, cancel)) throw new ApiException("打开的 Office 文档过多，请关闭几个文档后重试。", 429);
         var sessionId = RandomNumberGenerator.GetHexString(48, lowercase: true);
@@ -82,10 +89,10 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
             created = true;
             var source = Path.Combine(directory, "source." + format.Extension);
             var baseline = await Snapshot(target, source, cancel);
-            var hasInlinePictures = VerifyDocument(source, format);
+            var hasInlinePictures = format.VerifyDocument(source);
             var session = new Session(sessionId, directory, target, format, baseline);
             await converter.Run(source, session.Editor, null, null, directory, cancel);
-            VerifyEditor(session.Editor, format);
+            format.VerifyEditor(session.Editor);
             var media = OfficeMedia.List(session.Media, directory);
             if (hasInlinePictures && media.Names.Length == 0)
                 throw new ApiException("Office 转换没有读出文档图片，已保留原文件。", 422, "OFFICE_MISSING_IMAGE");
@@ -126,7 +133,7 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
         try
         {
             await Upload(request, temp, EditorLimit, cancel);
-            VerifyEditor(temp, session.Format);
+            session.Format.VerifyEditor(temp);
             cancel.ThrowIfCancellationRequested();
             File.Move(temp, session.Editor, overwrite: true);
             session.Revision = nextRevision;
@@ -140,7 +147,7 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
     {
         session.RequireRevision(revision);
         var target = destination ?? session.Target;
-        var format = OfficeFormat.For(target);
+        var format = OfficeFormats.For(target);
         if (format.Legacy || format.Kind != session.Format.Kind)
             throw new ApiException($"请另存为 .{session.Format.ModernExtension} 格式。", 409, "OFFICE_SAVE_AS_REQUIRED");
         if (destination == null && !session.Dirty) return session.State();
@@ -153,7 +160,7 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
         try
         {
             await converter.Export(session.Editor, converted, format.ConvertCode, session.Directory, cancel);
-            VerifyDocument(converted, format);
+            format.VerifyDocument(converted);
             var baseline = await HashDocument(converted, cancel);
             await publication.WaitAsync(cancel);
             try { await Publish(converted, target, destination == null ? session.Baseline : null, backups, cancel); }

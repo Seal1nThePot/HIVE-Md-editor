@@ -1,0 +1,133 @@
+/* The original Quick Access area is the only discoverable undo/redo control
+   in some 9.1 desktop layouts. The surrounding HIVE bar supplies the title. */
+html[data-hive-office-frame] #app-title #id-box-doc-name {
+  visibility: hidden !important;
+}
+
+html[data-hive-office-theme] :is(body, #viewport, #editor-container, #editor_sdk) {
+  background-color: var(--hive-office-workspace) !important;
+}
+
+html[data-hive-office-theme] :is(#app-title, #box-document-title, #header, .header, .toolbar-header,
+    #statusbar, .statusbar, #cell-editing-box, #formula-bar) {
+  --background-statusbar: var(--hive-office-header);
+  --background-pane: var(--hive-office-header);
+  --text-normal: var(--hive-office-panel-text);
+  --icon-normal: var(--hive-office-panel-text);
+  --border-divider: var(--hive-office-border);
+  background-color: var(--hive-office-header) !important;
+  color: var(--hive-office-panel-text) !important;
+  border-color: var(--hive-office-border) !important;
+}
+
+html[data-hive-office-theme] #title-doc-name {
+  color: var(--hive-office-panel-text) !important;
+}
+
+html[data-hive-office-theme] #cell-editing-box .ce-group-name {
+  background-color: var(--hive-office-header) !important;
+}
+
+html[data-hive-office-theme] #cell-editing-box :is(#ce-cell-name, #ce-cell-content) {
+  --background-fill-input: var(--hive-office-input);
+  --text-fill-input: var(--hive-office-input-text);
+  background-color: var(--hive-office-input) !important;
+  color: var(--hive-office-input-text) !important;
+  border-color: var(--hive-office-border) !important;
+}
+
+html[data-hive-office-theme] :is(#toolbar, .toolbar, .toolbar-group, .toolbar-panel) {
+  --background-toolbar: var(--hive-office-ribbon);
+  --background-toolbar-additional: var(--hive-office-ribbon);
+  --background-toolbar-tab: var(--hive-office-ribbon);
+  --toolbar-header-document: var(--hive-office-header);
+  --toolbar-header-spreadsheet: var(--hive-office-header);
+  --text-toolbar-header-on-background-document: var(--hive-office-panel-text);
+  --text-toolbar-header-on-background-spreadsheet: var(--hive-office-panel-text);
+  --highlight-toolbar-tab-underline-document: var(--hive-office-accent);
+  --highlight-toolbar-tab-underline-spreadsheet: var(--hive-office-accent);
+  --text-toolbar-header: var(--hive-office-chrome-text);
+  --text-normal: var(--hive-office-chrome-text);
+  --icon-normal: var(--hive-office-chrome-text);
+  --border-toolbar: var(--hive-office-border);
+  --border-divider: var(--hive-office-border);
+  --highlight-button-hover: var(--hive-office-selection);
+  --highlight-button-pressed: var(--hive-office-selection);
+  background-color: var(--hive-office-ribbon) !important;
+  color: var(--hive-office-chrome-text) !important;
+  border-color: var(--hive-office-border) !important;
+}
+
+html[data-hive-office-theme] #toolbar :is(.box-tabs, .tabs, .box-tabs .extra) {
+  background-color: var(--hive-office-header) !important;
+}
+
+html[data-hive-office-theme] #toolbar .tabs li :is(a, span) {
+  color: var(--hive-office-panel-text);
+}
+
+html[data-hive-office-theme] #toolbar .tabs li.active :is(a, span) {
+  color: var(--hive-office-accent);
+}
+
+/* Switch to the vendor's light glyph columns on dark HIVE surfaces. The
+   sprite consumers select those glyphs themselves, including at high DPI. */
+html[data-hive-office-toolbar="dark"] #toolbar,
+html[data-hive-office-header="dark"] #app-title,
+html[data-hive-office-popup="dark"] :is(.dropdown-menu, .asc-window.modal) {
+  --button-small-normal-icon-offset-x: -20px;
+  --button-small-active-icon-offset-x: -20px;
+  --button-large-normal-icon-offset-x: -31px;
+  --button-large-active-icon-offset-x: -31px;
+  --button-huge-normal-icon-offset-x: -40px;
+  --button-huge-active-icon-offset-x: -40px;
+  --button-xhuge-normal-icon-offset-x: -28px;
+  --button-xhuge-active-icon-offset-x: -28px;
+  --button-header-normal-icon-offset-x: -24px;
+  --button-header-active-icon-offset-x: -24px;
+}
+
+html[data-hive-office-theme] .statusbar #status-sheets-bar .nav-tabs > li.selected > span {
+  --background-normal: var(--hive-office-selection);
+  --text-normal: var(--hive-office-selection-text);
+  border-color: var(--hive-office-border);
+}
+
+html[data-hive-office-theme] :is(#left-menu, #right-menu, .tool-menu-btns, .left-panel, .right-panel) {
+  --background-normal: var(--hive-office-panel);
+  --background-pane: var(--hive-office-panel);
+  --text-normal: var(--hive-office-panel-text);
+  --icon-normal: var(--hive-office-panel-text);
+  --border-divider: var(--hive-office-border);
+  background-color: var(--hive-office-panel) !important;
+  color: var(--hive-office-panel-text) !important;
+  border-color: var(--hive-office-border) !important;
+}
+
+/* The 9.1 light sprite contains dark glyphs. Limit the adaptation to the
+   native side-rail buttons so drawing tools, swatches and figures keep color. */
+html[data-hive-office-rails="dark"] .tool-menu-btns button :is(.icon, .toolbar__icon) {
+  filter: brightness(0) invert(.88) !important;
+}
+
+html[data-hive-office-header="dark"] #app-title button :is(.icon, .toolbar__icon) {
+  filter: brightness(0) invert(.88) !important;
+}
+
+html[data-hive-office-theme] :is(.dropdown-menu, .modal-dialog, .tooltip-inner, .popover,
+    .asc-window.modal > .header, .asc-window.modal > .body, .asc-window.modal > .footer) {
+  --background-normal: var(--hive-office-popup);
+  --background-normal-pressed: var(--hive-office-selection);
+  --text-normal: var(--hive-office-popup-text);
+  --border-regular-control: var(--hive-office-popup-border);
+  --highlight-button-hover: var(--hive-office-selection);
+  background-color: var(--hive-office-popup) !important;
+  color: var(--hive-office-popup-text) !important;
+  border-color: var(--hive-office-popup-border) !important;
+}
+
+html[data-hive-office-theme] :is(.toolbar, .dropdown-menu, .modal-dialog) input:not([type="color"]) {
+  background-color: var(--hive-office-input) !important;
+  color: var(--hive-office-input-text) !important;
+  border-color: var(--hive-office-border) !important;
+}
