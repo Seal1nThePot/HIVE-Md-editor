@@ -1,8 +1,7 @@
-import {captureEditorView} from '../editor/editorViewSnapshot';
+import { captureEditorView } from '../editor/editorViewSnapshot';
 import type { RefObject } from 'react';
 import type { ViewUpdate } from '@codemirror/view';
 import type { ApiClient } from '../../shared/api';
-import type { Mode } from '../../shared/core';
 import type { DiskFile } from '../../shared/fileTypes';
 import type { EditorSession } from '../editor/editorSessionTypes';
 import { makeState } from '../editor/Editor';
@@ -28,26 +27,19 @@ type ViewSnapshotsOptions = {
         countMode: ViewSnapshot['statusCountMode'];
         setOptions: (options: { items: ViewSnapshot['statusItems']; countMode: NonNullable<ViewSnapshot['statusCountMode']> }) => void;
     };
-    mode: Mode;
-    currentMode: RefObject<Mode>;
     appAlive: RefObject<boolean>;
     viewApplying: RefObject<boolean>;
-    running: RefObject<boolean>;
     switching: RefObject<boolean>;
     fileBusy: boolean;
     filter: string;
     setFilter: (value: string) => void;
     collapsed: Set<string>;
     setCollapsed: (value: Set<string>) => void;
-    chatOrb: boolean;
-    setChatOrb: (value: boolean) => void;
-    orbPosition: RefObject<{ x: number; y: number } | undefined>;
-    orbBounds: RefObject<{ width: number; height: number }>;
     redraw: () => void;
 };
 
 /** 视图快照的采集与应用：把「当前打开哪些标签、各自滚动到哪」存成可复用的视图预设。 */
-export function useViewSnapshots({ workspace, sessions, activeSession, bindings, activateEditor, api, appearance, statusPreferences, mode, currentMode, appAlive, viewApplying, running, switching, fileBusy, filter, setFilter, collapsed, setCollapsed, chatOrb, setChatOrb, orbPosition, orbBounds, redraw }: ViewSnapshotsOptions) {
+export function useViewSnapshots({ workspace, sessions, activeSession, bindings, activateEditor, api, appearance, statusPreferences, appAlive, viewApplying, switching, fileBusy, filter, setFilter, collapsed, setCollapsed, redraw }: ViewSnapshotsOptions) {
     function captureView(): ViewSnapshot {
         const externalTabs=new Set([...sessions.current.values()].filter(session=>session.external||session.id===OFFICE_EDITOR).map(session=>session.id));
         const layout = omitTransientDocumentTabs(workspace.capture(),externalTabs);
@@ -67,9 +59,6 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
             statusCountMode: statusPreferences.countMode,
             filter,
             collapsed: [...collapsed],
-            chatOrb,
-            orbPosition: orbPosition.current ? { ...orbPosition.current } : undefined,
-            orbBounds: { ...orbBounds.current },
         };
     }
     async function applyView(saved: ViewPreset) {
@@ -79,12 +68,8 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
             throw new Error('视图正在应用，请稍后再试。');
         viewApplying.current = true;
         try {
-            if (saved.mode !== mode)
-                throw new Error('请在这个视图所属的写作模式中应用。');
             if (fileBusy || switching.current)
                 throw new Error('文件正在载入或保存，请稍后应用视图。');
-            if (running.current)
-                throw new Error('请先停止当前生成，再应用视图。');
             const mapping = new Map<string, string>(), used = new Set<string>(), created: EditorSession[] = [], missing = new Set<string>();
             for (const descriptor of saved.editors) {
                 const same = [...sessions.current.values()].find(session => !used.has(session.id) && session.id === descriptor.id && matchesViewEditor(session, descriptor))
@@ -105,8 +90,8 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
             });
             if (failed.length)
                 throw new Error('暂时无法恢复这个视图的文档。' + failed.slice(0, 3).join('；'));
-            if (!appAlive.current || currentMode.current !== saved.mode)
-                throw new Error('写作模式或空间已经变化，请重新选择视图。');
+            if (!appAlive.current)
+                throw new Error('写作空间已经变化，请重新选择视图。');
             for (const descriptor of saved.editors) {
                 const existing = sessions.current.get(mapping.get(descriptor.id)!);
                 if (existing && !matchesViewEditor(existing, descriptor))
@@ -116,7 +101,7 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
                 const id = mapping.get(descriptor.id)!;
                 if (sessions.current.has(id))
                     continue;
-                if(descriptor.imagePath){await api('/image-file/info?path='+encodeURIComponent(descriptor.imagePath));if(!appAlive.current||currentMode.current!==saved.mode)throw new Error('写作空间已变化。');created.push({id,imagePath:descriptor.imagePath,disk:null,state:null,view:null,dirty:false});continue;}
+                if(descriptor.imagePath){await api('/image-file/info?path='+encodeURIComponent(descriptor.imagePath));if(!appAlive.current)throw new Error('写作空间已变化。');created.push({id,imagePath:descriptor.imagePath,disk:null,state:null,view:null,dirty:false});continue;}
                 const source = [...sessions.current.values(), ...created].find(session => session.disk?.path === descriptor.file), data = source?.disk || loaded.get(descriptor.file || '') || null;
                 const text = source ? (source.view?.state || source.state)?.doc.toString() || '' : data?.text || '';
                 const state = makeState(text, bindings(id).onUpdate,undefined,descriptor.displayMode), anchor = Math.min(descriptor.anchor, state.doc.length), head = Math.min(descriptor.head, state.doc.length);
@@ -146,9 +131,6 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
             statusPreferences.setOptions({ items: [...saved.statusItems], countMode: saved.statusCountMode || 'characters' });
             setFilter(saved.filter);
             setCollapsed(new Set(saved.collapsed));
-            setChatOrb(saved.chatOrb);
-            orbPosition.current = saved.orbPosition ? { ...saved.orbPosition } : undefined;
-            orbBounds.current = { ...saved.orbBounds };
             redraw();
         }
         finally {

@@ -1,6 +1,6 @@
 function validCommand(value) { return value === 'minimize' || value === 'maximize' || value === 'close' || value === 'focus' || value === 'hide'; }
 function allowNavigation(url, entry, loaded) { return !loaded && url === entry; }
-function commandAllowed(command, isPanel, id) { return validCommand(command) && !(isPanel && command === 'maximize') && !(!isPanel && command === 'hide') && !(id === 'global-toolbar' && (command === 'minimize' || command === 'hide')); }
+function commandAllowed(command, isPanel) { return validCommand(command) && !(isPanel && command === 'maximize') && !(!isPanel && command === 'hide'); }
 function readyPanels(windows, ready) { return [...windows.entries()].filter(([id, window]) => ready.has(id) && !window.isDestroyed()); }
 function contentPoint(cursor, bounds, zoom) { const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1; return {x:(cursor.x-bounds.x)/scale,y:(cursor.y-bounds.y)/scale}; }
 function nativePanelBounds(rect, contentBounds, zoom) {
@@ -18,7 +18,7 @@ function panelContentRect(bounds, contentBounds, zoom) {
 const resizeEdges = new Set(['n','s','e','w','ne','nw','se','sw']);
 function dragAllowed(activeId, id, phase, ready, available, edge) {
   if (typeof id !== 'string' || !ready || !available || !['start','move','end','cancel'].includes(phase)) return false;
-  if (edge !== undefined && (!resizeEdges.has(edge) || id === 'global-toolbar')) return false;
+  if (edge !== undefined && !resizeEdges.has(edge)) return false;
   return phase === 'start' ? activeId === null : activeId === id;
 }
 function dragPosition(bounds, start, cursor) { return {x:Math.round(bounds.x + cursor.x - start.x), y:Math.round(bounds.y + cursor.y - start.y)}; }
@@ -28,10 +28,6 @@ function restoredPosition(maxBounds, normalBounds, cursor) {
   const ratio = Math.max(.1,Math.min(.9,(cursor.x-maxBounds.x)/Math.max(1,maxBounds.width)));
   const offset = Math.max(0,Math.min(32,cursor.y-maxBounds.y));
   return {x:Math.round(cursor.x-normalBounds.width*ratio),y:Math.round(cursor.y-offset)};
-}
-function toolbarPosition(base, area, previous) {
-  const x = previous?.x ?? (base.x + (base.width-352)/2), y = previous?.y ?? (base.y + base.height-104-24);
-  return {x:Math.round(Math.max(area.x,Math.min(x,area.x+Math.max(0,area.width-352)))),y:Math.round(Math.max(area.y,Math.min(y,area.y+Math.max(0,area.height-104))))};
 }
 function resizeBounds(bounds, start, cursor, edge, minWidth = 220, minHeight = 140) {
   const dx = Math.round(cursor.x-start.x), dy = Math.round(cursor.y-start.y);
@@ -68,4 +64,4 @@ function dockFeedback(value) {
   const host=typeof value.host==='string'&&/^[a-zA-Z0-9_:.-]{1,128}$/.test(value.host)?value.host:undefined;
   return {guides,ready,...(host?{host}:{}),...(rail ? {rail} : {}),...(colors?{colors}:{})};
 }
-module.exports = { validCommand, allowNavigation, commandAllowed, readyPanels, contentPoint, nativePanelBounds, panelContentRect, dragAllowed, dragPosition, dragBounds, withTargetSize, restoredPosition, toolbarPosition, resizeBounds, dockFeedback };
+module.exports = { validCommand, allowNavigation, commandAllowed, readyPanels, contentPoint, nativePanelBounds, panelContentRect, dragAllowed, dragPosition, dragBounds, withTargetSize, restoredPosition, resizeBounds, dockFeedback };

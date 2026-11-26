@@ -1,21 +1,21 @@
-import {beginFileActivity,beginFileRead,type FileActivityUpdate} from './fileOperations';
-import {checkFileOperations} from './fileOperationChecks';
-import {documentMatchesText} from '../editor/documentText';
-import {diskSyncDecision} from './fileSync';
-import {workspaceTreeSync,type WorkspaceTreeReport,type WorkspaceTreeWarning} from './workspaceSync';
-import {isImagePath} from './fileKinds';
-import {localDocumentError,writeDocument} from './writeDocument';
-import {isDrivePath} from './localDocumentPath';
-import {Transaction,type ChangeSet} from '@codemirror/state';
-import {listNormalizationEvent,normalizeOrderedLists} from '../editor/normalizeOrderedLists';
-import {mapStoredSessionContext} from '../editor/storedDocumentChanges';
+import { beginFileActivity, beginFileRead, type FileActivityUpdate } from './fileOperations';
+import { checkFileOperations } from './fileOperationChecks';
+import { documentMatchesText } from '../editor/documentText';
+import { diskSyncDecision } from './fileSync';
+import { workspaceTreeSync, type WorkspaceTreeReport, type WorkspaceTreeWarning } from './workspaceSync';
+import { isImagePath } from './fileKinds';
+import { localDocumentError, writeDocument } from './writeDocument';
+import { isDrivePath } from './localDocumentPath';
+import { Transaction, type ChangeSet } from '@codemirror/state';
+import { listNormalizationEvent, normalizeOrderedLists } from '../editor/normalizeOrderedLists';
+import { mapStoredSessionContext } from '../editor/storedDocumentChanges';
 import type { Dispatch, FormEvent, RefObject, SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import type { ApiClient } from '../../shared/api';
 import type { DiskFile } from '../../shared/fileTypes';
 import type { EditorSession } from '../editor/editorSessionTypes';
 import type { Dialog } from '../editor/editorDialogTypes';
-import type { Anchor, Proposal, UndoEdit } from '../../shared/core';
+import type { Proposal, UndoEdit } from '../../shared/core';
 import { headings } from '../../shared/core';
 import { makeState } from '../editor/Editor';
 import { mapEntryPath, type Entry } from './explorerState';
@@ -29,8 +29,6 @@ import { OFFICE_EDITOR } from '../workspace/workspacePolicy';
 type FileActionsOptions = {
     api: ApiClient;
     appAlive?:RefObject<boolean>;
-    promptRef?:RefObject<HTMLTextAreaElement|null>;
-    hasUnsentChatDraft?:()=>boolean;
     beforeWorkspaceCommit?:()=>((restoreFocus:boolean)=>void);
     prepareWorkspaceCommit?:()=>Promise<void>;
     dialogRef?:RefObject<Dialog|null>;
@@ -41,10 +39,7 @@ type FileActionsOptions = {
     activeTextSource: RefObject<'document' | 'scratch'>;
     proposal: RefObject<Proposal | null>;
     undo: RefObject<UndoEdit[]>;
-    prompt: string;
     dialog: Dialog | null;
-    running: RefObject<boolean>;
-    requestAnchor: RefObject<Anchor | null>;
     structuring: RefObject<boolean>;
     switching: RefObject<boolean>;
     viewApplying: RefObject<boolean>;
@@ -58,7 +53,6 @@ type FileActionsOptions = {
     annotations: ReturnType<typeof useTextAnnotations>;
     references: ReturnType<typeof useReferenceSources>;
     bindings: (id: string) => { onUpdate: any };
-    stop: () => void;
     redraw: () => void;
     inform: (message: string) => void;
     setError: (message: string) => void;
@@ -85,9 +79,9 @@ type FileActionsOptions = {
  */
 export function useFileActions(options: FileActionsOptions) {
     const {
-        api, uid, workspace, sessions, activeSession, activeTextSource, proposal, undo, prompt, dialog,
-        running, requestAnchor, structuring, switching, viewApplying, creatingNote, savingPaths,
-        fileWorkspace, saveSession, applyDiskFile, annotations, references, bindings, stop, redraw, inform,
+        api, uid, workspace, sessions, activeSession, activeTextSource, proposal, undo, dialog,
+        structuring, switching, viewApplying, creatingNote, savingPaths,
+        fileWorkspace, saveSession, applyDiskFile, annotations, references, bindings, redraw, inform,
         setError, setFileBusy, setNewNoteBusy, setEntries, reportTree, setConfirm, setDialog, setFilter,
         setRenameRequest, setCollapsed, setTrashRevision, setInlineRequest, setOutline, setSelection, setWritingNodeId,
     } = options;
@@ -97,7 +91,6 @@ export function useFileActions(options: FileActionsOptions) {
     const loading:FileActivityUpdate=(busy,openingFile)=>{if(options.appAlive?.current!==false)setFileBusy(busy,openingFile);};
     const proposalFor=(id:string)=>id===activeSession.current?proposal.current:sessions.current.get(id)?.context?.proposal??null;
     const pendingReview=(path:string)=>[...sessions.current.values()].find(session=>session.disk?.path===path&&proposalFor(session.id));
-    const writing=()=>running.current&&!!requestAnchor.current;
     function openPendingReview(path:string){
         const pending=pendingReview(path);
         if(!pending)return false;
@@ -168,7 +161,6 @@ export function useFileActions(options: FileActionsOptions) {
             session.view.setState(nextState);
         }
         if(targetId!==activeSession.current){if(!workspace.isOpen?.(targetId))workspace.open(targetId);redraw();return;}
-        if(writing())stop();
         proposal.current=null;undo.current=[];
         workspace.open(targetId);annotations.syncEditor('document',session.view,data.path);
         setWritingNodeId(null);setInlineRequest(null);setOutline(headings(nextState));
@@ -211,7 +203,7 @@ export function useFileActions(options: FileActionsOptions) {
         await saveSession(activeSession.current);
     }
     function openBlankTab(sourceId: string) {
-        if (structuring.current || switching.current || viewApplying.current || creatingNote.current || writing()) {
+        if (structuring.current || switching.current || viewApplying.current || creatingNote.current) {
             setError('请等待当前操作完成后再新建标签页。');
             return;
         }
@@ -227,7 +219,7 @@ export function useFileActions(options: FileActionsOptions) {
     }
     async function openInLanding(path:string,id:string){
         if(!sessions.current.get(id)?.landing)throw new Error('这个新标签页已经打开文档，请重新选择标签页。');
-        if(structuring.current||switching.current||viewApplying.current||writing())throw new Error('请等待当前操作完成后再打开文件。');
+        if(structuring.current||switching.current||viewApplying.current)throw new Error('请等待当前操作完成后再打开文件。');
         if(openPendingReview(path))return;
         if(isImagePath(path)){await openExplorerFile(path);return;}
         const ticket=beginRead(id);
@@ -262,7 +254,7 @@ export function useFileActions(options: FileActionsOptions) {
         }
     }
     async function openExplorerFile(path:string,newTab=false,reuseExisting=false){
-        if(structuring.current||writing()||switching.current||viewApplying.current)throw new Error('请等待文件操作完成或停止正文生成后再打开。');
+        if(structuring.current||switching.current||viewApplying.current)throw new Error('请等待文件操作完成后再打开。');
         if(openPendingReview(path))return;
         const focusExisting=()=> {
             if(!reuseExisting)return false;
@@ -313,7 +305,7 @@ export function useFileActions(options: FileActionsOptions) {
     }
     async function openDocumentPath(path:string){
         if(!isDrivePath(path)){await openExplorerFile(path,true);return;}
-        if(structuring.current||writing()||switching.current||viewApplying.current)throw new Error('请等待文件操作完成或停止正文生成后再打开。');
+        if(structuring.current||switching.current||viewApplying.current)throw new Error('请等待文件操作完成后再打开。');
         const parent=activeSession.current,id='editor:'+uid(),ticket=beginRead(id);
         try{
             await fileWorkspace.flush();if(!requireRead(ticket))return;
@@ -343,7 +335,6 @@ export function useFileActions(options: FileActionsOptions) {
                 if(options.appAlive?.current===false||sessions.current!==owner||fileWorkspace.info.id!==identity||fileWorkspace.info.root!==root)
                     throw new Error('写作空间已变化，文件操作已取消。');
                 if(switching.current||viewApplying.current||savingPaths.current.size)throw new Error('正在保存或切换工作区，请稍后重试。');
-                if(running.current)throw new Error('请先停止 AI 生成，再整理文件。');
             }});
     }
     async function preflightFileActions(actions:FileAction[]):Promise<void> {
@@ -456,12 +447,10 @@ export function useFileActions(options: FileActionsOptions) {
         switching.current = true;
         try {
             const checkDrafts=()=>{
-                if (options.hasUnsentChatDraft?.()||(options.promptRef?.current?.value||prompt).trim()||[...sessions.current.values()].some(session=>proposalFor(session.id)))
-                    throw new Error('请先处理未发送的消息和待审建议，再切换写作空间。');
+                if ([...sessions.current.values()].some(session=>proposalFor(session.id)))
+                    throw new Error('请先处理待审建议，再切换写作空间。');
             };
             checkDrafts();
-            if (running.current)
-                throw new Error('请先停止当前 AI 生成，再切换写作空间。');
             if (savingPaths.current.size)
                 throw new Error('文件正在保存，请稍后再切换。');
             await fileWorkspace.flush();

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import type { EditorView } from "@codemirror/view";
-import { Check, List, Send, Trash2 } from "../../shared/icons";
+import { Check, List, Trash2 } from "../../shared/icons";
 import "./annotation-bubble.css";
 import type { AnnotationSource, TextAnnotation } from "./annotations";
-import {hideAnnotationSelection} from './annotationDecorations';
-import {sameSourceTable} from '../editor/tableViewport';
+import { hideAnnotationSelection } from './annotationDecorations';
+import { sameSourceTable } from '../editor/tableViewport';
 export function clampAnnotationPosition(value:{x:number;y:number},width:number,height:number,viewportWidth:number,viewportHeight:number){
   return {x:Math.max(8,Math.min(value.x,Math.max(8,viewportWidth-width-8))),y:Math.max(8,Math.min(value.y,Math.max(8,viewportHeight-height-8)))};
 }
@@ -80,14 +80,12 @@ export default function InlineAnnotationEditor({
   editorFor,
   onDismiss,
   onEdit,
-  onSend,
   onOpenGlobal,
   onFocusGlobal,
   onReveal,
   onRemove,
   onCancel,
   saving,
-  busy,
   toolActive=false,
   bubblePlacement="right",
 }: {
@@ -98,14 +96,12 @@ export default function InlineAnnotationEditor({
   editorFor: (source: AnnotationSource) => EditorView | null;
   onDismiss?: (request: InlineAnnotationRequest) => void;
   onEdit: (id: string, note: string) => void;
-  onSend: (ids: string[]) => void;
   onOpenGlobal: (id:string) => void;
   onFocusGlobal?: (id:string) => void;
   onReveal?: () => void;
   onRemove?: (id:string) => void;
   onCancel?: (ids:string[]) => void;
   saving: boolean;
-  busy: boolean;
   toolActive?:boolean;
   bubblePlacement?:"left"|"right"|"above"|"below";
 }) {
@@ -467,23 +463,13 @@ export default function InlineAnnotationEditor({
       )}
       <div className="inline-annotation-footer">
         <button type="button" className="annotation-open-global" aria-label="打开全局标注栏" onClick={()=>{close();onOpenGlobal(item.id);}}><List size={12} aria-hidden />全局标注</button>
-        {(onCancel||onRemove)&&<button type="button" className="text-button annotation-remove" aria-label={shown.ids.length>1?'删除这组标注':'删除此标注'} disabled={busy} onClick={()=>{if(onCancel)onCancel(shown.ids);else for(const id of shown.ids)onRemove?.(id);close();}}><Trash2 size={12} aria-hidden />删除</button>}
+        {(onCancel||onRemove)&&<button type="button" className="text-button annotation-remove" aria-label={shown.ids.length>1?'删除这组标注':'删除此标注'} onClick={()=>{if(onCancel)onCancel(shown.ids);else for(const id of shown.ids)onRemove?.(id);close();}}><Trash2 size={12} aria-hidden />删除</button>}
         <span className="annotation-save-status" role="status">{saving ? "正在保存…" : "已自动保留要求"}</span>
         <button className="text-button" onClick={close}>
           <Check size={12} />
           完成
         </button>
-        <button
-          className="gold-button"
-          disabled={busy || item.stale}
-          onClick={() => {
-            close();
-            onSend(shown.ids.filter(id=>items.some(value=>value.id===id)));
-          }}
-        >
-          <Send size={12} />
-          发送
-        </button>
+
       </div>
     </div>}
     </>,

@@ -56,41 +56,6 @@
   border-radius: 5px;
   background: color-mix(in srgb, var(--hive-editor-annotation-background, var(--hive-accent)) 40%, transparent);
 }
-.chat-view-tabs {
-  display: flex;
-  gap: 18px;
-  align-items: center;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--hive-surface-border);
-}
-.chat-view-tabs button {
-  height: 36px;
-  padding: 0 1px;
-  border-bottom: 2px solid transparent;
-  gap: 6px;
-  color: var(--hive-header-text);
-  font-size: calc(10px * var(--text-scale, 1));
-}
-.chat-view-tabs button[aria-selected="true"] {
-  color: var(--hive-selection-text);
-  border-bottom-color: var(--hive-accent);
-}
-.chat-view-tabs small {
-  font-size: calc(8px * var(--text-scale, 1));
-  border: 1px solid var(--hive-surface-border);
-  padding: 0 4px;
-  line-height: 14px;
-  border-radius: 6px;
-}
-.conversation-view {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
 .annotation-panel {
   display: flex;
   flex-direction: column;
@@ -377,9 +342,6 @@
   }
 }
 @media (max-width: 760px) {
-  .chat-view-tabs {
-    padding: 0 13px;
-  }
   .annotation-submit > div {
     flex-wrap: wrap;
   }

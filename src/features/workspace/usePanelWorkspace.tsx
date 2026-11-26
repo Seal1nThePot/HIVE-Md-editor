@@ -1,28 +1,31 @@
-import {floatingDropContent,pruneFloatingGroup,type FloatingGroup} from './floatingLayout';
+import { floatingDropContent, pruneFloatingGroup, type FloatingGroup } from './floatingLayout';
 import { createRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { dockedPanels, dockResizeEdges, measureDockTree, resizeDockSplit, PANEL_HEADER_HEIGHT, type DockEdge, type DockPlacementEdge, type Rect } from "./panelLayout";
-import { completeWorkspace, defaultWorkspace, detachWorkspacePanel, hideWorkspacePanel, openWorkspacePanel, placeWorkspacePanel, placeWorkspacePanelAtEdge, floatWorkspaceGroup, placeWorkspaceGroup, closeWorkspacePanelPreservingAutoHide, type WorkspaceLayout } from "./workspaceState";
-import {autoHideIsNative,autoHidePanelRect,collapseAutoHidePanel,isExpandedAutoHidePanel,nearestPanelEdge,panelAutoHidePlacement,releaseAutoHidePanel,withAutoHideMetadata,repositionAutoHidePanel} from "./autoHide";
+import { completeWorkspace, defaultWorkspace, detachWorkspacePanel, hideWorkspacePanel, openWorkspacePanel, placeWorkspacePanel, placeWorkspacePanelAtEdge, floatWorkspaceGroup, placeWorkspaceGroup, closeWorkspacePanelPreservingAutoHide, type WorkspaceLayout, omitWorkspacePanels } from './workspaceState';
+import { autoHideIsNative, autoHidePanelRect, collapseAutoHidePanel, isExpandedAutoHidePanel, nearestPanelEdge, panelAutoHidePlacement, releaseAutoHidePanel, withAutoHideMetadata, repositionAutoHidePanel } from "./autoHide";
 import DockGuides from "./DockGuides";
-import {DockIntent,type DockScene,type DockPointer,type DockFeedback,type DockGuide} from "./dockInteraction";
+import { DockIntent, type DockScene, type DockPointer, type DockFeedback, type DockGuide } from "./dockInteraction";
 import type { DragControl } from "./PanelControl";
 import { fitFloatingRect, resizeFloatingRect } from "./panelUiGeometry";
-import {canMovePanel,canPlacePanel,isEditorPanel,PRIMARY_EDITOR,rankedFloatingLayers,retainPrimaryEditor,panelLayers,openDockedPanel,openContentsPanel,fitPanelInStage,isFreelyMovableTool} from './workspacePolicy';
-import {isPanelPositionLocked,togglePanelPositionLock,canResizeSplit,openTrashPanel,dockAutoHideRail,canDockAutoHideRail} from './workspacePolicy';
-import {PanelLockGestureTracker,type PanelLockGesture} from './panelLockGesture';
-import {latestGestureFrame,gestureFrameClock} from './gestureFrame';
-import {useDesktopPanels} from './DesktopPanels';
-import {isolateWorkspacePanel} from './workspaceState';
-import {visibleDockTree,visibleFloatingGroups,railDropAt} from './nativeDocking';
-import {useNativePanelDocking} from './useNativePanelDocking';
-import {NativeDragHandoff,minimizeNativePanel,openNativePanel,canDetachDocumentTab,returnNativeGroup} from './nativePanelState';
-import {PanelLifecycle,type PanelOperation} from './panelLifecycle';
+import { canMovePanel, canPlacePanel, isEditorPanel, PRIMARY_EDITOR, rankedFloatingLayers, retainPrimaryEditor, panelLayers, openDockedPanel, openContentsPanel, fitPanelInStage, isFreelyMovableTool } from './workspacePolicy';
+import { isPanelPositionLocked, togglePanelPositionLock, canResizeSplit, openTrashPanel, dockAutoHideRail, canDockAutoHideRail } from './workspacePolicy';
+import { PanelLockGestureTracker, type PanelLockGesture } from './panelLockGesture';
+import { latestGestureFrame, gestureFrameClock } from './gestureFrame';
+import { useDesktopPanels } from './DesktopPanels';
+import { isolateWorkspacePanel } from './workspaceState';
+import { visibleDockTree, visibleFloatingGroups, railDropAt } from './nativeDocking';
+import { useNativePanelDocking } from './useNativePanelDocking';
+import { NativeDragHandoff, minimizeNativePanel, openNativePanel, canDetachDocumentTab, returnNativeGroup } from './nativePanelState';
+import { PanelLifecycle, type PanelOperation } from './panelLifecycle';
+
+const keepWorkspacePanel=(id:string)=>id!=='conversation'&&id!=='basis'&&id!=='chat';
+const upgradeLayout=(layout:WorkspaceLayout)=>omitWorkspacePanels(completeWorkspace(layout),keepWorkspacePanel);
 
 export type PanelWorkspacePlacement={layout:WorkspaceLayout;bounds:Rect};
 export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActivate?:(id:string)=>void,headerHeight=PANEL_HEADER_HEIGHT,lockGesture:PanelLockGesture='doubleClick',initial?:PanelWorkspacePlacement) {
   const desktop=useDesktopPanels();
-  const [rawLayout,setLayout]=useState(()=>initial?.layout??defaultWorkspace()),
+  const [rawLayout,setLayout]=useState(()=>initial?upgradeLayout(initial.layout):defaultWorkspace()),
     [bounds,setBounds]=useState(()=>initial?.bounds??{x:0,y:160,width:window.innerWidth,height:window.innerHeight-185}),
     [dragging,setDragging]=useState<string|null>(null),[dockFeedback,setDockFeedback]=useState<DockFeedback|null>(null);
   const [raisedDocked,setRaisedDocked]=useState<string|null>(null);
@@ -193,7 +196,7 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
     }
   },[rawLayout,desktop]);
   useEffect(()=>{
-    const returned=[...previousNativeWindows.current].filter(id=>id!=='global-toolbar'&&!desktop.windows.has(id)&&latest.current.open.includes(id)&&lifecycle.homes.has(id)&&!lifecycle.opening(id)&&!lifecycle.handoffs.has(id));
+    const returned=[...previousNativeWindows.current].filter(id=>!desktop.windows.has(id)&&latest.current.open.includes(id)&&lifecycle.homes.has(id)&&!lifecycle.opening(id)&&!lifecycle.handoffs.has(id));
     previousNativeWindows.current=new Set(desktop.windows.keys());
     if(returned.length){
       const groups=[...lifecycle.groups.entries()].filter(([,group])=>group.panels.some(id=>returned.includes(id)));
@@ -225,11 +228,11 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
     return transition('dock',ids,()=>update(()=>next));
   }
   useEffect(()=>{
-    const id=layout.autoHideActive;if(!id||id==='conversation')return;
+    const id=layout.autoHideActive;if(!id)return;
     const outside=(event:globalThis.PointerEvent)=>{
       if(desktop.windows.has(id)||lifecycle.pendingOpen.has(id)||lifecycle.homes.has(id))return;
       const target=event.target as Element;
-      if(refs.current.get(id)?.current?.contains(target)||target.closest('.nearby-panel-rail,.writing-dock,[role="menu"],[role="dialog"],.panel-action-rail,.modal-backdrop,.settings-page'))return;
+      if(refs.current.get(id)?.current?.contains(target)||target.closest('.nearby-panel-rail,[role="menu"],[role="dialog"],.panel-action-rail,.modal-backdrop,.settings-page'))return;
       update(old=>old.autoHideActive===id?collapseAutoHidePanel(old,id):old);
     };
     document.addEventListener('pointerdown',outside);return()=>document.removeEventListener('pointerdown',outside);
@@ -266,7 +269,7 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
     for(const target of state.open)if(target!==id&&!nativeIds.has(target)&&!docked.includes(target)&&!grouped.has(target))floating.push({id:target,rect:state.autoHide?.[target]?autoHidePanelRect(state.autoHide[target],boundsRef.current,iconAnchors.current.get(target)):fit(state.rects[target]||suggestedRect(target),target),layer:state.layers[target]||panelLayers.floating});
     const seen=new Set<string>(),source=desktop.owner(id);
     for(const member of desktop.windows.keys()){
-      const host=desktop.owner(member);if(host===source||seen.has(host)||desktop.hiddenWindows.has(member)||member==='global-toolbar')continue;
+      const host=desktop.owner(member);if(host===source||seen.has(host)||desktop.hiddenWindows.has(member))continue;
       seen.add(host);const frame=desktop.rect(member);if(!frame)continue;
       const current=desktop.panelForHost(host),group=state.floatingGroups.find(g=>g.panels.includes(current));
       const local=group?.content?measureDockTree(group.content,frame):null;
@@ -300,7 +303,7 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
       update(old=>nativeGroup?placeWorkspaceGroup(old,nativeGroup,guide.target,guide.edge,currentRect(guide.target,true),guide.scope==='workspace'):guide.scope==='workspace'?placeWorkspacePanelAtEdge(old,id,guide.edge as DockEdge):placeWorkspacePanel(old,id,guide.target,guide.edge,currentRect(guide.target,true)));onActivate?.(id);
     });
   }
-  useNativePanelDocking({scene:dockingScene,resolveId:desktop.panelForHost,allowed:id=>desktop.windows.has(id)&&id!=='global-toolbar'&&!desktop.isComposing(),drop:commitNativeDrop});
+  useNativePanelDocking({scene:dockingScene,resolveId:desktop.panelForHost,allowed:id=>desktop.windows.has(id)&&!desktop.isComposing(),drop:commitNativeDrop});
   function tickDocking(){
     const active=dragIntent.current;if(!active)return;
     const feedback=active.intent.step(active.point,dockingScene(active.id));
@@ -535,7 +538,7 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
     restoreLayout:(saved:WorkspaceLayout)=>{
       if(latest.current.locked)throw new Error('请先解锁工作区位置，再应用其他视图。');
       cleanup.current?.();setDragging(null);stopDocking();iconAnchors.current.clear();
-      const next=structuredClone(saved),nativeGroups=new Set(desktop.enabled?next.floatingGroups.map(group=>group.id):[]);
+      const next=upgradeLayout(structuredClone(saved)),nativeGroups=new Set(desktop.enabled?next.floatingGroups.map(group=>group.id):[]);
       next.rects=Object.fromEntries(Object.entries(next.rects).map(([id,rect])=>[id,nativeGroups.has(id)?rect:fit(rect,id,next)]));
       const ids=[...new Set([...latest.current.open,...desktop.windows.keys(),...lifecycle.homes.keys()])];
       const result=transition('restore',ids,()=>{lifecycle.reset();previousNativeWindows.current.clear();const normalized=normalize(next,boundsRef.current);latest.current=normalized;setLayout(normalized);});

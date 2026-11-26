@@ -27,7 +27,6 @@ Electron 主进程直接启动 `resources/backend/Hive.Backend.exe`。Kestrel �
 | `desktop/repositoryPicker.cjs` | 17 | 仓库选择对话框 |
 | `desktop/templateSource.cjs` | 19 | 模板来源目录解析（打包内外路径） |
 | `desktop/tooltipManager.cjs` | 49 | 悬浮提示（tooltip）管理 |
-| `desktop/tooltip-overlay.cjs` | 6 | 提示浮层 |
 | `desktop/dock-overlay.cjs` | 28 | 停靠拖拽浮层 |
 | `desktop/fileReveal.cjs` | 18 | 「在资源管理器中显示」（`revealFile`） |
 | `desktop/about.cjs` | 31 | 关于页 IPC（`getAboutInfo` / `openAppDataDirectory`，见 [build-info.md](build-info.md)） |

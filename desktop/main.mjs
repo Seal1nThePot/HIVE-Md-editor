@@ -5,7 +5,6 @@ import { launchBackend } from './backendProcess.mjs';
 import windowPolicy from './windowPolicy.cjs';
 import {createPanelReadyHandler} from './panelReady.cjs';
 import {createPanelGeometry,createPanelRectHandler} from './panelGeometry.cjs';
-import {createTooltipManager} from './tooltipManager.cjs';
 import {createRepositoryPicker} from './repositoryPicker.cjs';
 import {createFileRevealHandler} from './fileReveal.cjs';
 import { createUpdateBridge } from './updateBridge.cjs';
@@ -17,7 +16,7 @@ import { officeDialogs } from './officeDialog.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appIcon = path.join(root, 'assets', 'brand', 'hive.png');
 const appName = 'HIVE markdown editor';
-const externalAgent = process.platform === 'win32' && process.env.HIVE_CONTEXT_EXTERNAL_AGENT === '1';
+const externalAgent = process.platform === 'win32';
 const officeRuntime = process.env.HIVE_OFFICE_RUNTIME ? path.resolve(process.env.HIVE_OFFICE_RUNTIME) : null;
 const offscreen = process.env.HIVE_DESKTOP_OFFSCREEN === '1' && !!process.env.HIVE_DESKTOP_USER_DATA;
 if (officeRuntime) {
@@ -41,7 +40,6 @@ const panels = new Set();
 const panelWindows = new Map();
 const readyPanelIds = new Set();
 const deliberatelyHiddenPanels = new Set();
-let movedToolbarBounds;
 const sizeTargets = new WeakMap();
 const panelGeometry=createPanelGeometry({mainWindow:()=>mainWindow});
 let lastActivePanel = null, restoringWindows = false;
@@ -53,19 +51,10 @@ let preferenceWrites = Promise.resolve(), initialPreferences = {};
 let startupThemeReady, mainWindowPresented = false;
 let dockWindow, dockData = null, dockLoaded = false;
 let dockGlyphs=dockIconPayload(),sentDockGlyphs;
-const tooltip = createTooltipManager({BrowserWindow,screen,root,getToolbar:()=>panelWindows.get('global-toolbar')});
 const webPreferences = { preload, contextIsolation: true, nodeIntegration: false, sandbox: true };
 const sameOrigin = url => { try { return new URL(url).origin === origin; } catch { return false; } };
-function raiseWritingToolbar() {
-  if (!appActive || !mainWindowPresented || exiting || !readyPanelIds.has('global-toolbar')) return;
-  const toolbar = panelWindows.get('global-toolbar');
-  if (!toolbar || toolbar.isDestroyed() || !toolbar.isVisible() || toolbar.isMinimized()) return;
-  if ([...panelWindows.values()].some(child => !child.isDestroyed() && child.isModal() && child.isVisible())) return;
-  // Keep the normal, focusable toolbar above HIVE windows without activating it.
-  toolbar.moveTop();
-}
 function emitPanelMove(id, phase, free=panelDrag?.free===true) {
-  if (id === 'global-toolbar' || id === 'settings' || childWindowSizes.has(id) || !mainWindow || mainWindow.isDestroyed() || exiting || !readyPanelIds.has(id)) return;
+  if (id === 'settings' || childWindowSizes.has(id) || !mainWindow || mainWindow.isDestroyed() || exiting || !readyPanelIds.has(id)) return;
   const point = windowPolicy.contentPoint(screen.getCursorScreenPoint(), mainWindow.getContentBounds(), mainWindow.webContents.getZoomFactor());
   mainWindow.webContents.send('hive:panel-move', {id,phase,...point,free});
 }
@@ -73,7 +62,7 @@ function cancelPanelDrag(id) {
   if (!panelDrag || (id !== undefined && panelDrag.id !== id)) return;
   const drag = panelDrag; panelDrag = null;
   const child=panelWindows.get(drag.id);
-  if(drag.id!=='global-toolbar'&&child&&!child.isDestroyed()){child.setBounds(drag.startBounds);sizeTargets.set(child,{width:drag.startBounds.width,height:drag.startBounds.height});}
+  if(child&&!child.isDestroyed()){child.setBounds(drag.startBounds);sizeTargets.set(child,{width:drag.startBounds.width,height:drag.startBounds.height});}
   if (process.env.HIVE_DESKTOP_USER_DATA) console.log('HIVE drag cancel:', JSON.stringify({id:drag.id,from:drag.startBounds,edge:drag.edge}));
   emitPanelMove(drag.id, 'cancel');
 }
@@ -87,10 +76,6 @@ function panelBounds(features, id) {
   const values = Object.fromEntries((features || '').split(',').map(part => part.trim().split('=')));
   const number = (key, fallback) => Number.isFinite(Number(values[key])) && values[key] !== undefined ? Math.round(Number(values[key])) : fallback;
   const base = mainWindow.getBounds();
-  if (id === 'global-toolbar') {
-    const display = screen.getDisplayMatching(movedToolbarBounds || base);
-    return {...windowPolicy.toolbarPosition(base, display.workArea, movedToolbarBounds),width:352,height:104};
-  }
   const editor = id === 'editor' || id.startsWith('editor:');
   const maxWidth = id === 'settings' || id === 'repositories' ? 900 : editor ? 760 : 380, maxHeight = id === 'settings' || id === 'repositories' ? 800 : editor ? 620 : 520;
   const desired = { x: number('left', number('x', base.x + 50)), y: number('top', number('y', base.y + 50)), width: Math.min(maxWidth, Math.max(220, number('width', maxWidth))), height: Math.min(maxHeight, Math.max(140, number('height', maxHeight))) };
@@ -122,9 +107,8 @@ function secureWindow(window, primary = false, entry = '') {
       if (panelId(details.url) !== id) return;
       clearTimeout(expiry); window.webContents.removeListener('did-create-window', created);
       secureWindow(child, false, details.url); panelWindows.set(id, child);
-      if(id==='global-toolbar') for(const name of ['move','hide','minimize','closed','blur']) child.on(name,tooltip.hide);
       let moving = false;
-      if (process.platform === 'win32' && id !== 'global-toolbar') {
+      if (process.platform === 'win32') {
         child.on('will-move', () => { if (panelDrag) return; moving = true; emitPanelMove(id, 'move'); });
         child.on('moved', () => { if (moving && !panelDrag) { moving = false; emitPanelMove(id, 'end'); } });
         child.on('closed', () => { if (moving) emitPanelMove(id, 'cancel'); moving = false; });
@@ -153,8 +137,7 @@ function secureWindow(window, primary = false, entry = '') {
         x, y, width, height, minWidth: Math.min(childSize.minWidth, width), minHeight: Math.min(childSize.minHeight, height),
       } };
     }
-    const toolbar = id === 'global-toolbar';
-    const windowOptions = toolbar ? { width: 352, height: 104, minWidth: 352, minHeight: 104, resizable: false, minimizable: false, transparent: true, backgroundColor: '#00000000' } : { minWidth: id === 'settings' ? 450 : 220, minHeight: id === 'settings' ? 260 : 140, resizable: true, thickFrame: true, backgroundColor: '#18181b' };
+    const windowOptions = { minWidth: id === 'settings' ? 450 : 220, minHeight: id === 'settings' ? 260 : 140, resizable: true, thickFrame: true, backgroundColor: '#18181b' };
     return { action: 'allow', overrideBrowserWindowOptions: { ...panelBounds(features, id), ...windowOptions, frame: false, maximizable: false, show: false, icon: appIcon, webPreferences } };
   });
 }
@@ -176,6 +159,7 @@ async function startService() {
   service = launchBackend({
     root, resources: app.isPackaged ? process.resourcesPath : undefined,
     env: {
+      HIVE_CONTEXT_EXTERNAL_AGENT: externalAgent ? '1' : '0',
       HIVE_DESKTOP_SHELL: '1', HIVE_DESKTOP_PACKAGED: app.isPackaged ? '1' : '0', HIVE_PORT: '0', HIVE_APP_DATA_DIR: userData,
       HIVE_STATE_DIR: path.join(userData, 'state'), HIVE_DOCUMENTS: path.join(userData, 'documents'),
       HIVE_TEMPLATES_DIR: path.join(userData, 'templates'), HIVE_DESKTOP_EXE: app.getPath('exe'),
@@ -259,7 +243,6 @@ ipcMain.handle('hive:repository-directory',createRepositoryPicker({
   },
   showOpenDialog:(parent,options)=>dialog.showOpenDialog(parent,options),
 }));
-ipcMain.on('hive:dock-tooltip', (event, value) => { if (isMainOrigin(event)) tooltip.show(value); });
 function updateDockOverlay() {
   if (!dockWindow || dockWindow.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
   if (!dockData) { dockWindow.hide(); return; }
@@ -342,25 +325,21 @@ ipcMain.on('hive:panel-close', (event, id) => {
 });
 ipcMain.on('hive:panel-ready',createPanelReadyHandler({
   isMainOrigin,panelWindows,geometry:panelGeometry,readyPanelIds,sizeTargets,
-  canPresent:id=>id!=='global-toolbar'||mainWindowPresented,
   onAccepted:(id,child)=>{
-    // An inactive show can reorder a window without emitting a focus event.
-    if (id !== 'global-toolbar' && child.isVisible()) raiseWritingToolbar();
     if(process.env.HIVE_DESKTOP_USER_DATA)console.log('HIVE window-ready:',JSON.stringify({id,bounds:child.getBounds()}));
   },
   onRejected:detail=>console.warn('HIVE panel-ready rejected:',JSON.stringify(detail)),
 }));
 ipcMain.on('hive:panel-rect',createPanelRectHandler({isMainSender,panelWindows,geometry:panelGeometry}));
 ipcMain.on('hive:window-command', (event, command, id) => {
-  if (!isMainOrigin(event) || !windowPolicy.commandAllowed(command, id !== undefined, id) || (id !== undefined && typeof id !== 'string')) return;
+  if (!isMainOrigin(event) || !windowPolicy.commandAllowed(command, id !== undefined) || (id !== undefined && typeof id !== 'string')) return;
   const target = id === undefined ? mainWindow : panelWindows.get(id);
   if (!target || target.isDestroyed()) return;
-  if (!mainWindowPresented && (target === mainWindow || id === 'global-toolbar')) return;
+  if (!mainWindowPresented && target === mainWindow) return;
   if (['minimize','hide','close','maximize'].includes(command)) cancelPanelDrag(id ?? '$main');
   if (command === 'minimize') target.minimize();
   else if (command === 'maximize') {
     if (target.isMaximized()) target.unmaximize(); else target.maximize();
-    raiseWritingToolbar();
   }
   else if (command === 'focus') {
     if (id !== undefined) deliberatelyHiddenPanels.delete(id);
@@ -368,7 +347,6 @@ ipcMain.on('hive:window-command', (event, command, id) => {
     if (!target.isVisible()) target.show();
     target.moveTop();
     if (!target.isFocused()) target.focus();
-    if (target !== panelWindows.get('global-toolbar')) raiseWritingToolbar();
   }
   else if (command === 'hide') { deliberatelyHiddenPanels.add(id); target.hide(); }
   else target.close();
@@ -399,7 +377,6 @@ ipcMain.on('hive:panel-drag', (event, id, phase, edge, free) => {
   if (panelDrag.edge) { const [minWidth,minHeight] = child.getMinimumSize(), requested=windowPolicy.resizeBounds(panelDrag.startBounds, panelDrag.startCursor, screen.getCursorScreenPoint(), panelDrag.edge, minWidth, minHeight); child.setBounds(requested); sizeTargets.set(child,{width:requested.width,height:requested.height}); }
   else child.setBounds(windowPolicy.dragBounds(panelDrag.startBounds, panelDrag.startCursor, screen.getCursorScreenPoint()));
   const resizing = !!panelDrag.edge;
-  if (phase === 'end' && id === 'global-toolbar') movedToolbarBounds = child.getBounds();
   if (phase === 'end' && process.env.HIVE_DESKTOP_USER_DATA) console.log('HIVE drag end:',JSON.stringify({id,from:panelDrag.startBounds,to:child.getBounds(),edge:panelDrag.edge}));
   const freeMove=panelDrag.free;
   if (phase === 'end') panelDrag = null;
@@ -423,7 +400,6 @@ function showAllWindows(focusLast = false, restoreMinimized = false) {
     else if (!mainWindow.isFocused()) mainWindow.focus();
   } finally {
     restoringWindows = false;
-    raiseWritingToolbar();
   }
 }
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -432,14 +408,13 @@ else {
   app.on('activate', () => showAllWindows(true, true));
   app.on('browser-window-blur', () => {
     clearTimeout(appBlurTimer);
-    appBlurTimer = setTimeout(() => { if (!BrowserWindow.getFocusedWindow()) { appActive = false; tooltip.hide(); } }, 50);
+    appBlurTimer = setTimeout(() => { if (!BrowserWindow.getFocusedWindow()) appActive = false; }, 50);
   });
-  app.on('browser-window-focus', (_event, focused) => {
+  app.on('browser-window-focus', () => {
     clearTimeout(appBlurTimer);
     const wasInactive = !appActive;
     appActive = true;
     if (wasInactive && !restoringWindows && !exiting) showAllWindows(true, true);
-    else if (!restoringWindows && focused !== panelWindows.get('global-toolbar')) raiseWritingToolbar();
   });
   app.whenReady().then(async () => {
     try {
@@ -490,8 +465,6 @@ else {
         await localUpdate.markReady();
         mainWindowPresented = true;
         if (!offscreen) startupWindow.show();
-        const toolbar=panelWindows.get('global-toolbar');
-        if(toolbar&&!toolbar.isDestroyed()&&readyPanelIds.has('global-toolbar'))toolbar.showInactive();
         if (process.env.HIVE_UPDATE_RESTORED === '1') {
           delete process.env.HIVE_UPDATE_RESTORED;
           void dialog.showMessageBox(startupWindow, {

@@ -31,7 +31,7 @@ export default function ThemeSettings(){
     {saveError&&<p role="status">{saveError}</p>}
     {custom&&<ChildWindow id="custom-color-settings" title="自定义配色" onClose={()=>setCustom(false)}>
       <div className="settings-page theme-custom-scroll">
-        <CustomColorSettings preferences={preferences} onChange={updateTheme} trackDefaults={templateBinding?.defaults.reasoningTrackProfiles?.[preferences.base]}/>
+        <CustomColorSettings preferences={preferences} onChange={updateTheme}/>
         {saveError&&<p role="alert" className="settings-feedback error">{saveError}</p>}
       </div>
     </ChildWindow>}

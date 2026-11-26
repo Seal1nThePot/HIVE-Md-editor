@@ -108,9 +108,6 @@
 .file-save-actions button { padding:calc(7px * var(--ui-scale)) calc(4px * var(--ui-scale)); }
 .file-search { padding:calc(7px * var(--ui-scale)); }
 .file-row { min-height:calc(32px * var(--ui-scale)); padding:calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale)); }
-.compact-chat .compact-composer { padding:calc(10px * var(--ui-scale)) calc(12px * var(--ui-scale)); min-height:calc(96px * var(--ui-scale)); }
-.compact-chat .chat-context { min-height:calc(30px * var(--ui-scale)); height:auto; }
-.compact-chat .compact-composer textarea { font-size:calc(13px * var(--text-scale)); line-height:1.7; }
 .compact-composer-actions .send-button { width:calc(28px * var(--ui-scale)); height:calc(28px * var(--ui-scale)); }
 .minimized-panels > button { padding:calc(5px * var(--ui-scale)) calc(10px * var(--ui-scale)); }
 .modal { max-height:calc(100dvh - 32px); overflow:auto; padding:calc(26px * var(--ui-scale)); }

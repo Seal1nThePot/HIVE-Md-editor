@@ -1,8 +1,8 @@
-import {useRef, useState, type FormEvent} from 'react';
-import {Check, ChevronRight, GripVertical, ListTree, LocateFixed, Plus, RotateCcw, Trash2} from "../../shared/icons";
-import type {Heading} from '../../shared/core';
+import { useRef, useState, type FormEvent } from 'react';
+import { Check, GripVertical, ListTree, LocateFixed, Plus, RotateCcw, Trash2 } from "../../shared/icons";
+import type { Heading } from '../../shared/core';
 import ChildWindow from '../workspace/ChildWindow';
-import {headingKey, moveWritingNode, targetForNode, type WritingNode} from './writingNodes';
+import { headingKey, moveWritingNode, targetForNode, type WritingNode } from './writingNodes';
 import './writing-outline.css';
 
 type Props = {
@@ -11,14 +11,13 @@ type Props = {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onLocate: (from: number) => void;
-  onWrite: (id: string) => void;
   onSave: (nodes: WritingNode[]) => Promise<void>;
   busy: boolean;
   ready: boolean;
   onRetry: () => void;
 };
 
-export default function WritingOutlineV2({items, nodes, selectedId, onSelect, onLocate, onWrite, onSave, busy, ready, onRetry}: Props) {
+export default function WritingOutlineV2({items, nodes, selectedId, onSelect, onLocate, onSave, busy, ready, onRetry}: Props) {
   const [editor, setEditor] = useState<{draft: WritingNode; original: WritingNode | null} | null>(null);
   const [undo, setUndo] = useState<{node: WritingNode; index: number}[]>([]);
   const dragged = useRef<string | null>(null);
@@ -179,8 +178,7 @@ export default function WritingOutlineV2({items, nodes, selectedId, onSelect, on
         <footer className="outline-node-actions">
           {original && <div>
             {target && <button type="button" className="secondary-button" disabled={busy || edited} onClick={() => {closeEditor(); onLocate(target.from);}}><LocateFixed size={14}/>定位正文</button>}
-            <button type="button" className="secondary-button" disabled={busy || edited} title={edited ? '先保存节点修改' : undefined}
-              onClick={() => {closeEditor(); onWrite(original.id);}}>按此节点完成<ChevronRight size={14}/></button>
+
           </div>}
           <div className="outline-node-save">
             <button type="button" className="secondary-button" disabled={busy} onClick={closeEditor}>取消</button>

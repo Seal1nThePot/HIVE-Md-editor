@@ -149,9 +149,9 @@ export class NativeHostRuntime {
     if(!window.hiveDesktop?.isDesktop||new Set(members).size!==members.length||!members.includes(id)||members.some(member=>!this.handles.has(member)||!!this.registry.get(member))||this.composing(members)){options.onFailure?.();return;}
     const group=members.length>1,hostId=group?`native-group:${crypto.randomUUID()}`:id;
     const url=new URL('/',window.location.href);url.searchParams.set('panelWindow',hostId);
-    const toolbar=id==='global-toolbar';let child:Window|null;
+    let child:Window|null;
     try{
-      const desired=options.rect?.(),width=toolbar?352:Math.max(220,Math.round(desired?.width||380)),height=toolbar?104:Math.max(140,Math.round(desired?.height||520));
+      const desired=options.rect?.(),width=Math.max(220,Math.round(desired?.width||380)),height=Math.max(140,Math.round(desired?.height||520));
       child=window.open(url.href,`hive-host-${hostId}-${crypto.randomUUID()}`,`popup,width=${width},height=${height}`);
     }catch{this.report('无法打开独立窗口，请重试。');options.onFailure?.();return;}
     if(!child){this.report('无法打开独立窗口，请重试。');options.onFailure?.();return;}
@@ -164,7 +164,7 @@ export class NativeHostRuntime {
       try{
         if(child.location.href!==url.href)return;
         const shell=child.document.createElement('div'),stage=child.document.createElement('div');shell.className='app-shell desktop-panel-shell';stage.className='workbench free-workbench desktop-panel-workbench';shell.appendChild(stage);
-        child.document.body.className=toolbar?'desktop-panel-window desktop-toolbar-window':'desktop-panel-window';child.document.body.replaceChildren(shell);resource.stage=stage;unmirror=mirrorAppearance(child.document);
+        child.document.body.className='desktop-panel-window';child.document.body.replaceChildren(shell);resource.stage=stage;unmirror=mirrorAppearance(child.document);
         for(const member of host.members)this.handles.get(member)!.mount(stage);
         const mounted=new Set([...stage.querySelectorAll<HTMLElement>('[data-panel-id]')].map(element=>element.dataset.panelId));
         if(host.members.some(member=>!mounted.has(member)))throw new Error('面板内容尚未准备好');

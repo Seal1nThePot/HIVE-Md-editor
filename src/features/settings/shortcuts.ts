@@ -28,7 +28,7 @@ export const shortcutGroups = [
     {id:'findPrevious', label:'上一处匹配', scope:'search', keys:['Shift+F3','Ctrl+Shift+G']},
   ]},
   {label:'AI 对话', items:[
-    {id:'callAI', label:'呼叫 AI', scope:'global', keys:['Ctrl+J']},
+    {id:'callAI', label:'打开 Hive-agent', scope:'global', keys:['Ctrl+J']},
     {id:'sendMessage', label:'发送 AI 消息', scope:'composer', keys:['Enter','Ctrl+Enter']},
     {id:'stopGeneration', label:'停止 AI 生成', scope:'global', keys:['Escape']},
   ]},

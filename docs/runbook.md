@@ -2,14 +2,15 @@
 
 窗口归属见 [窗口契约](panel-lifecycle.md)。运行包结构与退出协议见 [桌面封装](packaging.md)。
 
-0.2.2 的本地配对入口是 [Start HIVE 0.2.2.cmd](../Start%20HIVE%200.2.2.cmd)。它使用外置候选目录中的 Hive-agent，并为 HIVE Context 与 Hive-agent 各开一套独立资料。渲染路线见 [开发规划](office-engine-roadmap.md)，0.2.1 的 ONLYOFFICE 对标见 [Office 本地实验](office-experiment.md)。
+0.2.2 的本地配对入口是 [Start HIVE 0.2.2.cmd](../Start%20HIVE%200.2.2.cmd)。渲染路线见 [开发规划](office-engine-roadmap.md)，0.2.1 的 ONLYOFFICE 对标见 [Office 本地实验](office-experiment.md)。
 
 ### Hive-agent 配对
 
-- Hive-agent 候选路径为项目上一级的 .work/022-hive-agent/agent-candidate。候选的 UI 位于 dist，服务位于 backend/bin/Debug/net10.0。Context 构建使用 .NET 11，Agent 候选需要 .NET 10 运行时。
-- 在 0.2.2 顶栏点「打开 Hive-agent」可进入独立聊天。在文档 AI 区或「设置 → 模型」可以打开 Hive-agent 的模型设置。文档建议沿用 HIVE 的预览、采纳与保存，使用 Hive-agent 当前选中的 API 模型。
-- 文档建议通过同一 Windows 用户下的具名管道传输。本机配对按 Hive-agent 资料目录定位。HIVE_CONTEXT_EXTERNAL_AGENT=1 启用接入，HIVE_CONTEXT_AGENT_PROFILE 指向对应的 Agent 资料目录。后端转发文本、进度和完成状态。
-- 普通对话和模型密钥由 Hive-agent 管理。文档建议在 HIVE 预览，采纳和保存沿用文档流程。配对候选和正式资料各有启动目录。
+- 启动器从 `K:\Hive-Core\Hive-agent` 构建 UI 和 .NET 10 后端。两项产物都写入 0.2.2 的外置构建目录。需要时可通过 `HIVE_CONTEXT_AGENT_SOURCE` 指定其他源目录。首次使用先在两份源码各运行一次 `npm ci`。
+- HIVE 顶栏的「打开 Hive-agent」打开全局聊天。「设置 → 模型」打开同一套 Hive-agent 的模型管理。HIVE 移除了右侧对话栏与本地模型配置页，选区标注仍在顶栏和编辑器中使用。
+- Hive-agent 默认使用 `%APPDATA%\hive-agent` 中的已有资料。模型服务、密钥和对话在 Hive-agent 管理。本机桥接通过当前 Windows 用户的具名管道定位 Agent，`HIVE_CONTEXT_AGENT_PROFILE` 可覆盖该资料目录。
+- 已在运行的旧测试窗口需要正常退出后再启动 0.2.2。若使用同一资料目录的 Hive-agent 旧实例仍在运行，先正常关闭该实例，再用配对入口启动。
+- 文档生成的后端接口保留供后续功能接入。此版从外部打开 Agent 时只传页面标识。
 
 ## 1. 环境
 

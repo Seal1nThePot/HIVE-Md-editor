@@ -227,7 +227,6 @@ export default function Editor({
   onFocus,
   onFind,
   onOpenLink,
-  onDraftSelection,
   documentFile='',
   annotationTool=false,
   searchActive=false,
@@ -247,7 +246,6 @@ export default function Editor({
   onFocus?:()=>void;
   onFind?:(replace?:boolean)=>void;
   onOpenLink?:(target:string)=>void;
-  onDraftSelection?:(text:string,table?:{ordinal:number})=>void;
   documentFile?:string;
   annotationTool?:boolean;
   searchActive?:boolean;
@@ -540,5 +538,5 @@ export default function Editor({
       }}/>}
     <div className="split-main" ref={mainHost}/>
   </div>
-    {awake&&context&&editorRef.current&&onMarkSelection&&<EditorContextMenu editor={editorRef.current} point={context} input={context.input} link={context.link} onOpenLink={openEditorLink} onClose={()=>setContext(null)} onDraftSelection={onDraftSelection} onMark={onMarkSelection} onUnmark={onUnmarkSelection} annotationId={context.annotationId} onShowAnnotations={onShowAnnotations} onError={onError}/>}</>;
+    {awake&&context&&editorRef.current&&onMarkSelection&&<EditorContextMenu editor={editorRef.current} point={context} input={context.input} link={context.link} onOpenLink={openEditorLink} onClose={()=>setContext(null)} onMark={onMarkSelection} onUnmark={onUnmarkSelection} annotationId={context.annotationId} onShowAnnotations={onShowAnnotations} onError={onError}/>}</>;
 }

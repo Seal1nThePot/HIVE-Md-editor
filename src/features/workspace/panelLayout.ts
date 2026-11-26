@@ -9,7 +9,7 @@ export type DockTree =
 export const leaf = (panel: string): DockTree => ({ type: "panel", panel });
 export function initialDockTree(): DockTree {
   return { type: "split", id: "initial-files", axis: "x", ratio: .2, a: leaf("files"),
-    b: { type: "split", id: "initial-chat", axis: "x", ratio: .68, a: leaf("editor"), b: leaf("conversation") } };
+    b: leaf("editor") };
 }
 export function dockedPanels(tree: DockTree | null): string[] {
   return !tree ? [] : tree.type === "panel" ? [tree.panel] : tree.type==='group'?[...tree.panels]:[...dockedPanels(tree.a), ...dockedPanels(tree.b)];

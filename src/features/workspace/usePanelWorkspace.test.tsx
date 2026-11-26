@@ -4,6 +4,7 @@ import {NativeHostRuntime,type NativeFloatOptions} from './nativeHostRuntime';
 import {usePanelWorkspace,type PanelWorkspacePlacement} from './usePanelWorkspace';
 import {defaultWorkspace,hideWorkspacePanel,type WorkspaceLayout} from './workspaceState';
 import {dockedPanels,type Rect} from './panelLayout';
+import {legacyWorkspace} from './legacyDockFixtures';
 import * as layoutModule from './panelLayout';
 import {writeFileSync,mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -52,7 +53,7 @@ function fixture(enabled=true,implementation=usePanelWorkspace,initial?:PanelWor
   let measure=()=>{};
   vi.stubGlobal('ResizeObserver',class{constructor(callback:()=>void){measure=callback;}observe(){}disconnect(){}});
   const runtime=new NativeHostRuntime(()=>{desktop.windows=runtime.windows();hooks.dirty=true;},vi.fn());
-  for(const id of ['files','repositories','trash','conversation','outline','scratch'])runtime.handles.set(id,{mount:vi.fn(),home:vi.fn(),active:vi.fn(),title:()=>id,dirty:()=>true,focus:vi.fn(),isComposing:()=>false});
+  for(const id of ['files','repositories','trash','toc','outline','scratch'])runtime.handles.set(id,{mount:vi.fn(),home:vi.fn(),active:vi.fn(),title:()=>id,dirty:()=>true,focus:vi.fn(),isComposing:()=>false});
   let hostNumber=0;
   const connect=(id:string,members:string[],options:NativeFloatOptions={},group=false)=>{
     if(runtime.registry.get(id))return;
@@ -93,15 +94,28 @@ it('starts a new repository with the prior measured stage, split ratio, and shel
   if(layout.tree?.type!=='split')throw new Error('Expected the default split');
   layout.tree=layoutModule.resizeDockSplit(layout.tree,layout.tree.id,.3);
   before.act(workspace=>workspace.restoreLayout(layout));
-  before.act(workspace=>workspace.minimize('conversation'));
+  before.act(workspace=>workspace.panel('toc').dockAtEdge('right'));
+  before.act(workspace=>workspace.minimize('toc'));
   const placement=before.workspace.capturePlacement();
   const files=before.workspace.panel('files').style;
 
   const after=fixture(true,usePanelWorkspace,placement);
   expect(placement.bounds).toEqual(bounds);
   expect(after.workspace.panel('files').style).toEqual(files);
-  expect(after.workspace.isOpen('conversation')).toBe(false);
-  expect(after.workspace.autoHideItems).toEqual([{id:'conversation',edge:'right',offset:expect.any(Number),active:false}]);
+  expect(after.workspace.isOpen('toc')).toBe(false);
+  expect(after.workspace.autoHideItems).toEqual([{id:'toc',edge:'right',offset:expect.any(Number),active:false}]);
+});
+
+it('removes legacy AI panes from the dock, groups and rail while retaining the live panels',()=>{
+  const f=fixture(),legacy=legacyWorkspace();
+  const hidden=hideWorkspacePanel(legacy,'conversation',rect,true,{edge:'right',offset:.25,rect});
+  const layout={...hidden,open:[...hidden.open,'basis','toc'],floatingGroups:[{type:'group' as const,id:'old-tools',panels:['basis','toc'],active:'basis'}],rects:{...hidden.rects,'old-tools':rect}};
+  f.act(w=>w.restoreLayout(layout));
+  expect(f.workspace.openIds).toEqual(['files','editor','toc']);
+  expect(f.workspace.autoHideItems).toEqual([]);
+  expect(f.workspace.capture().floatingGroups).toEqual([]);
+  expect(f.workspace.capture().rects.toc).toEqual(rect);
+  expect(dockedPanels(f.workspace.capture().tree)).toEqual(['files','editor']);
 });
 
 const floatingTools=():WorkspaceLayout=>({...defaultWorkspace(),open:['editor','files','trash'],floatingGroups:[{type:'group',id:'tools',panels:['files','trash'],active:'files'}]});
@@ -131,27 +145,28 @@ if(process.env.HIVE_WORKSPACE_BENCHMARK){
   });
 }
 describe('unified native presentation transitions',()=>{
-  it('raises a docked conversation without changing its layout and focuses the main shell',()=>{
+  it('raises a docked toc without changing its layout and focuses the main shell',()=>{
     const f=fixture();
+    f.act(w=>w.panel('toc').dockAtEdge('right'));
     const before=f.workspace.capture();
-    f.act(w=>w.reveal('conversation'));
+    f.act(w=>w.reveal('toc'));
     expect(f.workspace.capture()).toEqual(before);
-    expect(f.workspace.panel('conversation').style.zIndex).toBeGreaterThan(100);
+    expect(f.workspace.panel('toc').style.zIndex).toBeGreaterThan(100);
     expect(window.hiveDesktop?.windowCommand).toHaveBeenLastCalledWith('focus');
-    f.act(w=>w.reveal('conversation'));
-    expect(f.workspace.isOpen('conversation')).toBe(true);
+    f.act(w=>w.reveal('toc'));
+    expect(f.workspace.isOpen('toc')).toBe(true);
     f.act(w=>w.panel('files').raise());
-    expect(f.workspace.panel('conversation').style.zIndex).toBe(1);
+    expect(f.workspace.panel('toc').style.zIndex).toBe(1);
   });
-  it('focuses an existing native conversation host without detaching again',()=>{
+  it('focuses an existing native toc host without detaching again',()=>{
     const f=fixture();
-    f.act(w=>w.floatNativePanel('conversation'));
-    const host=f.runtime.registry.get('conversation')!;
+    f.act(w=>w.floatNativePanel('toc'));
+    const host=f.runtime.registry.get('toc')!;
     const opened=f.desktop.detach.mock.calls.length;
-    f.act(w=>w.reveal('conversation'));
-    expect(f.runtime.registry.get('conversation')).toBe(host);
+    f.act(w=>w.reveal('toc'));
+    expect(f.runtime.registry.get('toc')).toBe(host);
     expect(f.desktop.detach.mock.calls.length).toBe(opened);
-    expect(f.desktop.reveal).toHaveBeenCalledWith('conversation');
+    expect(f.desktop.reveal).toHaveBeenCalledWith('toc');
     expect(window.hiveDesktop?.windowCommand).toHaveBeenLastCalledWith('focus',host.id);
   });
   it('opens repository management in a wide native host and preserves the standard shelf and return transitions',()=>{
@@ -164,7 +179,7 @@ describe('unified native presentation transitions',()=>{
     f.act(w=>w.close('repositories'));expect(f.workspace.isOpen('repositories')).toBe(false);
   });
   it.each([1,17,491,20261117])('survives 2000 seeded mixed operations without an unreachable panel (seed %s)',seed=>{
-    const f=fixture(),ids=['files','trash','conversation','outline','scratch'];let value=seed;
+    const f=fixture(),ids=['files','trash','toc','outline','scratch'];let value=seed;
     const random=()=>{value^=value<<13;value^=value>>>17;value^=value<<5;return value>>>0;};
     for(let step=0;step<2000;step++){
       const id=ids[random()%ids.length],command=random()%8;
@@ -324,14 +339,14 @@ describe('pulling native shelf panels back into the workspace',()=>{
   it('extracts only the selected rail member and leaves the other native group member open',()=>{
     const f=fixture();let layout:WorkspaceLayout=defaultWorkspace();
     layout=hideWorkspacePanel(layout,'files',rect,true,{edge:'left',offset:.25,rect});
-    layout=hideWorkspacePanel(layout,'conversation',rect,true,{edge:'right',offset:.25,rect});
-    layout={...layout,open:[...layout.open,'files','conversation'],minimized:[],floatingGroups:[{type:'group',id:'tools',panels:['files','conversation'],active:'files'}]};
+    layout=hideWorkspacePanel(layout,'toc',rect,true,{edge:'right',offset:.25,rect});
+    layout={...layout,open:[...layout.open,'files','toc'],minimized:[],floatingGroups:[{type:'group',id:'tools',panels:['files','toc'],active:'files'}]};
     f.act(w=>w.restoreLayout(layout));expect(f.desktop.windows.size).toBe(2);
-    const source=f.runtime.registry.get('conversation')!;
+    const source=f.runtime.registry.get('toc')!;
     f.act(w=>w.dockAutoHideRail('left',280));
     expect(f.workspace.panel('files').visible).toBe(true);expect(f.desktop.windows.has('files')).toBe(false);
-    expect(f.runtime.registry.get('conversation')).toBe(source);expect(source.members).toEqual(['conversation']);expect(source.resource.cleanup).not.toHaveBeenCalled();
-    expect(f.workspace.autoHideItems.map(item=>item.id)).toEqual(['conversation']);
+    expect(f.runtime.registry.get('toc')).toBe(source);expect(source.members).toEqual(['toc']);expect(source.resource.cleanup).not.toHaveBeenCalled();
+    expect(f.workspace.autoHideItems.map(item=>item.id)).toEqual(['toc']);
   });
   it.each(['composing','locked','invalid width','return rejected'] as const)('preserves the shelf when %s prevents the transition',reason=>{
     const f=fixture();f.act(w=>w.floatNativePanel('files'));f.act(w=>w.minimize('files'));f.act(w=>w.toggleAutoHide('files'));

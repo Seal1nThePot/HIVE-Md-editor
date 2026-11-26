@@ -18,7 +18,6 @@ export default function ScratchPad({
   onShowAnnotations,
   onEditorFocus,
   onFind,
-  onDraftSelection,
   annotationTool=false,
   searchActive=false,
   active = false,
@@ -34,7 +33,6 @@ export default function ScratchPad({
   onShowAnnotations?:(context:import('../editor/EditorContextMenu').AnnotationContext)=>void;
   onEditorFocus?:()=>void;
   onFind?:(replace?:boolean)=>void;
-  onDraftSelection?:(text:string)=>void;
   annotationTool?:boolean;
   searchActive?:boolean;
   active?: boolean;
@@ -233,7 +231,7 @@ export default function ScratchPad({
       </div>
       <div className="scratch-meta">文档目录中的 Markdown 文件 · 自动保存</div>
       {ready ? (
-        <Editor keepAlive={keepAlive} initialState={state.current} documentFile="自由草稿.md" annotationTool={annotationTool} searchActive={searchActive} onFind={onFind} onDraftSelection={onDraftSelection} onReady={onReady} onUpdate={onUpdate} onMarkSelection={onMarkSelection} onUnmarkSelection={onUnmarkSelection} onShowAnnotations={onShowAnnotations} onError={onError} onFocus={onEditorFocus}/>
+        <Editor keepAlive={keepAlive} initialState={state.current} documentFile="自由草稿.md" annotationTool={annotationTool} searchActive={searchActive} onFind={onFind} onReady={onReady} onUpdate={onUpdate} onMarkSelection={onMarkSelection} onUnmarkSelection={onUnmarkSelection} onShowAnnotations={onShowAnnotations} onError={onError} onFocus={onEditorFocus}/>
       ) : !ready && active ? (
         <div className="scratch-loading">
           <p>{status}</p>

@@ -21,7 +21,7 @@ describe('corrupted saved layout injection',()=>{
       }
       expect(()=>parseViewCollection(JSON.stringify(value)),`corruption ${index}`).toThrow();
     }
-    expect(parseViewCollection(valid).views[0].layout.open).toEqual(['files','editor','conversation']);expect(Object.prototype).not.toHaveProperty('polluted');
+    expect(parseViewCollection(valid).views[0].layout.open).toEqual(['files','editor']);expect(Object.prototype).not.toHaveProperty('polluted');
   });
   it('rejects excessive depth, truncated JSON and oversized stored records without a stack overflow',()=>{
     let nested:unknown={};for(let index=0;index<100;index++)nested={next:nested};

@@ -27,9 +27,8 @@ html.hive-theme-light .cm-preview-link { color:var(--hive-link) !important; }
 /* Separate surfaces are semantic, independent of legacy color matching. */
 html .workbench.free-workbench { background:var(--hive-workspace-bg) !important; }
 html .document-pane, html .document-pane .cm-editor, html .scratch-workspace .cm-editor { background:var(--hive-document-bg) !important; }
-html .sidebar.workspace-panel, html .chat-panel.workspace-panel, html .independent-workspace-panel { background:var(--hive-panel-bg) !important; border-color:var(--hive-surface-border) !important; }
-html .sidebar-title, html .chat-header, html .document-tabs, html .independent-panel-header,
-html .workspace-tabs, html .panel-status-footer { background:var(--hive-header-bg) !important; border-color:var(--hive-panel-inner-border) !important; }
+html .sidebar.workspace-panel, html .independent-workspace-panel { background:var(--hive-panel-bg) !important; border-color:var(--hive-surface-border) !important; }
+html .sidebar-title, html .document-tabs, html .independent-panel-header, html .workspace-tabs, html .panel-status-footer { background:var(--hive-header-bg) !important; border-color:var(--hive-panel-inner-border) !important; }
 html .workspace-group-header { border-color:var(--hive-surface-border); border-bottom-color:var(--hive-panel-inner-border) !important; }
 html .workspace-group-header .workspace-tabs > button { border-right-color:var(--hive-panel-inner-border) !important; }
 html .document-tabs .document-tab, html .workspace-tabs > button[aria-selected=true] { background:var(--hive-raised-bg) !important; color:var(--hive-raised-text) !important; }
@@ -41,7 +40,7 @@ html .office-ribbon,html .office-ribbon .ribbon-body { background:var(--hive-rib
 html .office-ribbon .ribbon-tabs { background:var(--hive-ribbon-title-bg) !important; }
 html .office-ribbon { box-sizing:border-box; border:0; border-bottom:1px solid var(--hive-ribbon-border); }
 html .ribbon-tabs,html .ribbon-group { border-color:var(--hive-ribbon-border) !important; }
-html .app-header button,html .sidebar [role=treeitem],html .sidebar-title,html .chat-header,html .independent-panel-header { color:var(--text); }
+html .app-header button, html .sidebar [role=treeitem], html .sidebar-title, html .independent-panel-header { color:var(--text); }
 html .office-ribbon .ribbon-tabs button { color:var(--hive-ribbon-title-text); }
 html .office-ribbon .ribbon-body button { color:var(--hive-ribbon-content-text); }
 html .office-ribbon .ribbon-body .ribbon-heading-select:not(:disabled),
@@ -92,7 +91,7 @@ html .settings-page input:not([type=color]):not([type=range]),html .settings-pag
 html .settings-sidebar nav button.active { color:var(--hive-selection-text); }
 html .settings-primary { color:var(--hive-on-accent); }
 html .app-header,html .app-header button { color:var(--hive-titlebar-text); }
-html .sidebar-title,html .chat-header,html .document-tabs,html .independent-panel-header,html .workspace-tabs,html .panel-status-footer { color:var(--hive-header-text); }
+html .sidebar-title, html .document-tabs, html .independent-panel-header, html .workspace-tabs, html .panel-status-footer { color:var(--hive-header-text); }
 html .sidebar [role=treeitem][aria-selected=true] { color:var(--hive-selection-text); }
 html .workspace-panel input:not([type=checkbox]):not([type=range]),html .workspace-panel select,html .workspace-panel .composer,html .workspace-panel .composer textarea { color:var(--hive-input-text); }
 html .workspace-panel input::placeholder,html .workspace-panel textarea::placeholder { color:var(--hive-input-text); opacity:1; }
@@ -111,8 +110,6 @@ html .cm-editor .cm-preview-link,html .settings-page a,html .app-shell a { text-
 .theme-color-opacity output { font-size:10px; color:var(--muted); }
 
 /* Native toolbar hosts keep a transparent canvas around the rounded controls. */
-html body.desktop-toolbar-window .desktop-panel-shell,
-html body.desktop-toolbar-window .workbench.free-workbench { background:transparent !important; }
 .reasoning-track-color-fields{display:flex;align-items:end;gap:10px;flex-wrap:wrap;justify-content:flex-end}.reasoning-track-color-fields>div{display:flex;flex-direction:column;gap:4px}.reasoning-track-color-fields>div>span:first-child{font-size:calc(11px * var(--text-scale,1));color:var(--muted)}.reasoning-track-color-fields .settings-secondary{padding:6px 9px}
 
 /* 自定义配色二层：顶层只留入口，颜色按主版面折叠分组 */

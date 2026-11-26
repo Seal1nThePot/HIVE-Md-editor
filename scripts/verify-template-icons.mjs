@@ -23,7 +23,7 @@ const retiredIds=['olive-gold','mediterranean-blue',retired,'hive-moss-gold-stud
 const themeKey='hive.theme.v1';
 const historyButton='button[aria-label="历史记录"]';
 const historyIcon=historyButton+' svg[data-hive-icon="history.open"]';
-const annotationButton='.global-toolbar-native .dock-annotation-button';
+const annotationButton='button[aria-label="标注工具"]';
 const annotationIcon=annotationButton+' svg[data-hive-icon="annotation.markSelection"]';
 const searchIcon='.settings-search svg[data-hive-icon="settings.search"]';
 const taskRow='.explorer-row[data-path="icon-check.md"]';
@@ -104,25 +104,19 @@ async function worker(fixture){
 
     await waitFor(()=>attemptedPresentation&&held.length>0,'theme startup while icon reads are held');
     assert.ok(!main.isVisible());
-    const toolbar=await waitFor(async()=>{
-      for(const window of BrowserWindow.getAllWindows()){
-        const url=window.webContents.getURL();
-        if(url.startsWith('http://127.0.0.1:')&&new URL(url).searchParams.get('panelWindow')==='global-toolbar'&&await exists(window,annotationButton))return window;
-      }
-    },'the native writing toolbar');
     await waitPath(main,historyIcon,firstPath(builtins['history.open']),'startup shows the built-in glyph during a held icon request');
-    await waitPath(toolbar,annotationIcon,firstPath(builtins['annotation.markSelection']),'native annotation toolbar shows the built-in glyph during a held icon request');
+    await waitPath(main,annotationIcon,firstPath(builtins['annotation.markSelection']),'main annotation toolbar shows the built-in glyph during a held icon request');
     releaseIcons();
     await waitPath(main,historyIcon,trace(10),'startup loads the selected template glyph');
-    await waitPath(toolbar,annotationIcon,trace(11),'native annotation toolbar loads the selected template glyph');
+    await waitPath(main,annotationIcon,trace(11),'main annotation toolbar loads the selected template glyph');
     await waitFor(()=>exists(main,taskRow),'the fixture file in the explorer');
     await click(main,taskRow);
     await waitFor(()=>exists(main,taskIcon),'a rendered CodeMirror task glyph');
-    const toolbarPressed=()=>run(toolbar,`document.querySelector(${JSON.stringify(annotationButton)}).getAttribute('aria-pressed')==='true'`);
+    const toolbarPressed=()=>run(main,`document.querySelector(${JSON.stringify(annotationButton)}).getAttribute('aria-pressed')==='true'`);
     const editorInAnnotationMode=()=>exists(main,'.document-pane:not([inert]) .editor-host.annotation-tool-active');
-    await click(toolbar,annotationButton);
-    await waitFor(async()=>await toolbarPressed()&&await editorInAnnotationMode(),'native toolbar marking mode');
-    record('native annotation toolbar still enables marking mode',true);
+    await click(main,annotationButton);
+    await waitFor(async()=>await toolbarPressed()&&await editorInAnnotationMode(),'main toolbar marking mode');
+    record('main annotation toolbar still enables marking mode',true);
 
     await click(main,'button[aria-label="设置"]');
     const settings=await waitFor(async()=>{
@@ -171,7 +165,7 @@ async function worker(fixture){
     const switchToBlue=()=>selectTemplate(blueName);
     await switchToBlue();
     await waitPath(main,historyIcon,trace(12),'template selection updates the mounted history glyph');
-    await waitPath(toolbar,annotationIcon,trace(13),'template selection updates the native annotation toolbar glyph');
+    await waitPath(main,annotationIcon,trace(13),'template selection updates the main annotation toolbar glyph');
     await waitPath(settings,searchIcon,trace(8),'missing template key uses the external root pack');
     const unchanged=await get(route+'?iconPackRevision='+initial.iconPack.packRevision);
     assert.equal(unchanged.iconPackUnchanged,true);
@@ -183,7 +177,7 @@ async function worker(fixture){
     await writePack(blueFile,{'history.open':override(14),SquareCheck:override(15),'annotation.markSelection':override(17)});
     await waitPath(main,historyIcon,trace(14),'hot edit updates the mounted glyph');
     await waitPath(main,taskIcon,trace(15),'hot edit updates the mounted CodeMirror glyph');
-    await waitPath(toolbar,annotationIcon,trace(17),'hot edit updates the native annotation toolbar glyph');
+    await waitPath(main,annotationIcon,trace(17),'hot edit updates the main annotation toolbar glyph');
     assert.ok(await toolbarPressed()&&await editorInAnnotationMode());
     record('hot edit preserves annotation mode in the toolbar and editor',true);
     assert.equal(await run(main,`window.templateTestTaskSvg===document.querySelector(${JSON.stringify(taskIcon)})`),true);
@@ -215,10 +209,10 @@ async function worker(fixture){
     await click(main,checkedTask);
     await waitFor(()=>exists(main,'.cm-preview-task[aria-checked="false"]'),'the task toggles after icon recovery');
     record('the CodeMirror task control remains operable',true);
-    await waitPath(toolbar,annotationIcon,firstPath(bundled.icons['annotation.markSelection']),'missing override restores the bundled annotation glyph');
-    await click(toolbar,annotationButton);
-    await waitFor(async()=>!await toolbarPressed()&&!await editorInAnnotationMode(),'native toolbar marking mode off');
-    record('native annotation toolbar still disables marking mode',true);
+    await waitPath(main,annotationIcon,firstPath(bundled.icons['annotation.markSelection']),'missing override restores the bundled annotation glyph');
+    await click(main,annotationButton);
+    await waitFor(async()=>!await toolbarPressed()&&!await editorInAnnotationMode(),'main toolbar marking mode off');
+    record('main annotation toolbar still disables marking mode',true);
     await click(main,historyButton);
     await waitFor(()=>exists(main,'.history-page'),'history button still opens its page');
     record('history remains operable after template damage and recovery',true);

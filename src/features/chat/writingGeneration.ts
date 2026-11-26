@@ -9,7 +9,7 @@ import { targetForNode, type WritingNode } from '../outline/writingNodes';
 import { activeModelLabel, type Config } from '../settings/modelConfig';
 import { referenceOverrides, fitReferenceMessages, type ReferenceSource, type ResolvedReferences } from './referenceSources';
 import type { ChatMessageDetails, Message } from './chatTypes';
-import type { InputBasisRequest } from './InputBasisPanel';
+import type { InputBasisRequest } from './writingRequest';
 import type { ReasoningEffort } from './modelReasoning';
 import { generateDemoText, streamModelText } from './generationTransport';
 import {appendChatAttachments,type ChatAttachment} from './chatAttachments';

@@ -90,13 +90,11 @@ describe('repository switching preserves save guards',()=>{
     t.opts.fileWorkspace.update=async(patch:unknown)=>{expect(patch).toEqual({root:'other'});events.push('switch');};
     await t.actions().switchWorkspace('other');expect(events).toEqual(['flush','save','switch']);expect(t.opts.switching.current).toBe(false);
   });
-  it('does not switch after a save failure or while AI content still needs attention',async()=>{
-    for(const reason of ['save','generation','proposal','prompt']) {
+  it('does not switch after a save failure or while a document has a pending proposal',async()=>{
+    for(const reason of ['save','proposal']) {
       const t=setup(),session=t.add('editor','draft.md');t.edit(session);t.opts.fileWorkspace.update=vi.fn();
       if(reason==='save')t.opts.saveSession=async()=>false;
-      if(reason==='generation')t.opts.running.current=true;
       if(reason==='proposal')t.opts.proposal.current={id:'pending'};
-      if(reason==='prompt')t.opts.prompt='unsent';
       await expect(t.actions().switchWorkspace('other')).rejects.toThrow();
       expect(t.opts.fileWorkspace.update).not.toHaveBeenCalled();expect(session.dirty).toBe(true);expect(t.opts.switching.current).toBe(false);
     }
@@ -112,12 +110,12 @@ describe('repository switching preserves save guards',()=>{
     expect(t.opts.fileWorkspace.update).not.toHaveBeenCalled();
   });
   it('leaves the current repository intact when removing it fails a switch guard',async()=>{
-    for(const reason of ['disk conflict','pending edits','unsent AI draft','composition']){
+    for(const reason of ['disk conflict','pending edits','pending proposal','composition']){
       const t=setup(),session=t.add('editor','draft.md');t.edit(session);
       t.opts.fileWorkspace.manage=vi.fn();
       if(reason==='disk conflict')t.opts.saveSession=async()=>false;
       if(reason==='pending edits')t.opts.saveSession=async()=>true;
-      if(reason==='unsent AI draft')t.opts.hasUnsentChatDraft=()=>true;
+      if(reason==='pending proposal')t.opts.proposal.current={id:'pending'};
       if(reason==='composition')t.opts.fileWorkspace.flush=async()=>{throw new Error('请先完成当前输入法组词');};
       await expect(t.actions().removeRepository('space')).rejects.toThrow();
       expect(t.opts.fileWorkspace.manage).not.toHaveBeenCalled();
@@ -154,13 +152,12 @@ describe('shared file preflight and mutation outcomes',()=>{
     await expect(t.actions().manageFile({action:'trash',path:'one.md'})).rejects.toThrow('待审建议');
     expect(t.opts.api).not.toHaveBeenCalled();expect(t.opts.structuring.current).toBe(false);
   });
-  it('rechecks workspace, AI, context and text after a flush without issuing a mutation',async()=>{
-    for(const change of ['workspace','unmount','generation','proposal','text','session','switching','saving']){
+  it('rechecks workspace, proposal, context and text after a flush without issuing a mutation',async()=>{
+    for(const change of ['workspace','unmount','proposal','text','session','switching','saving']){
       const t=setup(),session=t.add('editor','one.md'),flush=deferred();t.opts.fileWorkspace.flush=()=>flush.promise;
       const pending=t.actions().manageFile({action:'move',path:'one.md',parent:'destination'});
       if(change==='workspace')t.opts.fileWorkspace.info={id:'another',root:'other'};
       else if(change==='unmount')t.opts.appAlive.current=false;
-      else if(change==='generation')t.opts.running.current=true;
       else if(change==='proposal')t.opts.proposal.current={id:'new'};
       else if(change==='text')t.edit(session);
       else if(change==='session')t.add('editor','one.md','replacement');

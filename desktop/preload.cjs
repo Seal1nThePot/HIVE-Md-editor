@@ -58,7 +58,6 @@ contextBridge.exposeInMainWorld('hiveDesktop', Object.freeze({
   panelRect: id => typeof id === 'string' ? ipcRenderer.sendSync('hive:panel-rect', id) : null,
   panelDrag: (id, phase, edge, free) => { if (typeof id === 'string' && ['start','move','end','cancel'].includes(phase) && (edge === undefined || ['n','s','e','w','ne','nw','se','sw'].includes(edge))) { if (phase === 'start') return ipcRenderer.sendSync('hive:panel-drag', id, phase, edge, free === true); ipcRenderer.send('hive:panel-drag', id, phase, edge, free === true); } return false; },
   dockOverlay: feedback => { if (feedback === null || (feedback && typeof feedback === 'object')) ipcRenderer.send('hive:dock-overlay', feedback); },
-  dockTooltip: value => { if (value === null || (value && typeof value === 'object')) ipcRenderer.send('hive:dock-tooltip', value); },
   onPanelMove: callback => {
     if (typeof callback !== 'function') throw new TypeError('callback must be a function');
     const listener = (_event, data) => callback(data);

@@ -1,9 +1,10 @@
+import {legacyDockTree} from './legacyDockFixtures';
 import {describe,it,expect} from 'vitest';
-import {initialDockTree,measureDockTree,dockedPanels} from './panelLayout';
+import {measureDockTree,dockedPanels} from './panelLayout';
 import {visibleDockTree,visibleFloatingGroups,railDropAt} from './nativeDocking';
 describe('native panel layout projection',()=>{
   it('fills a detached panel slot without changing its return anchor',()=>{
-    const home=initialDockTree(),snapshot=structuredClone(home),bounds={x:0,y:0,width:1000,height:600};
+    const home=legacyDockTree(),snapshot=structuredClone(home),bounds={x:0,y:0,width:1000,height:600};
     const visible=visibleDockTree(home,['conversation']);
     expect(dockedPanels(visible)).toEqual(['files','editor']);
     const editor=measureDockTree(visible,bounds).panels.editor;

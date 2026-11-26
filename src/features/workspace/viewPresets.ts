@@ -1,11 +1,11 @@
-import {z} from 'zod';
-import type {Mode} from '../../shared/core';
-import {omitWorkspacePanels,type WorkspaceLayout} from './workspaceState';
-import {trashPreviewTabPrefix} from '../editor/editorSessionTypes';
-import {dockedPanels,type DockTree} from './panelLayout';
-import type {Appearance} from '../settings/useAppearance';
-import type {EditorDisplayMode} from '../editor/splitView';
-import {normalizeStatus,type StatusKey,type CountMode} from '../editor/statusModel';
+import { z } from 'zod';
+import type { Mode } from '../../shared/core';
+import { omitWorkspacePanels, type WorkspaceLayout } from './workspaceState';
+import { trashPreviewTabPrefix } from '../editor/editorSessionTypes';
+import { dockedPanels, type DockTree } from './panelLayout';
+import type { Appearance } from '../settings/useAppearance';
+import type { EditorDisplayMode } from '../editor/splitView';
+import { normalizeStatus, type StatusKey, type CountMode } from '../editor/statusModel';
 
 export type ViewEditor={id:string;file:string|null;anchor:number;head:number;scrollTop:number;scrollLeft?:number;imagePath?:string;typewriter?:boolean;displayMode?:EditorDisplayMode;landing?:boolean};
 // A saved blank tab must never reuse an untitled manuscript buffer.
@@ -16,7 +16,7 @@ export function matchesViewEditor(session:{disk:{path:string}|null;landing?:bool
 export function omitTransientDocumentTabs(layout:WorkspaceLayout,externalTabs=new Set<string>()):WorkspaceLayout {
   return omitWorkspacePanels(layout,id=>!id.startsWith(trashPreviewTabPrefix)&&!externalTabs.has(id));
 }
-export type ViewSnapshot={layout:WorkspaceLayout;editors:ViewEditor[];activeEditor:string;appearance:Appearance;statusItems:StatusKey[];statusCountMode?:CountMode;filter:string;collapsed:string[];chatOrb:boolean;orbPosition?:{x:number;y:number};orbBounds:{width:number;height:number}};
+export type ViewSnapshot={layout:WorkspaceLayout;editors:ViewEditor[];activeEditor:string;appearance:Appearance;statusItems:StatusKey[];statusCountMode?:CountMode;filter:string;collapsed:string[];chatOrb?:boolean;orbPosition?:{x:number;y:number};orbBounds?:{width:number;height:number}};
 export type ViewPreset=ViewSnapshot&{id:string;name:string;mode:Mode;updatedAt:string};
 export type ViewCollection={version:1;views:ViewPreset[]};
 const id=z.string().min(1).max(160).refine(value=>!['__proto__','prototype','constructor'].includes(value));
@@ -28,7 +28,7 @@ const restore=z.object({target:id,edge:z.enum(['left','right','top','bottom','ce
 const layout=z.object({locked:z.boolean().optional(),lockedPanels:z.array(id).max(64).optional(),tree:tree.nullable(),open:z.array(id).max(64),minimized:z.array(id).max(64),rects:z.record(id,rect),layers:z.record(id,finite),floatingGroups:z.array(group.extend({content:tree.optional()})).max(32),restore:z.record(id,restore),autoHide:z.record(id,z.object({edge:z.enum(['left','right','top','bottom']),offset:finite.min(0).max(1),rect,host:z.enum(['main','native']).optional()})).optional(),autoHideActive:id.nullable().optional()});
 const editor=z.object({id:id.refine(value=>value==='editor'||/^editor:[\w-]+$/.test(value)),file:z.string().min(1).max(1500).nullable(),anchor:finite.int().nonnegative(),head:finite.int().nonnegative(),scrollTop:finite.nonnegative(),scrollLeft:finite.nonnegative().optional(),typewriter:z.boolean().optional(),displayMode:z.enum(['live','preview','source','split']).optional(),landing:z.boolean().optional(),imagePath:z.string().min(1).max(1500).regex(/\.(png|jpe?g|gif|webp)$/i).optional()}).refine(value=>(!value.landing||value.file===null)&&(!value.imagePath||value.file===null&&!value.landing));
 const preset=z.object({id,name:z.string().trim().min(1).max(80),mode:z.enum(['discuss','outline','edit','continue']),updatedAt:z.string().datetime(),layout,editors:z.array(editor).min(1).max(48),activeEditor:id,
-  appearance:z.object({version:z.literal(1),uiScale:finite.min(80).max(150),textScale:finite.min(80).max(160),editorSize:finite.min(10).max(36),ribbonVisible:z.boolean().default(true),ribbonCollapsed:z.boolean().default(false),floatingToolbarVisible:z.boolean().default(true),panelLockGesture:z.enum(['doubleClick','longPress']).default('doubleClick'),splitOrder:z.enum(['source-first','semantic-first']).default('source-first')}),statusItems:z.array(z.string()).max(16),statusCountMode:z.enum(['characters','text']).optional(),filter:z.string().max(1000),collapsed:z.array(z.string().max(1500)).max(1000),chatOrb:z.boolean(),orbPosition:point.optional(),orbBounds:z.object({width:finite.positive(),height:finite.positive()})});
+  appearance:z.object({version:z.literal(1),uiScale:finite.min(80).max(150),textScale:finite.min(80).max(160),editorSize:finite.min(10).max(36),ribbonVisible:z.boolean().default(true),ribbonCollapsed:z.boolean().default(false),floatingToolbarVisible:z.boolean().default(true),panelLockGesture:z.enum(['doubleClick','longPress']).default('doubleClick'),splitOrder:z.enum(['source-first','semantic-first']).default('source-first')}),statusItems:z.array(z.string()).max(16),statusCountMode:z.enum(['characters','text']).optional(),filter:z.string().max(1000),collapsed:z.array(z.string().max(1500)).max(1000),chatOrb:z.boolean().optional(),orbPosition:point.optional(),orbBounds:z.object({width:finite.positive(),height:finite.positive()}).optional()});
 function depthSafe(value:unknown,depth=0):boolean {
   if(depth>36)return false;
   if(value&&typeof value==='object')return Object.values(value).every(item=>depthSafe(item,depth+1));
@@ -43,7 +43,7 @@ export function parseViewCollection(raw:string|null):ViewCollection {
   if(!result.success)throw new Error('保存的视图格式无效，已保留原记录。');
   const viewIds=new Set<string>();
   for(const view of result.data.views){
-    const editors=new Set(view.editors.map(item=>item.id)),known=new Set(['files','quick-open','repositories','conversation','outline','toc','scratch','annotations','basis','properties','search','trash',...editors]);
+    const editors=new Set(view.editors.map(item=>item.id)),known=new Set(['files','quick-open','repositories','chat','conversation','outline','toc','scratch','annotations','basis','properties','search','trash',...editors]);
     if(viewIds.has(view.id)||editors.size!==view.editors.length||!editors.has(view.activeEditor))throw new Error('保存的视图包含重复或缺失的编辑区。');
     viewIds.add(view.id);
     const active=[...dockedPanels(view.layout.tree),...view.layout.floatingGroups.flatMap(item=>item.panels)];

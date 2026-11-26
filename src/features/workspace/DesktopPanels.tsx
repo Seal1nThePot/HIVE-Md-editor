@@ -44,7 +44,6 @@ declare global {
     panelDrag:(id:string,phase:'start'|'move'|'end'|'cancel',edge?:string,free?:boolean)=>boolean;
     onPanelMove:(callback:(event:{id:string;phase:'move'|'end'|'cancel';x:number;y:number;free?:boolean})=>void)=>()=>void;
     dockOverlay:(feedback:{host?:string;guides:{key:string;label:string;button:Rect}[];ready:{preview:Rect;button?:Rect}|null;rail?:{edge:'left'|'right';rect:Rect};colors?:DockingColors;iconColors?:{accent:string;danger:string};iconOverrides?:DockIconOverrides}|null)=>void;
-    dockTooltip:(value:{id:'global-toolbar';text:string;anchor:Rect;width:number;height:number;background:string;color:string;border:string;shadow?:string;fontSize:number}|null)=>void;
   }}
 }
 type DesktopPanels={
@@ -103,7 +102,7 @@ export function DesktopPanelsProvider({children}:{children:ReactNode}){
   const beginDrag=useCallback((id:string,event:ReactPointerEvent<HTMLElement>,edge?:string)=>{
     id=runtime.registry.owner(id);const api=window.hiveDesktop;
     if(!api||event.button!==0||!event.isPrimary||composition.current||runtime.composing([...runtime.handles.keys()]))return;
-    if(!edge&&(event.target as Element).closest('button,input,textarea,a,select,[data-no-drag]')&&!(event.target as Element).closest('.global-toolbar-move,[data-panel-tab]'))return;
+    if(!edge&&(event.target as Element).closest('button,input,textarea,a,select,[data-no-drag]')&&!(event.target as Element).closest('[data-panel-tab]'))return;
     event.preventDefault();event.stopPropagation();dragCleanup.current?.();
     const target=event.currentTarget,win=target.ownerDocument.defaultView!,pointer=event.pointerId,start={x:event.clientX,y:event.clientY};
     const tabPress=!!(event.target as Element).closest('[data-panel-tab],.document-tab');let finished=false,free=event.altKey,moved=!tabPress;

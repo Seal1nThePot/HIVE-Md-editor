@@ -16,7 +16,7 @@
   font-family:inherit;
   font-size:.85em;
 }
-.hive-code-block>pre,.chat-markdown .hive-code-block>pre {
+.hive-code-block>pre {
   margin:0;
   padding:.65em .8em;
   border:0;

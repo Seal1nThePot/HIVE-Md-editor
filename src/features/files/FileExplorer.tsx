@@ -1,24 +1,22 @@
-import {isImagePath,isOfficePath} from './fileKinds';
-import {REFERENCE_DRAG_TYPE,referenceDragData,readReferenceDrag} from './referenceDrag';
-import {usePanelDocument} from '../../shared/panelDocument';
-import {Fragment,useEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction} from 'react';
-import {createPortal} from 'react-dom';
-import {ArrowDownWideNarrow,Check,ChevronDown,ChevronRight,FileImage,Folder,Icon,MoreHorizontal,Search,Sparkles,Upload,X,type IconName} from "../../shared/icons";
-import {explorerView,flattenEntries,mapEntryPath,parentPath,readOrder,remapOrder,reorderEntry,sortEntries,sortDirection,menuActions,independentEntries,selectRange,describeBatchResults,describePreflightFailure,type BatchItemResult,type Entry,type ExplorerOrder,type SortMode,type SortDirection} from './explorerState';
-import {useShortcutPreferences} from '../settings/ShortcutPreferences';
-import {matchesShortcut,shortcutLabel} from '../settings/shortcuts';
+import { isImagePath, isOfficePath } from './fileKinds';
+import { REFERENCE_DRAG_TYPE, referenceDragData, readReferenceDrag } from './referenceDrag';
+import { usePanelDocument } from '../../shared/panelDocument';
+import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowDownWideNarrow, Check, ChevronDown, ChevronRight, FileImage, Folder, Icon, MoreHorizontal, Search, Sparkles, Upload, X, type IconName } from "../../shared/icons";
+import { explorerView, flattenEntries, mapEntryPath, parentPath, readOrder, remapOrder, reorderEntry, sortEntries, sortDirection, menuActions, independentEntries, selectRange, describeBatchResults, describePreflightFailure, type BatchItemResult, type Entry, type ExplorerOrder, type SortMode, type SortDirection } from './explorerState';
+import { useShortcutPreferences } from '../settings/ShortcutPreferences';
+import { matchesShortcut, shortcutLabel } from '../settings/shortcuts';
 import './file-explorer.css';
 import ImageLibrary from './ImageLibrary';
-import type {WorkspaceReferenceSource} from '../chat/referenceSources';
-import {useFileWorkspace} from './WorkspaceContext';
-import {pastedDocumentPath} from './localDocumentPath';
-import type {WorkspaceTreeStatus} from './workspaceSync';
+import { useFileWorkspace } from './WorkspaceContext';
+import { pastedDocumentPath } from './localDocumentPath';
+import type { WorkspaceTreeStatus } from './workspaceSync';
 
 export type FileAction={action:string;path?:string;parent?:string;name?:string;type?:'file'|'folder';id?:string};
 export type FileResult={path:string;from?:string;type:'file'|'folder';id?:string;deletedAt?:string;warning?:string};
-type ReferenceDestination='basis'|'chat';
 type Props={entries:Entry[];workspaceId:string;root:string;file:string;dirty:boolean;filter:string;setFilter:(value:string)=>void;collapsed:Set<string>;setCollapsed:Dispatch<SetStateAction<Set<string>>>;treeStatus:WorkspaceTreeStatus;
-  onFolderVisit?:(path:string)=>void;onQuickOpenDrop?:(path:string)=>void;onRefresh?:()=>Promise<void>;onReferenceDrop?:(source:WorkspaceReferenceSource,destination:ReferenceDestination)=>void;onOpen:(path:string,newTab?:boolean)=>Promise<void>;onOpenPath?:(path:string)=>Promise<void>;onAction:(action:FileAction,options?:{quiet?:boolean})=>Promise<FileResult>;onPreflight?:(actions:FileAction[])=>Promise<void>;onReferenceBatch?:(sources:WorkspaceReferenceSource[])=>Promise<{path:string;ok:boolean;error?:string;warning?:string}[]>;onAI:(path:string)=>void;onOpenRepositories?:()=>void;renameRequest?:{path:string;key:string}};
+  onFolderVisit?:(path:string)=>void;onQuickOpenDrop?:(path:string)=>void;onRefresh?:()=>Promise<void>;onOpen:(path:string,newTab?:boolean)=>Promise<void>;onOpenPath?:(path:string)=>Promise<void>;onAction:(action:FileAction,options?:{quiet?:boolean})=>Promise<FileResult>;onPreflight?:(actions:FileAction[])=>Promise<void>;onOpenRepositories?:()=>void;renameRequest?:{path:string;key:string}};
 type Menu={x:number;y:number;entry?:Entry;sort?:boolean;more?:boolean};
 type Drop={path:string;where:'before'|'after'|'inside'};
 function sortIcon(mode:SortMode,direction:SortDirection):IconName {
@@ -26,13 +24,12 @@ function sortIcon(mode:SortMode,direction:SortDirection):IconName {
   if(mode==='name')return direction==='asc'?'file.sortAToZ':'file.sortZToA';
   return direction==='asc'?'file.sortOldest':'file.sortNewest';
 }
-export default function FileExplorer({entries,workspaceId,root,file,dirty,filter,setFilter,collapsed,setCollapsed,onOpen,onOpenPath,onAction,onAI,renameRequest,onReferenceDrop,onRefresh,onPreflight,onReferenceBatch,onOpenRepositories,onFolderVisit,onQuickOpenDrop,treeStatus}:Props){
+export default function FileExplorer({entries,workspaceId,root,file,dirty,filter,setFilter,collapsed,setCollapsed,onOpen,onOpenPath,onAction,renameRequest,onRefresh,onPreflight,onOpenRepositories,onFolderVisit,onQuickOpenDrop,treeStatus}:Props){
   const {bindings}=useShortcutPreferences();
   const document=usePanelDocument(),window=document.defaultView!;
   const storage='hive.explorer.v1:'+workspaceId;
   const space=useFileWorkspace();
   const pastedPath=onOpenPath&&pastedDocumentPath(filter);
-  const referenceDrop=useRef(onReferenceDrop);referenceDrop.current=onReferenceDrop;
   const quickOpenDrop=useRef(onQuickOpenDrop);quickOpenDrop.current=onQuickOpenDrop;
   const [externalDrop,setExternalDrop]=useState(false),[importStatus,setImportStatus]=useState(''),[imageRevision,setImageRevision]=useState(0);
   const [imagesOpen,setImagesOpen]=useState(false);
@@ -120,7 +117,6 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     if(action==='move'){if(selection.size>1&&selection.has(entry.path)){startBatch('move');return;}setMove(entry);setMoveParent(parentPath(entry.path));return;}
     if(action==='trash'){if(selection.size>1&&selection.has(entry.path)){startBatch('trash');return;}setDeleting(entry);return;}
     if(action==='search'){setScope(entry.path);setFilter('');expand(entry.path);openSearch();return;}
-    if(action==='ai'){if(isImagePath(entry.path)){setError('图片用于查看或插入正文，文字依据请选择 Markdown。');return;}if(selection.size>1&&selection.has(entry.path))void referenceBatch();else onAI(entry.path);return;}
     if(action==='copy'){await run(()=>navigator.clipboard.writeText(root.replace(/[\\/]$/,'')+'\\'+entry.path.replace(/\//g,'\\')));return;}
     if(action==='tab'){await run(()=>onOpen(entry.path,true),'open');return;}
     const result=await run(()=>onAction({action,path:entry.path}));if(result&&action==='duplicate')beginRename({name:result.path.split('/').at(-1)!,path:result.path,type:result.type});
@@ -154,12 +150,6 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       if(batch.kind==='move')store(nextOrder);if(batch.kind==='trash'&&succeeded.some(path=>scope===path||scope.startsWith(path+'/')))setScope('');setBatchResult(describeBatchResults(batch.entries,results));setSelection(new Set());
     }finally{if(valid())setOperation(null);}
   }
-  async function referenceBatch(){if(!chosen.length||busy)return;const owner=workspaceId,epoch=workspaceEpoch.current,entries=chosen,items=planned(entries),valid=()=>currentWorkspace.current===owner&&workspaceEpoch.current===epoch;setOperation('manage');setError('');setBatchResult([]);
-    try{
-      try{if(!onPreflight||!onReferenceBatch)throw new Error('批量添加依据不可用。');await onPreflight(items.map(item=>({action:'basis',path:item.path})));}catch(error){if(valid())setBatchResult(describePreflightFailure(entries,(error as Error).message));return;}
-      if(!valid())return;
-      try{const results=await onReferenceBatch!(items.map(item=>({path:item.path,type:item.type})));if(valid())setBatchResult(describeBatchResults(entries,results));}catch(error){if(valid())setBatchResult(entries.map(item=>item.path+'：未取得结果：'+(error as Error).message));}
-    }finally{if(valid())setOperation(null);}}
   async function dropAt(target:Drop){const source=drag.current;drag.current=null;setDrop(null);if(!source||source===target.path)return;
     const destination=target.where==='inside'?target.path:parentPath(target.path),name=source.split('/').at(-1)!,nextPath=[destination,name].filter(Boolean).join('/');
     if(destination===source||destination.startsWith(source+'/')){setError('不能把文件夹拖入自身。');return;}
@@ -175,15 +165,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     skipClick.current=false;
     const start={x:event.clientX,y:event.clientY},pointerId=event.pointerId,epoch=workspaceEpoch.current;
     const source=byPath.get(path);
-    const canReference=!!source&&(source.type==='folder'||/\.md$/i.test(source.path));
     let started=false,highlighted:HTMLElement|undefined;
-    function referenceAt(hit:Element|null):{target:HTMLElement;destination:ReferenceDestination}|undefined{
-      if(!canReference||!referenceDrop.current)return;
-      const target=hit?.closest<HTMLElement>('[data-reference-drop][data-reference-workspace]');
-      if(!target||target.dataset.referenceWorkspace!==workspaceId)return;
-      const destination=target.dataset.referenceDrop;
-      if(destination==='basis'||destination==='chat')return {target,destination};
-    }
     function quickOpenAt(hit:Element|null) {
       if(source?.type!=='folder'||!quickOpenDrop.current)return;
       const target=hit?.closest<HTMLElement>('[data-quick-open-drop][data-reference-workspace]');
@@ -214,10 +196,10 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       if(next.pointerId!==pointerId)return;
       if(!started&&Math.hypot(next.clientX-start.x,next.clientY-start.y)<5)return;
       started=true;skipClick.current=true;drag.current=path;next.preventDefault();
-      const hit=document.elementFromPoint(next.clientX,next.clientY),reference=referenceAt(hit);
+      const hit=document.elementFromPoint(next.clientX,next.clientY);
       const quickOpen=quickOpenAt(hit);
-      highlight(reference?.target||quickOpen);
-      if(reference||quickOpen){setDrop(null);return;}
+      highlight(quickOpen);
+      if(quickOpen){setDrop(null);return;}
       const tree=container.current?.querySelector('.explorer-tree');
       if(tree){
         const rect=tree.getBoundingClientRect();
@@ -236,16 +218,10 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       clean();
       if(!started)return;
       if(epoch!==workspaceEpoch.current){drag.current=null;setDrop(null);return;}
-      const hit=document.elementFromPoint(next.clientX,next.clientY),reference=referenceAt(hit);
+      const hit=document.elementFromPoint(next.clientX,next.clientY);
       if(quickOpenAt(hit)){
         drag.current=null;setDrop(null);
         quickOpenDrop.current?.(path);
-        return;
-      }
-      const addReference=referenceDrop.current;
-      if(reference&&source&&addReference){
-        drag.current=null;setDrop(null);
-        addReference({path:source.path,type:source.type},reference.destination);
         return;
       }
       const finalDrop=treeDropAt(hit,next.clientY);
@@ -284,19 +260,17 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     search:{label:'在文件夹中查找',key:shortcutLabel(bindings,'findInFolder'),run:()=>void operation('search',menu!.entry!)},
     copy:{label:'复制路径',key:shortcutLabel(bindings,'copyFilePath'),run:()=>void operation('copy',menu!.entry!)},
     reveal:{label:'在系统资源管理器中显示',run:()=>void operation('reveal',menu!.entry!)},
-    ai:{label:'添加到依据',run:()=>void operation('ai',menu!.entry!)},
     rename:{label:'重命名',key:shortcutLabel(bindings,'renameFile'),run:()=>void operation('rename',menu!.entry!)},
     trash:{label:'删除到回收站',key:shortcutLabel(bindings,'trashFile'),run:()=>void operation('trash',menu!.entry!)},
   };
   const officeMenu=menu?.entry?.type==='file'&&isOfficePath(menu.entry.path);
-  const actionOrder=officeMenu?['tab','copy','reveal']:menuActions(menu?.entry?.type);if(isImagePath(menu?.entry?.path||'')){const i=actionOrder.indexOf('ai');if(i>=0)actionOrder.splice(i,1);}if(actionOrder.includes('ai')){actionOrder.splice(actionOrder.indexOf('ai'),1);const tab=actionOrder.indexOf('tab');actionOrder.splice(tab<0?0:tab+1,0,'ai');}
+  const actionOrder=officeMenu?['tab','copy','reveal']:menuActions(menu?.entry?.type);
   type MenuItem={id?:string;label:string;key?:string;run:()=>void;emphasis?:boolean;disabled?:boolean;separator?:boolean;icon?:IconName;selected?:boolean};
   const selectionItems:MenuItem[]=[
     {id:'select-visible',label:'全选可见结果',key:'Ctrl+A',disabled:!visiblePaths.length,run:()=>{setSelection(new Set(visiblePaths));anchor.current=visiblePaths[0]||'';closeMenu();}},
     {id:'clear-selection',label:'清除选择',key:'Esc',disabled:!chosen.length,run:()=>{setSelection(new Set());anchor.current='';closeMenu();}},
   ];
   const selectedItems:MenuItem[]=[
-    {id:'basis-selection',label:'添加到依据',disabled:selectedOffice,run:()=>{setMenu(null);void referenceBatch();}},
     {id:'move-selection',label:'移动到…',disabled:selectedOffice,run:()=>{setMenu(null);startBatch('move');}},
     {id:'trash-selection',label:'删除到回收站',disabled:selectedOffice,key:shortcutLabel(bindings,'trashFile'),run:()=>{setMenu(null);startBatch('trash');}},
   ];
@@ -310,7 +284,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       run:()=>store({...order,mode:option.mode,direction:selected?(direction==='asc'?'desc':'asc'):direction})};
   }):
     menu?.more?[...(chosen.length?selectedItems:[]),...selectionItems.map((item,index)=>({...item,separator:!!chosen.length&&index===0})),imageItem]:
-    [...(multipleMenu?selectedItems:actionOrder.map(action=>({...actions[action],id:action,emphasis:action==='ai'})))];
+    [...(multipleMenu?selectedItems:actionOrder.map(action=>({...actions[action],id:action})))];
   return <div ref={container} className={'file-explorer '+(externalDrop?'external-drop-active':'')} aria-busy={busy}
     onDragEnter={event=>{if(Array.from(event.dataTransfer.types).includes('Files')){event.preventDefault();setExternalDrop(true);}}}
     onDragOver={event=>{if(Array.from(event.dataTransfer.types).includes(REFERENCE_DRAG_TYPE)){event.preventDefault();event.dataTransfer.dropEffect='move';setDrop({path:'',where:'inside'});return;}if(Array.from(event.dataTransfer.types).includes('Files')){event.preventDefault();event.dataTransfer.dropEffect='copy';}}}

@@ -16,8 +16,6 @@ describe('desktop window policy', () => {
     expect(policy.commandAllowed('maximize', true)).toBe(false);
     expect(policy.commandAllowed('maximize', false)).toBe(true);
     expect(policy.commandAllowed('focus', true)).toBe(true);
-    expect(policy.commandAllowed('minimize', true, 'global-toolbar')).toBe(false);
-    expect(policy.commandAllowed('hide', true, 'global-toolbar')).toBe(false);
     expect(policy.commandAllowed('hide', true, 'conversation')).toBe(true);
     expect(policy.commandAllowed('hide', false)).toBe(false);
     const windows = new Map([['ready',{isDestroyed:()=>false}],['loading',{isDestroyed:()=>false}],['gone',{isDestroyed:()=>true}]]);
@@ -45,7 +43,6 @@ describe('desktop window policy', () => {
     expect(policy.dragPosition({x:-150,y:200},{x:100,y:50},{x:150,y:10})).toEqual({x:-100,y:160});
     expect(policy.dragBounds({x:-150,y:200,width:352,height:107},{x:100,y:50},{x:150,y:10})).toEqual({x:-100,y:160,width:352,height:107});
     expect(policy.dragAllowed(null,'files','start',true,true,'bad')).toBe(false);
-    expect(policy.dragAllowed(null,'global-toolbar','start',true,true,'se')).toBe(false);
     expect(policy.dragAllowed(null,'files','start',true,true,'se')).toBe(true);
     expect(policy.dragAllowed(null,'$main','start',true,true)).toBe(true);
   });
@@ -72,13 +69,6 @@ describe('desktop window policy', () => {
     expect(policy.restoredPosition(max,normal,{x:960,y:20})).toEqual({x:460,y:0});
     expect(policy.restoredPosition(max,normal,{x:0,y:70})).toEqual({x:-100,y:38});
     expect(policy.restoredPosition(max,normal,{x:1920,y:-5})).toEqual({x:1020,y:-5});
-  });
-  it('places the toolbar at the main window bottom center and clamps it to the work area', () => {
-    const area={x:0,y:0,width:1920,height:1040};
-    expect(policy.toolbarPosition({x:100,y:100,width:1280,height:800},area)).toEqual({x:564,y:772});
-    expect(policy.toolbarPosition({x:-500,y:900,width:640,height:420},area)).toEqual({x:0,y:936});
-    expect(policy.toolbarPosition({x:100,y:100,width:1280,height:800},area,{x:815,y:223})).toEqual({x:815,y:223});
-    expect(policy.toolbarPosition({x:100,y:100,width:1280,height:800},area,{x:-172,y:1502})).toEqual({x:0,y:936});
   });
   it('accepts only bounded dock feedback and copies its display fields', () => {
     const rect={x:1,y:-2,width:30,height:40};
