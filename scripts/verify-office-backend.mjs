@@ -23,7 +23,7 @@ const inputs = {
 const evidenceRoot = path.join(work, 'evidence', 'office-backend');
 await mkdir(evidenceRoot, { recursive: true });
 const run = await mkdtemp(path.join(evidenceRoot, 'run-'));
-const scratch = path.join(run, 'office');
+const scratch = path.join(run, 'office-session-profile-for-conversion');
 const documents = path.join(run, 'documents');
 await mkdir(documents);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -108,7 +108,7 @@ const recovery = path.join(scratch, 'recovery');
 const execute = promisify(execFile);
 async function processSessionDirectory(session) {
   const sandbox = (await readdir(scratch)).find(name => name.startsWith('office-'));
-  return path.join(scratch, sandbox, session.sessionId);
+  return path.join(scratch, sandbox, session.sessionId.slice(0, 12));
 }
 async function withRealFileLock(file, action) {
   const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
@@ -232,6 +232,20 @@ try {
     await request(endpoint(word, '/media?filename=..%2Fproof.png'), { method: 'POST', ...upload(image) }, 415);
     await request(endpoint(word, '/media?filename=proof.png'), { method: 'POST', ...upload(image) }, 409, 'OFFICE_TARGET_EXISTS');
   });
+  if (path.basename(inputs.word) === 'word-fixture.docx') {
+    await verify('较长 Windows 会话根仍完整转换 Word 样式和图片', async () => {
+      const header = wordBinary.subarray(0, 32).toString('ascii').match(/^DOCY;v10;\d+;/)?.[0];
+      assert.ok(header);
+      const end = header.length;
+      const tableTypes = Array.from({ length: wordBinary[end] }, (_, index) => wordBinary[end + 1 + index * 5]);
+      assert.ok(tableTypes.includes(5), 'pinned Word binary must have the Style table');
+      assert.ok(wordBinary.includes(Buffer.from('Heading1', 'utf16le')));
+      const media = await (await request(endpoint(word, '/media'))).json();
+      const picture = Buffer.from(await (await request(media['image1.png'])).arrayBuffer());
+      assert.equal(hash(picture), '28b3009477e254b7a0f744dd27148e9b6462d53bda52d5c5d021eb0deca02def');
+      return { scratch, tableTypes, imageSha256: hash(picture), editorSha256: hash(wordBinary) };
+    });
+  }
   await verify('版本过期和 dirty 关闭保护', async () => {
     const original = await fileHash(wordPath);
     assert.deepEqual(await save(word), word);
@@ -354,7 +368,7 @@ try {
     word = await stage(word, wordBinary);
     const revision = word.revision;
     const published = save(word);
-    const directory = await processSessionDirectory(word);
+    const directory = path.dirname(await processSessionDirectory(word));
     const until = performance.now() + 1000;
     let sawConversion = false;
     while (performance.now() < until) {

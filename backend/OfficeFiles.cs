@@ -223,7 +223,7 @@ static class OfficeFiles
         if (dataLength == 0 || required + sizeof(uint) + dataLength > nextTable) throw Invalid();
     }
 
-    public static void VerifyDocument(string path, OfficeFormat format)
+    public static bool VerifyDocument(string path, OfficeFormat format)
     {
         using var file = Read(path, FileShare.Read);
         if (file.Length > DocumentLimit)
@@ -234,7 +234,7 @@ static class OfficeFiles
             Require(file.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) == header.Length &&
                 header.SequenceEqual(new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 }),
                 "旧版 Office 文件必须是标准 OLE 文档。", 422);
-            return;
+            return false;
         }
         try
         {
@@ -255,7 +255,7 @@ static class OfficeFiles
                 total += entry.Length;
                 if (entry.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)) VerifyRelationships(entry);
             }
-            if (format.Kind == "word") VerifyWordPictures(zip, zip.GetEntry(main)!);
+            return format.Kind == "word" && VerifyWordPictures(zip, zip.GetEntry(main)!);
         }
         catch (InvalidDataException)
         { throw new ApiException("Office 文件内容无效、已加密或超出实验范围。", 422, "OFFICE_INVALID_DOCUMENT"); }
@@ -288,7 +288,7 @@ static class OfficeFiles
         catch (XmlException) { throw new InvalidDataException(); }
     }
 
-    static void VerifyWordPictures(ZipArchive archive, ZipArchiveEntry document)
+    static bool VerifyWordPictures(ZipArchive archive, ZipArchiveEntry document)
     {
         const string drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
         const string relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -303,7 +303,7 @@ static class OfficeFiles
                         reader.GetAttribute("embed", relationships) is { Length: > 0 } id)
                         embeds.Add(id);
             }
-            if (embeds.Count == 0) return;
+            if (embeds.Count == 0) return false;
             if (archive.GetEntry("word/_rels/document.xml.rels") is { } relations)
             {
                 using var content = relations.Open();
@@ -320,6 +320,7 @@ static class OfficeFiles
         catch (XmlException) { throw new InvalidDataException(); }
         if (embeds.Count > 0)
             throw new ApiException("Word 文件的嵌入图片引用不完整，已保留磁盘上的原文件。", 422, "OFFICE_MISSING_IMAGE");
+        return true;
     }
 
     static string? PackageTarget(string relationship, string target)

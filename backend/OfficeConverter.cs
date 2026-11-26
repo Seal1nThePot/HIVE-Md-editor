@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
 using static Hive.J;
@@ -9,6 +10,7 @@ namespace Hive;
 sealed class OfficeConverter(string? root)
 {
     const int EditorBinaryFormat = 8192;
+    const int WindowsWorkingPathLimit = 180;
     static readonly TimeSpan Deadline = TimeSpan.FromSeconds(45);
     readonly SemaphoreSlim slots = new(2);
     string Executable => Path.Combine(root!, "converter", "x2t.exe");
@@ -25,7 +27,10 @@ sealed class OfficeConverter(string? root)
         if (Directory.Exists(ThemeRoot)) OfficeFiles.ValidateUnder(root!, ThemeRoot);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(Deadline);
-        var job = Path.Combine(working, "convert-" + Guid.NewGuid().ToString("N"));
+        // x2t adds its own unpacked-document directories below this one.
+        var job = Path.Combine(Path.GetDirectoryName(working)!, "convert-" + RandomNumberGenerator.GetHexString(12, lowercase: true));
+        if (OperatingSystem.IsWindows() && job.Length > WindowsWorkingPathLimit)
+            throw new ApiException("Office 临时目录路径过长，无法安全解包文档。", 422, "OFFICE_WORK_PATH_TOO_LONG");
         var entered = false;
         try
         {

@@ -14,7 +14,7 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
     readonly ConcurrentDictionary<string, Session> open = new(StringComparer.Ordinal);
     readonly SemaphoreSlim capacity = new(MaxSessions);
     readonly SemaphoreSlim publication = new(1);
-    readonly string processDirectory = Path.Combine(scratch, "office-" + Guid.NewGuid().ToString("N"));
+    readonly string processDirectory = Path.Combine(scratch, "office-" + RandomNumberGenerator.GetHexString(12, lowercase: true));
 
     sealed class Session(string id, string directory, string target, OfficeFormat format, string baseline)
     {
@@ -71,20 +71,24 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
         if (!converter.Available) throw new ApiException("本地 Office 编辑引擎不可用。", 503, "OFFICE_ENGINE_UNAVAILABLE");
         if (!await capacity.WaitAsync(0, cancel)) throw new ApiException("打开的 Office 文档过多，请关闭几个文档后重试。", 429);
         var sessionId = RandomNumberGenerator.GetHexString(48, lowercase: true);
-        var directory = Path.Combine(processDirectory, sessionId);
+        var directory = Path.Combine(processDirectory, sessionId[..12]);
+        var created = false;
         var registered = false;
         try
         {
             Directory.CreateDirectory(processDirectory);
             CheckCanonical(processDirectory);
-            Directory.CreateDirectory(directory);
+            FileSystemIdentity.NewDirectory(directory);
+            created = true;
             var source = Path.Combine(directory, "source." + format.Extension);
             var baseline = await Snapshot(target, source, cancel);
-            VerifyDocument(source, format);
+            var hasInlinePictures = VerifyDocument(source, format);
             var session = new Session(sessionId, directory, target, format, baseline);
             await converter.Run(source, session.Editor, null, null, directory, cancel);
             VerifyEditor(session.Editor, format);
-            OfficeMedia.List(session.Media, directory);
+            var media = OfficeMedia.List(session.Media, directory);
+            if (hasInlinePictures && media.Names.Length == 0)
+                throw new ApiException("Office 转换没有读出文档图片，已保留原文件。", 422, "OFFICE_MISSING_IMAGE");
             File.Delete(source);
             cancel.ThrowIfCancellationRequested();
             registered = open.TryAdd(sessionId, session);
@@ -95,7 +99,7 @@ sealed class OfficeSessions(string? runtime, string scratch) : IDisposable
         {
             if (!registered)
             {
-                RemoveDirectory(directory);
+                if (created) RemoveDirectory(directory);
                 capacity.Release();
             }
         }
