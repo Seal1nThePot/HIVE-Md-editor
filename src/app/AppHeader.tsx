@@ -17,6 +17,7 @@ type AppHeaderProps = {
     switchRepository:(root:string)=>Promise<void>;
     save: () => Promise<void>;
     openLocalFile?: () => void;
+    openHiveAgent?: () => void;
     officeActive?: boolean;
     officeBusy?: boolean;
     officeCanSave?: boolean;
@@ -33,7 +34,7 @@ type AppHeaderProps = {
 };
 
 /** 顶栏：写作空间、保存/自动保存、帮助、模型、面板切换器、锁定/设置。 */
-export function AppHeader({ workspace, openChat, openSettings, openHistory, switchRepository, save, fileWorkspace, config, file, fileBusy, openingFile, chatOpen, leftOpen, setError, setHelp, openLocalFile, officeActive, officeBusy, officeCanSave, scratchActive }: AppHeaderProps) {
+export function AppHeader({ workspace, openChat, openSettings, openHistory, switchRepository, save, fileWorkspace, config, file, fileBusy, openingFile, chatOpen, leftOpen, setError, setHelp, openLocalFile, openHiveAgent, officeActive, officeBusy, officeCanSave, scratchActive }: AppHeaderProps) {
     const desktop=useDesktopPanels(),{bindings}=useShortcutPreferences();
     const modelLabel=activeModelLabel(config);
     return (
@@ -54,7 +55,7 @@ export function AppHeader({ workspace, openChat, openSettings, openHistory, swit
         </div>
         <div className="header-right"><div className="header-actions">
 
-          <button
+          {openHiveAgent ? <button type="button" className="connection" onClick={openHiveAgent}>打开 Hive-agent</button> : <button
             className={"connection " + (!config.demo ? "live" : "")}
             title={modelLabel}
             onClick={() => {
@@ -64,14 +65,14 @@ export function AppHeader({ workspace, openChat, openSettings, openHistory, swit
             <i />
             <span className="connection-label">{modelLabel}</span>
             <ChevronDown size={12} />
-          </button>
+          </button>}
           <span className="header-divider" />
           <PanelSwitcher items={[
             {id:"files",label:"文档（文件列表）",open:leftOpen,category:'files',keywords:['目录','文件夹','浏览器']},
             {id:'quick-open',label:'快速打开文档',open:workspace.isOpen('quick-open'),category:'files',keywords:['常用','文件夹','索引']},
             {id:'repositories',label:'仓库管理',open:workspace.isOpen('repositories'),category:'files',keywords:['仓库','项目','目录','切换']},
             {id:"trash",label:"回收站",open:workspace.isOpen('trash'),category:'files',keywords:['恢复','删除','清理']},
-            {id:"conversation",label:"对话",open:chatOpen,category:'ai',keywords:['聊天','模型']},
+            {id:"conversation",label:openHiveAgent?"文档 AI":"对话",open:chatOpen,category:'ai',keywords:['聊天','模型']},
             {id:"annotations",label:"标注",open:workspace.isOpen("annotations"),category:'writing',keywords:['选区','批注']},
             {id:"outline",label:"大纲",open:workspace.isOpen("outline"),category:'writing',keywords:['节点','章节']},
             {id:'properties',label:'笔记属性',open:workspace.isOpen('properties'),category:'writing',keywords:['文档属性','元数据','frontmatter']},

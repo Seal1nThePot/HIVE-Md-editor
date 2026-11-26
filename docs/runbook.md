@@ -1,8 +1,15 @@
-# HIVE 0.1.9 运行手册
+# HIVE 0.2.2 运行手册
 
 窗口归属见 [窗口契约](panel-lifecycle.md)。运行包结构与退出协议见 [桌面封装](packaging.md)。
 
-0.2.1 使用独立的 Office 实验启动入口。具体命令、隔离目录及隐藏验证见 [Office 本地实验](office-experiment.md)。
+0.2.2 的本地配对入口是 [Start HIVE 0.2.2.cmd](../Start%20HIVE%200.2.2.cmd)。它使用外置候选目录中的 Hive-agent，并为 HIVE Context 与 Hive-agent 各开一套独立资料。渲染路线见 [开发规划](office-engine-roadmap.md)，0.2.1 的 ONLYOFFICE 对标见 [Office 本地实验](office-experiment.md)。
+
+### Hive-agent 配对
+
+- Hive-agent 候选路径为项目上一级的 .work/022-hive-agent/agent-candidate。候选的 UI 位于 dist，服务位于 backend/bin/Debug/net10.0。Context 构建使用 .NET 11，Agent 候选需要 .NET 10 运行时。
+- 在 0.2.2 顶栏点「打开 Hive-agent」可进入独立聊天。在文档 AI 区或「设置 → 模型」可以打开 Hive-agent 的模型设置。文档建议沿用 HIVE 的预览、采纳与保存，使用 Hive-agent 当前选中的 API 模型。
+- 文档建议通过同一 Windows 用户下的具名管道传输。本机配对按 Hive-agent 资料目录定位。HIVE_CONTEXT_EXTERNAL_AGENT=1 启用接入，HIVE_CONTEXT_AGENT_PROFILE 指向对应的 Agent 资料目录。后端转发文本、进度和完成状态。
+- 普通对话和模型密钥由 Hive-agent 管理。文档建议在 HIVE 预览，采纳和保存沿用文档流程。配对候选和正式资料各有启动目录。
 
 ## 1. 环境
 
@@ -20,7 +27,7 @@ npm run desktop:folder  # Windows x64 目录包
 npm run verify:package  # 校验 ASAR、C# 运行时和资源文件
 ```
 
-输出默认在仓库同级的 `.work/019-csharp-backend`。可用 `HIVE_BUILD_WORK_DIR` 指定外置构建目录。目录包入口是输出目录下 `release/win-unpacked/HIVE markdown editor.exe`。本机固定入口为 `D:\HIVE stable\HIVE markdown editor.exe`。命令行前台服务用 Ctrl+C 停止。
+输出默认在仓库同级的 `.work/022-hive-agent`。可用 `HIVE_BUILD_WORK_DIR` 指定外置构建目录。目录包入口是输出目录下 `release/win-unpacked/HIVE markdown editor.exe`。本机固定入口为 `D:\HIVE stable\HIVE markdown editor.exe`。命令行前台服务用 Ctrl+C 停止。
 
 ## 3. 环境变量
 

@@ -7,7 +7,7 @@ using static Hive.J;
 
 namespace Hive;
 
-public sealed partial class ModelService(string state, Workspaces spaces) : IDisposable
+sealed partial class ModelService(string state, Workspaces spaces, AgentContextClient? externalAgent = null) : IDisposable
 {
     const int ServiceLimit = 40;
     const int ModelLimit = 100;
@@ -16,7 +16,7 @@ public sealed partial class ModelService(string state, Workspaces spaces) : IDis
     static readonly string[] ReasoningParameters = ["reasoning_effort", "reasoning.effort", "thinking.type"];
     readonly string modelFile = Path.Combine(state, "model.json");
     readonly string keyFile = Path.Combine(state, "keys.json");
-    readonly string envKey = Environment.GetEnvironmentVariable("HIVE_API_KEY") ?? "";
+    readonly string envKey = externalAgent == null ? Environment.GetEnvironmentVariable("HIVE_API_KEY") ?? "" : "";
     readonly SemaphoreSlim changes = new(1);
     volatile Settings settings = null!;
 

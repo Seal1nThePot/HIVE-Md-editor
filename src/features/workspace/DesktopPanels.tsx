@@ -28,6 +28,7 @@ declare global {
     openLocalMarkdown?:(target:string,root:string)=>Promise<{relative:string}|{external:DiskFile}>;
     saveLocalMarkdown?:(document:DocumentWrite)=>Promise<DocumentWriteResult>;
     chooseLocalFile?:()=>Promise<string|null>;
+    openHiveAgent?:(page:'chat'|'models')=>Promise<{opened:boolean}>;
     openOffice?:(path?:string,workspaceId?:string)=>Promise<OfficeSession|null>;
     saveOfficeAs?:(document:OfficeSaveAs)=>Promise<OfficeSession|null>;
     getUpdateMode?:()=>Promise<'unsupported'|'directory'|'picker'|'internet'>;

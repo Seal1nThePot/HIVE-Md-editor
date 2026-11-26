@@ -17,6 +17,7 @@ import { officeDialogs } from './officeDialog.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appIcon = path.join(root, 'assets', 'brand', 'hive.png');
 const appName = 'HIVE markdown editor';
+const externalAgent = process.platform === 'win32' && process.env.HIVE_CONTEXT_EXTERNAL_AGENT === '1';
 const officeRuntime = process.env.HIVE_OFFICE_RUNTIME ? path.resolve(process.env.HIVE_OFFICE_RUNTIME) : null;
 const offscreen = process.env.HIVE_DESKTOP_OFFSCREEN === '1' && !!process.env.HIVE_DESKTOP_USER_DATA;
 if (officeRuntime) {
@@ -219,6 +220,11 @@ function requestDocument(event, operation, input) {
 ipcMain.handle('hive:open-local-markdown', (event, path, root) => requestDocument(event, 'open-local-markdown', { path, root }));
 ipcMain.handle('hive:save-local-markdown', (event, input) => requestDocument(event, 'save-local-markdown', input));
 const office = officeDialogs({ dialog, allowed: isMainFrame, parent: () => mainWindow, service: () => service, runtime: officeRuntime });
+ipcMain.on('hive:agent-supported', event => { event.returnValue = externalAgent && isMainFrame(event); });
+ipcMain.handle('hive:agent-open', (event, page) => {
+  if (!externalAgent || !['chat', 'models'].includes(page)) throw new Error('Hive-agent 接入未启用。');
+  return requestDocument(event, 'agent-integration.open', { page });
+});
 ipcMain.handle('hive:choose-local-file', office.pick);
 ipcMain.handle('hive:office-open', office.open);
 ipcMain.handle('hive:office-save-as', office.saveAs);

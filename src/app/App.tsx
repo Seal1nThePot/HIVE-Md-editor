@@ -213,6 +213,10 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     headers.set('X-Hive-Model-Session', conversationId);
     return request(input, {...init, headers});
   };
+  const externalAgent=!!window.hiveDesktop?.openHiveAgent;
+  function openHiveAgent(page:'chat'|'models'){
+    void window.hiveDesktop?.openHiveAgent?.(page).catch(failure=>setError((failure as Error).message));
+  }
   const history=useHistoryJournal();
   const humanHistory=useHumanHistory(history);
   useEffect(()=>{void history.read();},[history.read]);
@@ -1586,7 +1590,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     };
     return generateWriting({
       document:{view,disk,sessions,activeSession,file:target.file||'',outline,currentHeading,currentWritingNode},
-      model:{config,reasoningEffort:reasoning.effort,responsePreferences:aiResponsePreferences.preferences},
+      model:{config,externalAgent,reasoningEffort:externalAgent?'default':reasoning.effort,responsePreferences:aiResponsePreferences.preferences},
       conversation:{mode,prompt:sentDraft.text,messages:withoutRetriedPrompt(messages,retryTurnId),setPrompt,setLastRequest,add:addTurn,
         attachments:options?.revision?[]:sentDraft.attachments,targetLabel:target.label,
         consumeDraft:()=>{if(consumesComposer)updateConversation(chat=>({...chat,draft:consumeChatDraft(chat.draft,draft)}));},
@@ -1603,11 +1607,18 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     return range&&!range.empty&&path?annotations.items.filter(item=>item.source==='document'&&item.file===path&&!item.stale&&item.from===range.from&&item.to===range.to).map(item=>item.id):[];
   }
 
+  function hasDocumentAiTarget(target:ChatTarget){
+    if(target.kind!=='document')return true;
+    const session=sessions.current.get(activeSession.current);
+    return !!target.file||!!session&&!session.landing&&!!(session.view||session.state)||draft.attachments.length>0;
+  }
+
   async function submitChat() {
     if(busy||running.current)return;
     if(structuring.current||switching.current){setError('请等待当前文件操作完成。');return;}
     const resolved=targetForChat();
     if(resolved.kind==='invalid'){setError(resolved.error);return;}
+    if(externalAgent&&!hasDocumentAiTarget(resolved)){openHiveAgent('chat');return;}
     if(resolved.kind==='annotations'){await generate({annotations:resolved.items,instruction:prompt});return;}
     if(resolved.kind==='document'){await generate();return;}
     const instruction=prompt.trim();
@@ -1773,7 +1784,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   return (
     <div className="app-shell" data-revision={tick}>
       <AppHeader
-        workspace={workspace} openChat={openChat} openSettings={openSettings} openHistory={showHistory} switchRepository={switchWorkspace}
+        workspace={workspace} openChat={openChat} openHiveAgent={externalAgent?()=>openHiveAgent('chat'):undefined} openSettings={openSettings} openHistory={showHistory} switchRepository={switchWorkspace}
         save={officeActive?async()=>{await office.save();}:scratchActiveWithOffice?async()=>{await sessionCallbacks.current.prepareScratch?.();}:save} fileWorkspace={fileWorkspace} config={config}
         openLocalFile={openLocalDocument} officeActive={officeActive} officeBusy={office.busy} officeCanSave={office.canSave}
         scratchActive={scratchActiveWithOffice} file={scratchActiveWithOffice?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} chatOpen={chatOpen} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
@@ -1899,7 +1910,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
         </main></DesktopPanel>
 );
         })}
-          <DesktopPanel id="conversation" title="对话" open={chatOpen}><aside data-panel-id="conversation" aria-label="对话面板"
+          <DesktopPanel id="conversation" title={externalAgent?"文档 AI":"对话"} open={chatOpen}><aside data-panel-id="conversation" aria-label={externalAgent?"文档 AI 面板":"对话面板"}
             ref={rightPanel.ref}
             data-reference-drop="chat" data-reference-workspace={fileWorkspace.info.id}
             data-chat-drop={chatDropTarget||undefined}
@@ -1925,9 +1936,10 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
               {rightPanel.positionLocked&&<Icon name="panel.positionLocked" className="panel-position-lock-icon" size={11}/>}
             </div>
             <div className="chat-context">
+              {externalAgent&&<button type="button" className="text-button" onClick={()=>openHiveAgent('chat')}>全局对话</button>}
               {conversationHasNativeTabs&&<WritingModeControl mode={mode} onMode={chooseMode}/>}
               <Icon name="file.text" size={13}/>
-              <span aria-label="AI 操作目标" title={officeOutsideWritingTools?'正文写作工具适用于 Markdown':displayedTarget.file}>{officeOutsideWritingTools?'Office 文档 · 仅对话':displayedTarget.label}</span>
+              <span aria-label="AI 操作目标" title={officeOutsideWritingTools?'正文写作工具适用于 Markdown':displayedTarget.file}>{officeOutsideWritingTools?(externalAgent?'Office 文档':'Office 文档 · 仅对话'):displayedTarget.label}</span>
             </div>
             {chatManagerOpen&&<div className="chat-session-switcher" role="region" aria-label="会话管理">
               <select aria-label="切换聊天" value={conversationId} onChange={event=>setConversationId(event.target.value)}>
@@ -1976,10 +1988,12 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
                 }}>{panelLabel(mark.id)}{isNoteTool(mark.id)?' · '+(mark.document?.file.split('/').at(-1)||'尚未绑定笔记'):''} <X size={12}/></button>)}</div>}
                 {draft.route?.kind==='annotations'&&<div className="window-tool-targets"><button type="button" className="text-button" aria-label="移除文本标注" onClick={()=>updateConversation(chat=>({...chat,draft:{...chat.draft,route:undefined}}))}>{draft.route.items.length} 条文本标注 <X size={12}/></button></div>}
                 {conversation.parked.length>0&&<button type="button" className="text-button" onClick={()=>updateConversation(restoreParkedDraft)}>恢复先前草稿（{conversation.parked.length}）</button>}
-                <ChatComposer key={conversationId} inputRef={promptRef} value={prompt} onChange={setPrompt} onSend={()=>void submitChat()} onStop={()=>{if(controller.current){stop();inform("已停止生成。");}}} canStop={chatBusy&&activeRun.cancellable}
+                {externalAgent&&!chatBusy&&!hasDocumentAiTarget(chatTarget)
+                  ? <div className="composer compact-composer"><button type="button" className="text-button" onClick={()=>openHiveAgent('chat')}>在 Hive-agent 对话</button></div>
+                  : <ChatComposer key={conversationId} inputRef={promptRef} value={prompt} onChange={setPrompt} onSend={()=>void submitChat()} onStop={()=>{if(controller.current){stop();inform("已停止生成。");}}} canStop={chatBusy&&activeRun.cancellable}
                   attachments={draft.attachments} onRemoveAttachment={id=>updateConversation(chat=>({...chat,draft:{...chat.draft,attachments:chat.draft.attachments.filter(item=>item.id!==id)}}))} allowAttachmentOnly={chatTarget.kind==='document'}
-                  busy={chatBusy} disabled={busy&&!chatBusy||chatTarget.kind==='document'&&mode!=='discuss'&&(!disk.current||pendingProposal(activeEditorId))} placeholder={toolMarks.some(mark=>mark===repositoryFollowUp?.mark)?'回复创建仓库的位置…':toolMarks.length?'输入对标注窗口的操作要求…':chatTarget.kind==='annotations'?'输入对文本标注的指示…':mode==="edit"?"输入修改要求…":mode==="outline"?"这一节想怎么写…":mode==="continue"?"接下来想写什么…":"输入消息…"}
-                  config={config} modelBusy={configBusy} reasoningEffort={reasoning.effort} onReasoningChange={reasoning.setEffort} onModelChange={choice=>void selectChatModel(choice)}/>{reasoning.saveError&&<p role="status">{reasoning.saveError}</p>}
+                  busy={chatBusy} disabled={busy&&!chatBusy||chatTarget.kind==='document'&&mode!=='discuss'&&(!disk.current||pendingProposal(activeEditorId))} placeholder={toolMarks.some(mark=>mark===repositoryFollowUp?.mark)?'回复创建仓库的位置…':toolMarks.length?'输入对标注窗口的操作要求…':chatTarget.kind==='annotations'?'输入对文本标注的指示…':mode==="edit"?"输入修改要求…":mode==="outline"?"这一节想怎么写…":mode==="continue"?"接下来想写什么…":externalAgent?"输入对当前文档的问题…":"输入消息…"}
+                  config={config} modelBusy={configBusy} openAgentModels={externalAgent?()=>openHiveAgent("models"):undefined} reasoningEffort={reasoning.effort} onReasoningChange={reasoning.setEffort} onModelChange={choice=>void selectChatModel(choice)}/>} {!externalAgent&&reasoning.saveError&&<p role="status">{reasoning.saveError}</p>}
               </div>
             </div>
             {chatActions('right')}
@@ -1989,7 +2003,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
           </aside></DesktopPanel>
         <PanelFrame chrome={chrome} id="repositories" title="仓库管理" className="repositories-workspace">{workspace.isOpen('repositories')&&<RepositoryPanel annotationMode={annotationTool} onSwitch={switchWorkspace} onRemove={removeRepository} onReturn={()=>workspace.close('repositories')}/>}</PanelFrame>
         <PanelFrame chrome={chrome} id="quick-open" title="快速打开文档" className="quick-open-workspace">{workspace.isOpen('quick-open')&&
-          <QuickOpenPanel workspaceId={fileWorkspace.info.id} indexes={quickOpen} request={requestModel} modelConfigured={!config.demo}
+          <QuickOpenPanel workspaceId={fileWorkspace.info.id} indexes={quickOpen} request={requestModel} modelConfigured={externalAgent||!config.demo}
             onOpen={path=>openAndCount(path,false,true)} onClose={()=>workspace.close('quick-open')} dropError={quickOpenError} onDropError={setQuickOpenError}/>}
         </PanelFrame>
         <PanelFrame chrome={chrome} id="toc" title="标题目录" className="toc-workspace"><TableOfContents key={activeEditorId+':'+file} file={file} items={outline} current={currentHeading?.from} onLocate={locate}

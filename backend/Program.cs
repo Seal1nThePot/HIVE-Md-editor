@@ -34,7 +34,10 @@ if (shell.Desktop && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HI
     if (templatesSource != null) Environment.SetEnvironmentVariable("HIVE_TEMPLATES_SOURCE", templatesSource);
 }
 await using var catalog = new CatalogService(project, local, appData, shell);
-var models = new ModelService(local, spaces);
+var externalAgent = OperatingSystem.IsWindows() && Env("HIVE_CONTEXT_EXTERNAL_AGENT", "") == "1"
+    ? new AgentContextClient(Env("HIVE_CONTEXT_AGENT_PROFILE", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "hive-agent")))
+    : null;
+var models = new ModelService(local, spaces, externalAgent);
 var native = new NativeData(appData, spaces);
 var updates = new Updates(appData, shell);
 var officeRuntime = Environment.GetEnvironmentVariable("HIVE_OFFICE_RUNTIME");
@@ -259,10 +262,19 @@ app.Map("/api", (IApplicationBuilder branch) => branch.Run(async context =>
             return;
         }
         if (method == "GET" && route == "/workspace") { await WriteJson(context, spaces.Read()); return; }
-        if (method == "POST" && route == "/generate") { await models.Generate(context, body); return; }
+        if (method == "POST" && route == "/generate")
+        {
+            if (externalAgent != null) await externalAgent.GenerateAsync(context, body);
+            else await models.Generate(context, body);
+            return;
+        }
         var first = route.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
         if (first is "config" or "model-services" or "ai-tools")
         {
+            if (externalAgent != null && (first == "model-services" ||
+                first == "config" && method == "POST" && (route != "/config" ||
+                    body is not JsonObject preferences || preferences.Any(item => item.Key is not ("revision" or "continuationLimit")))))
+                throw new ApiException("模型与密钥请在 Hive-agent 中管理。", 403);
             await WriteJson(context, await models.Handle(context, route, body));
             return;
         }
@@ -327,6 +339,7 @@ async Task Run()
     shell.Emit(N(new { type = "hive-ready", port, pid = Environment.ProcessId }));
     _ = shell.ReadInput(app.Lifetime.StopApplication, (method, body) => method switch
     {
+        "agent-integration.open" when externalAgent is not null => externalAgent.OpenAsync(body.S("page"), app.Lifetime.ApplicationStopping),
         "about-info" => development ? developmentBuild.Value : Updates.DesktopBuildInfo(project, dist, false),
         "office.open-repository" => OpenRepositoryOffice(body),
         _ when method.StartsWith("office.", StringComparison.Ordinal) => office.Native(method, body, app.Lifetime.ApplicationStopping),

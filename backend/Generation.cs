@@ -11,7 +11,7 @@ using static Hive.J;
 
 namespace Hive;
 
-public sealed partial class ModelService
+sealed partial class ModelService
 {
     const int CatalogBytes = 8 * 1024 * 1024;
     const int ProbeBytes = 64 * 1024;

@@ -28,6 +28,7 @@ import './settings.css';
 
 export type SettingsSection='appearance'|'appearance-reserved'|'features'|'writing'|'models'|'shortcuts'|'plugins'|'about';
 type Props={panelIconDragPreferences:ReturnType<typeof usePanelIconDragPreferences>;annotationPreferences:ReturnType<typeof useAnnotationPreferences>;statusPreferences:StatusPreferences;config:Config;initialSection:SettingsSection;restoreKey:number;appearance:ReturnType<typeof useAppearance>;busy:boolean;
+  openAgentModels?:()=>void;
   historyLimits?:HistoryLimits;onSaveHistoryLimits?:(limits:HistoryLimits)=>Promise<void>;
   aiButtonLayout:ReturnType<typeof useAIButtonLayout>;
   aiResponsePreferences:ReturnType<typeof useAIResponsePreferences>;
@@ -49,7 +50,7 @@ export default function SettingsPage(props:Props){
   return <DesktopPanel id="settings" title="设置" open><SettingsContent {...props}/></DesktopPanel>;
 }
 
-function SettingsContent({panelIconDragPreferences,annotationPreferences,statusPreferences,config,initialSection,restoreKey,appearance,busy,historyLimits,onSaveHistoryLimits,aiButtonLayout,aiResponsePreferences,plugins,onProbe,onRequest,onReload,onClose}:Props){
+function SettingsContent({panelIconDragPreferences,annotationPreferences,statusPreferences,config,initialSection,restoreKey,appearance,busy,historyLimits,onSaveHistoryLimits,openAgentModels,aiButtonLayout,aiResponsePreferences,plugins,onProbe,onRequest,onReload,onClose}:Props){
   const [section,setSection]=useState(initialSection),[search,setSearch]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [draft,setDraft]=useState<ServiceDraft|null>(null),[modelId,setModelId]=useState(''),[modelName,setModelName]=useState(''),[filter,setFilter]=useState(''),[removeId,setRemoveId]=useState<string|null>(null),[discard,setDiscard]=useState(false);
   const [catalog,setCatalog]=useState<ModelEntry[]>([]),[catalogOpen,setCatalogOpen]=useState(false),[catalogSearch,setCatalogSearch]=useState(''),[checked,setChecked]=useState<string[]>([]),[probing,setProbing]=useState(false),[modelSettings,setModelSettings]=useState<string|null>(null),[menu,setMenu]=useState<string|null>(null),[menuPosition,setMenuPosition]=useState({left:0,top:0});
@@ -179,7 +180,12 @@ function SettingsContent({panelIconDragPreferences,annotationPreferences,statusP
       {section==='writing'&&<AIResponseSettings {...aiResponsePreferences}/>}
       {section==='writing'&&<form className="settings-card writing-settings" onSubmit={async event=>{event.preventDefault();await run('/config',{revision:config.revision,continuationLimit:Number(limit)},'写作设置已保存。');}}><h2>续写长度</h2><p>每次续写生成一个完整段落，先审阅，再决定是否采纳。</p><SettingRow title={<label htmlFor="writing-limit">续写最大字数</label>} description="允许 1–10000 个可见字符，默认 100。"><div className="settings-inline-field"><input id="writing-limit" type="number" min={1} max={10000} step={1} required value={limit} onChange={event=>setLimit(event.target.value)}/><span>字</span></div></SettingRow><small>含标点，不计空白与 Markdown 标记；超限或多段输出会阻止应用。</small><button type="submit" className="settings-primary" disabled={busy}>{busy?'保存中…':'保存写作设置'}</button></form>}
       {section==='shortcuts'&&<ShortcutSettings longPress={appearance.appearance.panelLockGesture==='longPress'}/>}
-      {section==='models'&&<>
+      {section==='models'&&openAgentModels&&<section className="settings-card">
+        <SettingRow title="Hive-agent 模型" description="在 Hive-agent 管理模型和密钥。文档 AI 使用那里当前选中的 API 模型。">
+          <button type="button" className="settings-secondary" onClick={openAgentModels}>打开 Hive-agent 模型设置</button>
+        </SettingRow>
+      </section>}
+      {section==='models'&&!openAgentModels&&<>
         <div className="settings-section-heading"><h2>AI 服务 <span>{config.services.length}</span></h2><button type="button" className="settings-primary" disabled={busy} onClick={()=>edit()}><Plus size={16}/>添加自定义服务</button></div>
         {!!config.services.length&&<label className="settings-service-search"><Icon name="settings.searchServiceModel" size={15}/><input aria-label="搜索服务或模型" placeholder="搜索服务或模型…" value={filter} onChange={event=>setFilter(event.target.value)}/></label>}
         <div className="model-service-list">{shownServices.map(service=>{const index=config.services.indexOf(service);return <article className={'model-service-card '+(!service.enabled?'disabled-service':'')} key={service.id} draggable onDragStart={e=>e.dataTransfer.setData('text/hive-service',String(index))} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const raw=e.dataTransfer.getData('text/hive-service');const from=Number(raw);if(raw&&Number.isInteger(from))void moveService(from,index);}}>
