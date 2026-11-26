@@ -195,7 +195,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
       publish();
       return saved;
     } finally {
-      post('save-result', { ok: saved });
+      post('save-result', { ok: saved, fromEditor });
     }
   }
 
@@ -301,7 +301,11 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
         pending?.resolve({ generation: data.generation, composing: data.composing === true });
       }
       if (data.type === 'composing') { owner.composing = data.active === true; publish(); }
-      if (data.type === 'save-requested' && owner.ready) void save(data.saveAs === true, true);
+      if (data.type === 'save-requested') {
+        if (!owner.ready || owner.composing || operation.current) {
+          post('save-result', { ok: false, fromEditor: true });
+        } else void save(data.saveAs === true, true);
+      }
       if (data.type === 'error' && typeof data.message === 'string') setError(data.message);
       if ((data.type === 'serialized' || data.type === 'serialization-error') && serialization.current?.id === data.requestId) {
         const pending = serialization.current;

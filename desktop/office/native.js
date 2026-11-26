@@ -108,6 +108,7 @@ window.AscDesktopEditor = {
   // format and save mode. Only LocalFileSave may initiate a disk write.
   OnSave() {},
   LocalFileSave(flags, password, _docInfo, fileType, extra) {
+    if (nativeSave) return;
     // DesktopOfflineAppDocumentStartSave sends the destination type separately
     // from its 'saveas=true;' flag in both pinned Office editors.
     const modernType = owner.kind === 'word' ? window.Asc?.c_oAscFileType?.DOCX : window.Asc?.c_oAscFileType?.XLSX;
@@ -171,10 +172,10 @@ window.hiveOfficeSerialize = function(fromEditor) {
   return { binary: serialized.buffer, generation };
 };
 
-window.hiveOfficeSaveFinished = function(success) {
+window.hiveOfficeSaveFinished = function(success, fromEditor) {
   const unchanged = success && generation === serializedGeneration;
   if (unchanged) saved = true;
-  if (nativeSave) {
+  if (fromEditor && nativeSave) {
     nativeSave = false;
     window.DesktopOfflineAppDocumentEndSave?.(unchanged ? 0 : 1);
   }

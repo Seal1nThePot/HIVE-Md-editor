@@ -40,7 +40,9 @@ function openDocument({ name, kind, format, binary, media, palette }) {
     type: 'desktop', width: '100%', height: '100%', documentType: kind,
     document: {
       key: crypto.randomUUID(), url: '_offline_', title: name.replace(/[<>&]/g, '_'),
-      fileType: format, permissions: { edit: true, download: false, print: false, chat: false },
+      // The offline vendor menu gates its native Save As action on download.
+      // LocalFileSave still checks the exact output type and uses HIVE's picker.
+      fileType: format, permissions: { edit: true, download: true, print: false, chat: false },
     },
     editorConfig: {
       lang: 'zh', mode: 'edit', targetApp: 'desktop', user: { id: 'hive-local', name: '本机用户' },
@@ -54,6 +56,7 @@ function openDocument({ name, kind, format, binary, media, palette }) {
         catch (error) { editorError(error.message); }
         parentMessage('document-ready');
       },
+      onDownloadAs() { editorError('本地 Office 仅支持通过保存或另存为写入文档。'); },
       onError(event) { editorError(`Office 编辑器错误 ${event.data?.errorCode ?? event.data?.errorId ?? ''}`.trim()); },
     },
   });
@@ -74,7 +77,7 @@ addEventListener('message', event => {
       if (!result) throw new Error('Office 文档仍在加载。');
       parentMessage('serialized', { requestId, ...result }, [result.binary]);
     }
-    if (type === 'save-result') vendorFrame()?.hiveOfficeSaveFinished(data.ok === true);
+    if (type === 'save-result') vendorFrame()?.hiveOfficeSaveFinished(data.ok === true, data.fromEditor === true);
     if (type === 'document-state') {
       const state = vendorFrame()?.hiveOfficeState();
       if (state) parentMessage('document-state-result', { requestId, ...state });
