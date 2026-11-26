@@ -23,6 +23,7 @@ npm run desktop:office
 - Electron 沿用 HIVE 窗口和系统文件对话框。ONLYOFFICE 在独立的 `hive-office://engine` 来源加载，并且只能通过限定消息接收当前文档的字节、媒体和保存状态。
 - C# 在本地用 x2t 转换，通过会话版本控制、外部变更检查、临时转换、校验和原子提交保存 DOCX/XLSX。网页端仍不具备任意磁盘路径的打开和写回能力。
 - 现有 Markdown 会话仍由 CodeMirror 持有。Office 内核持有自己的编辑事务、撤销栈和未保存代次。Office 的关闭会重新读取内核代次，再决定是否保存。
+- 后端分别在 `backend/Documents/Markdown`、`Word` 和 `Excel` 维护格式管线。Word 和 Excel 共享文件转换、会话递增及原子保存。 [后端目录及规则](../backend/Documents/README.md)
 
 ## 固定的第三方资源
 
@@ -33,8 +34,12 @@ npm run desktop:office
 ## 隐藏验证
 
 ```powershell
+node scripts/prepare-office-runtime.mjs
+python -X utf8 scripts/make-office-fixtures.py '..\.work\021-office-ribbon-theme\fixtures\ribbon'
 npm run build
 node scripts/verify-office-electron.mjs
 ```
+
+样本生成器需要 Python 3。如已生成同目录的样本，保留并复用即可。
 
 验证覆盖 HIVE 应用、私有 IPC、C# 后端、官方 Word/Excel 内核和磁盘文件。测试程序为 Windows 对话框提供选择结果，在隐藏且不可聚焦的 Electron 帧中调用 SDK 输入样本并点击原生工具，保存后重开验证。每次结果写入 `.work\021-office-ribbon-theme\evidence\office-electron`，包括文档回读、画布测量、截图及请求记录。`scripts/verify-office-fixtures.py` 独立检查保存产物的 ZIP/XML、公式值与样本原色。

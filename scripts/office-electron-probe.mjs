@@ -12,6 +12,7 @@ const preview = process.env.HIVE_OFFICE_VERIFY_PREVIEW === '1';
 if (!output || !input) throw new Error('Missing isolated Office verification directories.');
 const files = [];
 const destinations = [];
+let saveDialogs = 0;
 const report = { mode: 'Hidden non-focusable Electron, real HIVE app and C# backend; edits through ONLYOFFICE SDK', checks: [], console: [], resources: [] };
 const check = (condition, name) => { assert.ok(condition, name); report.checks.push(name); };
 const hash = buffer => createHash('sha256').update(buffer).digest('hex');
@@ -28,6 +29,7 @@ dialog.showOpenDialog = async () => {
   return { canceled: false, filePaths: [file] };
 };
 dialog.showSaveDialog = async () => {
+  saveDialogs++;
   const filePath = destinations.shift();
   if (!filePath) throw new Error('Unexpected Save As picker');
   return { canceled: false, filePath };
@@ -79,6 +81,7 @@ function click(label, scope = '.app-header,.office-document-bar') {
 }
 
 async function open(file, repositoryRelative) {
+  const previousFrame = getVendor()?.frameTreeNodeId;
   if (repositoryRelative) {
     await until(() => evaluate(value => {
       const row = [...document.querySelectorAll('[role="treeitem"]')].find(candidate => candidate.dataset.path === value);
@@ -90,8 +93,11 @@ async function open(file, repositoryRelative) {
     files.push(file);
     await click('打开本地文件', '.app-header');
   }
-  await until(() => evaluate(() =>
-    [...document.querySelectorAll('.office-document-bar button')].some(button => button.textContent === '原视图' && !button.disabled)),
+  await until(async () => {
+    const frame = getVendor();
+    return frame && frame.frameTreeNodeId !== previousFrame && await evaluate(() =>
+      [...document.querySelectorAll('.office-document-bar button')].some(button => button.textContent === '原视图' && !button.disabled));
+  },
   'Office SDK never reached document-ready');
   const renderer = await until(() => vendorEvaluate(() => {
     const masks = [...document.querySelectorAll('#loading-mask, .loadmask')];
@@ -572,6 +578,7 @@ async function conversionFailure() {
   const rejection = await until(() => evaluate(() => [...document.querySelectorAll('[role="alert"]')]
     .map(element => element.textContent).find(text => /Office|Word/.test(text))), 'Corrupt Office document had no visible rejection');
   check(!(await evaluate(() => !!document.querySelector('.office-panel'))), 'Conversion rejection leaves the workbench active');
+  check(!rejection.includes('Error invoking remote method'), 'Office errors show the local explanation without the Electron transport prefix');
   report.conversionFailure = rejection;
 }
 
@@ -641,6 +648,13 @@ async function reopenSavedCopy() {
   const original = hash(await readFile(initial));
   await open(initial);
   await changeWorkbook('B2', 61);
+  await until(() => evaluate(saveEnabled), 'The unsaved workbook did not reflect its edit');
+  const shownDialogs = saveDialogs;
+  await vendorEvaluate(() => Asc.editor.asc_DownloadAs(new Asc.asc_CDownloadOptions(Asc.c_oAscFileType.PDF)));
+  report.unsupportedFormat = await until(() => evaluate(() => document.querySelector('.office-error')?.textContent),
+    'The native PDF request was not rejected as unsupported');
+  check(/XLSX/.test(report.unsupportedFormat) && saveDialogs === shownDialogs && hash(await readFile(initial)) === original && await evaluate(saveEnabled),
+    'A native PDF export request explains the supported format without opening a picker or writing the source');
   destinations.push(savedCopy);
   await nativeFileOperation(['fm-btn-save-desktop', 'fm-btn-save-copy']);
   await until(() => evaluate(appearsSaved), 'Save As did not retarget the workbook');
