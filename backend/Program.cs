@@ -36,6 +36,9 @@ await using var catalog = new CatalogService(project, local, appData, shell);
 var models = new ModelService(local, spaces);
 var native = new NativeData(appData, spaces);
 var updates = new Updates(appData, shell);
+var officeRuntime = Environment.GetEnvironmentVariable("HIVE_OFFICE_RUNTIME");
+var officeScratch = Path.GetFullPath(Env("HIVE_OFFICE_SESSIONS", Path.Combine(appData, "office-sessions")));
+using var office = new OfficeSessions(string.IsNullOrWhiteSpace(officeRuntime) ? null : Path.GetFullPath(officeRuntime), officeScratch);
 var development = Env("HIVE_DESKTOP_DEV", "") == "1" && Env("HIVE_DESKTOP_PACKAGED", "") != "1";
 var developmentBuild = new Lazy<Task<JsonNode>>(() => Updates.DesktopBuildInfo(project, dist, true));
 var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = project });
@@ -240,6 +243,12 @@ app.Map("/api", (IApplicationBuilder branch) => branch.Run(async context =>
         context.Response.Headers.CacheControl = "no-store";
         var request = context.Request;
         var route = (request.Path.Value ?? "").TrimEnd('/');
+        if (route == "/office" || route.StartsWith("/office/", StringComparison.Ordinal))
+        {
+            if (await office.Http(context, route, ReadJson, app.Lifetime.ApplicationStopping) is { } result)
+                await WriteJson(context, result);
+            return;
+        }
         var method = HttpMethods.IsHead(request.Method) ? "GET" : request.Method;
         var binary = method == "POST" && route is "/images" or "/import" or "/references/attachments";
         var body = !binary && method == "POST" ? await ReadJson(context) : new JsonObject();
@@ -271,7 +280,7 @@ app.Map("/api", (IApplicationBuilder branch) => branch.Run(async context =>
         if (await catalog.Handle(context, route, body)) return;
         throw new ApiException("接口不存在。", 404);
     }
-    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested || app.Lifetime.ApplicationStopping.IsCancellationRequested) { }
     catch (Exception error)
     {
         if (context.Response.HasStarted) { context.Abort(); return; }
@@ -318,6 +327,7 @@ async Task Run()
     _ = shell.ReadInput(app.Lifetime.StopApplication, (method, body) => method switch
     {
         "about-info" => development ? developmentBuild.Value : Updates.DesktopBuildInfo(project, dist, false),
+        _ when method.StartsWith("office.", StringComparison.Ordinal) => office.Native(method, body, app.Lifetime.ApplicationStopping),
         _ when method.StartsWith("update-", StringComparison.Ordinal) => updates.Handle(method, body),
         _ => native.Handle(method, body),
     });

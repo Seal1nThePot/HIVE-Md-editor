@@ -11,8 +11,8 @@ import {extractFile,listPackage} from '@electron/asar';
 // Read the candidate package only. Run an isolated copy of its backend; never launch visible UI.
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const args=process.argv.slice(2);const argument=name=>{const index=args.indexOf(name);return index<0?undefined:args[index+1];};
-const packageRoot=path.resolve(argument('--package')||process.env.HIVE_VERIFY_PACKAGE||path.join(project,'..','.work','019-csharp-backend','release','win-unpacked'));
-const evidence=path.resolve(project,'..','.work','019-csharp-backend','evidence','package-contract');
+const packageRoot=path.resolve(argument('--package')||process.env.HIVE_VERIFY_PACKAGE||path.join(project,'..','.work','020-office-experiment','release','win-unpacked'));
+const evidence=path.resolve(project,'..','.work','020-office-experiment','evidence','package-contract');
 const run=path.join(evidence,new Date().toISOString().replace(/[:.]/g,'-')+'-'+process.pid);
 const native=path.join(packageRoot,'resources','backend');const archive=path.join(packageRoot,'resources','app.asar');
 const runtime=path.join(run,'backend');const app=path.join(runtime,'app');const profile=path.join(run,'profile');const docs=path.join(profile,'documents');

@@ -1,5 +1,7 @@
 # 后端契约
 
+0.2.0 实验版的 Office 专用接口见 [Office 本地实验](office-experiment.md)。
+
 ## 0.1.9 服务入口与兼容格式
 
 `backend/Program.cs` 装配 Kestrel、本机来源校验、写作空间上下文和请求队列。`Workspaces.cs` 管理仓库注册、切换和外置仓库清单。`Files.cs` 负责正文、草稿、目录快照和同步，`Explorer.cs` 负责结构操作和回收站。`Metadata.cs` 使用现有标注、写作大纲和创建时间 JSON 文件。历史记录、图片和参考附件分别由 `History.cs`、`Media.cs` 和 `References.cs` 管理。

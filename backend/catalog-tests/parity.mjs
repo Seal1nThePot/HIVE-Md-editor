@@ -9,7 +9,7 @@ import {pluginStore} from '../../server/plugins.mjs';
 import {validateIconDefinition,validateIconPack} from '../../shared/iconPack.mjs';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
-const work=path.resolve(process.env.HIVE_CATALOG_TEST_ROOT||path.join(project,'..','.work','019-csharp-backend','catalog-tests'));
+const work=path.resolve(process.env.HIVE_CATALOG_TEST_ROOT||path.join(project,'..','.work','020-office-experiment','catalog-tests'));
 const fixture=path.join(work,'fixture');
 const id='claude-olive-gold';
 const checks=[];
