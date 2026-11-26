@@ -1,6 +1,6 @@
 # 后端契约
 
-0.2.0 实验版的 Office 专用接口见 [Office 本地实验](office-experiment.md)。
+0.2.0 实验版的 Office 专用接口见 [Office 会话契约](office-session-contract.md)。
 
 ## 0.1.9 服务入口与兼容格式
 
