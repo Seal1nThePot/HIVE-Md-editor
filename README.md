@@ -48,7 +48,7 @@ HIVE 是面向写作与笔记的桌面 Markdown 编辑器。把现有文件夹�
 
 ## 从源码运行
 
-公开发行标签保留了对应 Windows 包的源码。本仓库的 0.1.9 开发分支使用 Node.js 24 和 .NET 11 SDK。从当前检出目录运行下列命令。
+公开发行标签保留了对应 Windows 包的源码。源码使用 Node.js 24 和 .NET 11 SDK。从当前检出目录运行下列命令。
 
 ```powershell
 npm ci
@@ -56,6 +56,8 @@ npm run desktop:dev
 ```
 
 执行 `npm run desktop:folder` 可生成 Windows x64 目录包。运行包自带 .NET 运行时。 [运行手册](docs/runbook.md) · [架构说明](docs/architecture.md) · [更新日志](docs/CHANGELOG.md)
+
+0.2.1 的 Windows x64 本地实验可使用 `npm run desktop:office`，在同一工作区打开 Markdown、Word 和 Excel。 [Office 启动和验证](docs/office-experiment.md)
 
 ## 许可证
 

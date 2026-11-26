@@ -142,7 +142,7 @@ def cell_parts():
       <cols><col min="1" max="1" width="18" customWidth="1"/><col min="2" max="2" width="17" customWidth="1"/></cols>
       <sheetData>
         <row r="1"><c r="A1" t="inlineStr"><is><t>EXCEL_ORIGINAL</t></is></c></row>
-        <row r="2"><c r="B2" s="1"><v>10</v></c><c r="C2" t="inlineStr"><is><t>合并标题</t></is></c></row>
+        <row r="2"><c r="B2" s="1"><v>10</v></c><c r="C2" s="2" t="inlineStr"><is><t>合并标题</t></is></c></row>
         <row r="3"><c r="B3"><v>20</v></c></row>
         <row r="4"><c r="B4"><f>SUM(B2:B3)</f><v>30</v></c></row>
       </sheetData>
@@ -163,11 +163,13 @@ def cell_parts():
     styles = f"""
     <styleSheet xmlns="{CELL}">
       <fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts>
-      <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+      <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FFF4B942"/><bgColor indexed="64"/></patternFill></fill></fills>
       <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
       <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-      <cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-        <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
+      <cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+        <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+        <xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>
       <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
     </styleSheet>
     """

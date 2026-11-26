@@ -68,6 +68,12 @@
 
 包内联动验收用 `node scripts/verify-csharp-repositories.mjs "<包目录>"`，以 `HIVE_VERIFY_OUTPUT` 指定隔离记录目录。脚本运行包内 C#、前端资产和仓库选择 IPC。隐藏窗口使用受控的系统目录选择结果，验证添加和切换、左栏正文与嵌套目录、磁盘轮询，以及故障后恢复。
 
+### Office 标签和编辑焦点
+
+`WritingApp.openDocumentPath` 按扩展名分流。仓库内 Office 文件向 Electron 提交仓库 ID 和相对路径，原生选择器取到的本机路径走一次性选择凭据。Markdown 继续使用既有的文本会话和文件保存流程。
+
+Office 会话在 `editor:office` 标签及 `OfficeDocumentBar` 中显示。Word/Excel 内核自己的工具和状态停留在隔离 iframe 中，中央标签切换和视图切换沿用同一会话。宿主按 Office、Markdown 和自由草稿的活动编辑焦点切换保存目标与 Markdown 功能区。可持久化的工作区预设排除临时 Office 标签，切换仓库和应用预设先完成 Office 会话收尾。
+
 ## 6. 生成与建议生命周期
 
 - `generateWriting` 收集 `GenerationContext`：文档（view/disk/file/outline/currentHeading/currentWritingNode）、模型（config/reasoningEffort）、对话（mode/prompt/messages）、生命周期 ref、参考资料、写作节点、UI 回调。

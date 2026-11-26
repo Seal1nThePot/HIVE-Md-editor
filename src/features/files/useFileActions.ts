@@ -24,6 +24,7 @@ import type { PanelWorkspaceApi } from '../workspace/PanelFrame';
 import type { useFileWorkspace } from './WorkspaceContext';
 import type { useTextAnnotations } from '../annotations/useTextAnnotations';
 import type { useReferenceSources } from '../chat/referenceSources';
+import { OFFICE_EDITOR } from '../workspace/workspacePolicy';
 
 type FileActionsOptions = {
     api: ApiClient;
@@ -31,6 +32,7 @@ type FileActionsOptions = {
     promptRef?:RefObject<HTMLTextAreaElement|null>;
     hasUnsentChatDraft?:()=>boolean;
     beforeWorkspaceCommit?:()=>((restoreFocus:boolean)=>void);
+    prepareWorkspaceCommit?:()=>Promise<void>;
     dialogRef?:RefObject<Dialog|null>;
     uid: () => string;
     workspace: PanelWorkspaceApi;
@@ -180,6 +182,10 @@ export function useFileActions(options: FileActionsOptions) {
         if(requireRead(ticket))showFile(data,targetId);
     }
     async function openFile(path: string,targetId=activeSession.current) {
+        if(targetId===OFFICE_EDITOR){
+            try{await openExplorerFile(path,true,true);}catch(error){setError((error as Error).message);}
+            return;
+        }
         const ticket=beginRead(targetId);
         try{await readFile(path,targetId,ticket);}
         catch(error){if(ticket.current())setError((error as Error).message);}
@@ -267,7 +273,7 @@ export function useFileActions(options: FileActionsOptions) {
         };
         if(focusExisting())return;
         const active=sessions.current.get(activeSession.current);
-        newTab ||= !!(active?.trashPreview||active?.external);
+        newTab ||= active?.id===OFFICE_EDITOR||!!(active?.trashPreview||active?.external);
         if(isImagePath(path)){
             const existing=[...sessions.current.values()].find(session=>session.imagePath===path);
             if(existing&&!newTab){workspace.open(existing.id);return;}
@@ -462,6 +468,7 @@ export function useFileActions(options: FileActionsOptions) {
             for (const session of sessions.current.values())
                 if (session.dirty && !await saveSession(session.id, true))
                     throw new Error('有文件未能保存，请先处理冲突或另存副本，再切换文件夹。');
+            await options.prepareWorkspaceCommit?.();
             const release = options.beforeWorkspaceCommit?.();
             let committed = false;
             try {
@@ -561,7 +568,9 @@ export function useFileActions(options: FileActionsOptions) {
             if(!requireRead(ticket))return;
             const data=await api<DiskFile>('/file?path='+encodeURIComponent(source.name));if(!requireRead(ticket))return;
             if(data.hash!==saved.hash)throw new Error('导入副本在读取前发生外部变化，当前正文未替换。');
-            showFile(data,targetId);await refresh();if(scope())inform(saved.warning ?? '已将文件副本导入工作空间。');
+            if(targetId===OFFICE_EDITOR)await openExplorerFile(data.path,true,true);
+            else showFile(data,targetId);
+            await refresh();if(scope())inform(saved.warning ?? '已将文件副本导入工作空间。');
         }catch(error){if(ticket.current())setError((error as Error).message);}
         finally{ticket.cancel();}
     }

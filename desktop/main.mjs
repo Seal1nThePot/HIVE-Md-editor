@@ -219,6 +219,7 @@ function requestDocument(event, operation, input) {
 ipcMain.handle('hive:open-local-markdown', (event, path, root) => requestDocument(event, 'open-local-markdown', { path, root }));
 ipcMain.handle('hive:save-local-markdown', (event, input) => requestDocument(event, 'save-local-markdown', input));
 const office = officeDialogs({ dialog, allowed: isMainFrame, parent: () => mainWindow, service: () => service, runtime: officeRuntime });
+ipcMain.handle('hive:choose-local-file', office.pick);
 ipcMain.handle('hive:office-open', office.open);
 ipcMain.handle('hive:office-save-as', office.saveAs);
 ipcMain.handle('hive:open-app-data-directory', async event => {

@@ -9,9 +9,9 @@ import net from 'node:net';
 
 // Exercise the shipped C# Program, never the retained JavaScript store or a forwarding service.
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const evidenceRoot=path.resolve(project,'..','.work','020-office-experiment','evidence','storage-contract');
+const evidenceRoot=path.resolve(project,'..','.work','021-office-ribbon-theme','evidence','storage-contract');
 const run=path.join(evidenceRoot,new Date().toISOString().replace(/[:.]/g,'-')+'-'+process.pid);
-const sourceExe=path.resolve(process.env.HIVE_VERIFY_BACKEND||path.join(project,'..','.work','020-office-experiment','dotnet','bin','Hive.Backend','debug','Hive.Backend.exe'));
+const sourceExe=path.resolve(process.env.HIVE_VERIFY_BACKEND||path.join(project,'..','.work','021-office-ribbon-theme','dotnet','bin','Hive.Backend','debug','Hive.Backend.exe'));
 const runtime=path.join(run,'runtime');
 const data=path.join(run,'data'),docs=path.join(data,'documents'),state=path.join(data,'state'),appData=path.join(data,'appdata');
 const report={startedAt:new Date().toISOString(),project,sourceExe,run,backend:'C# Program via direct process and HTTP',passed:[],failed:[],unavailable:[],routes:{},processes:[],binaryFiles:[],requests:0};

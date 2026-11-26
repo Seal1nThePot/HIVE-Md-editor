@@ -27,7 +27,8 @@ declare global {
     openExternalHttpLink?:(target:string)=>Promise<boolean>;
     openLocalMarkdown?:(target:string,root:string)=>Promise<{relative:string}|{external:DiskFile}>;
     saveLocalMarkdown?:(document:DocumentWrite)=>Promise<DocumentWriteResult>;
-    openOffice?:()=>Promise<OfficeSession|null>;
+    chooseLocalFile?:()=>Promise<string|null>;
+    openOffice?:(path?:string,workspaceId?:string)=>Promise<OfficeSession|null>;
     saveOfficeAs?:(document:OfficeSaveAs)=>Promise<OfficeSession|null>;
     getUpdateMode?:()=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     setUpdateSource?:(source:'local'|'internet')=>Promise<'unsupported'|'directory'|'picker'|'internet'>;

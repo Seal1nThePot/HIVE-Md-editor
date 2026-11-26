@@ -2,6 +2,8 @@
 
 窗口归属见 [窗口契约](panel-lifecycle.md)。运行包结构与退出协议见 [桌面封装](packaging.md)。
 
+0.2.1 使用独立的 Office 实验启动入口。具体命令、隔离目录及隐藏验证见 [Office 本地实验](office-experiment.md)。
+
 ## 1. 环境
 
 - 源码构建用 Node 24 和 .NET 11 SDK。Windows x64 目录包包含自带的 .NET 运行时。

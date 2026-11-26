@@ -1,17 +1,22 @@
-# HIVE 0.2.0 Office 本地实验
+# HIVE 0.2.1 Office 本地实验
 
 在 Windows x64 的实验工作树中双击 `Start HIVE Office.cmd`，也可以从 PowerShell 启动。
 
 ```powershell
-Set-Location -LiteralPath 'D:\HIVE context\0.2.0'
+Set-Location -LiteralPath 'D:\HIVE context\0.2.1'
 npm run desktop:office
 ```
 
-启动脚本使用 `D:\HIVE context\.work\020-office-experiment` 中的独立用户资料、转换缓存和构建目录。首轮准备会下载并校验固定的 ONLYOFFICE ZIP。已有校验通过的文件可离线复用。该命令会启动可见窗口，固定的 HIVE stable 入口仍由原交付目录管理。
+首次检出源码时，先从该目录运行 `npm ci` 安装依赖。
 
-点击主窗口顶部的「打开 Office」，从 Windows 文件选择器选取一个本地 `.docx` 或 `.xlsx`。在内核内编辑，点「保存 Office」写回原文件。关闭文档后可以从相同路径重新打开。磁盘文件被别的软件修改时，HIVE 会保留内存中的编辑和磁盘现状。使用「另存为」可保存修改后的副本。
+启动脚本使用 `D:\HIVE context\.work\021-office-ribbon-theme` 中的独立用户资料、转换缓存和构建目录。首次准备会下载并校验固定的 ONLYOFFICE ZIP。校验过的资源可以离线复用。这个启动入口会打开可见窗口，并使用专用实验配置。
 
-`.doc` 和 `.xls` 单列验证，只允许另存到 `.docx` 和 `.xlsx`。实验界面一次承载一个 Office 会话。现有嵌图随文档读取与保存。实验范围涵盖样本中的文字、样式、表格、单元格、公式和基础格式。跨窗口迁移、插入本地附件、物理鼠标与 IME、Word/Excel/WPS 交叉校验仍需要各自验收。
+- 使用左侧文档列表或顶部「打开本地文件」打开 `.md`、`.docx` 或 `.xlsx`。HIVE 按文件类型选用编辑器。Word 和 Excel 进入原有的中央文档标签，Markdown 标签、左侧文件列表和其他面板仍可使用。
+- Word 和 Excel 在原位置各自显示完整的原生功能区，并随 HIVE 主题切换。标签下面的文件操作提供「保存」「另存为」「关闭」。回到 Markdown 或为自由草稿输入时，顶栏使用原有的 Markdown 工具。
+- 「原视图」使用内核默认的纸张或网格外观，「风格化」用 HIVE 主题调整默认纸张、网格和工作区。显式字体颜色、填充、图片及保存内容沿用文档原值。两个视图都可以编辑，切换视图也不需要保存。
+- 文件在磁盘上被另一个应用改动时，保存会显示冲突，并保留当前编辑内容及磁盘原文件。可以用「另存为」保存副本。
+
+`.doc` 和 `.xls` 兼容读取，修改后可分别另存为 `.docx` 和 `.xlsx`。同一时刻可以编辑一个 Office 会话。仓库内 Office 文件可打开、复制路径、定位磁盘，文件名变更和归档走系统文件管理器。宏、外部工作簿、外部图片、数据连接及其他依赖外部资源的操作受本地运行约束。启用当前磁盘格式的保存或另存，其他导出格式没有接入本地保存。真实鼠标与 IME、跨窗口迁移、Office/WPS 交叉校验仍待独立验收。
 
 ## 运行边界
 
@@ -32,4 +37,4 @@ npm run build
 node scripts/verify-office-electron.mjs
 ```
 
-验证依次检查真实 HIVE 应用、私有 IPC、C# 后端、官方 Word/Excel 内核和磁盘文件。Windows 对话框的选择结果由脚本提供，文档修改通过 SDK 程序接口进行。视觉证据来自隐藏、不可聚焦的 Electron 帧。每次结果在 `.work\020-office-experiment\evidence\office-electron` 的独立目录中，包含单据回读、截图和资源请求记录。可用 `scripts/verify-office-fixtures.py` 独立检查原格式产物的 ZIP/XML、公式值及样本结构。
+验证覆盖 HIVE 应用、私有 IPC、C# 后端、官方 Word/Excel 内核和磁盘文件。测试程序为 Windows 对话框提供选择结果，在隐藏且不可聚焦的 Electron 帧中调用 SDK 输入样本并点击原生工具，保存后重开验证。每次结果写入 `.work\021-office-ribbon-theme\evidence\office-electron`，包括文档回读、画布测量、截图及请求记录。`scripts/verify-office-fixtures.py` 独立检查保存产物的 ZIP/XML、公式值与样本原色。

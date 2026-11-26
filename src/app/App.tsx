@@ -20,6 +20,7 @@ import {useViewSnapshots} from '../features/workspace/useViewSnapshots';
 import {PanelFrame,PanelControls,emptyPanelFooter,type PanelChrome} from '../features/workspace/PanelFrame';
 import {AppHeader} from './AppHeader';
 import {useOffice} from '../features/office/useOffice';
+import {isOfficePath} from '../features/files/fileKinds';
 import {WindowAnnotationProvider,useWindowAnnotations,useWindowAnnotationGesture,type WindowMark,type WorkspaceAnnotationTarget} from '../features/annotations/windowAnnotations';
 import {workspaceAnnotationAttachment} from '../features/annotations/workspaceAnnotationAttachment';
 import {useAnnotationActions} from '../features/annotations/useAnnotationActions';
@@ -97,11 +98,12 @@ import EditorInsertDialog,{type InsertTarget} from '../features/editor/EditorIns
 import TableOfContents from '../features/outline/TableOfContentsPanel';
 import type {RibbonCommand} from '../features/ribbon/Ribbon';
 import Ribbon from "../features/ribbon/Ribbon";
+import OfficeDocumentBar from '../features/ribbon/OfficeDocumentBar';
 import WritingOutline from "../features/outline/WritingOutlineV2";
 import { targetForNode,type WritingNode } from "../features/outline/writingNodes";
 import { useWritingNodes } from "../features/outline/useWritingNodes";
 import { usePanelWorkspace, type PanelWorkspacePlacement } from "../features/workspace/usePanelWorkspace";
-import { isEditorPanel, PRIMARY_EDITOR } from "../features/workspace/workspacePolicy";
+import { isEditorPanel, OFFICE_EDITOR, PRIMARY_EDITOR } from "../features/workspace/workspacePolicy";
 import { findPanelGroup, omitWorkspacePanels } from "../features/workspace/workspaceState";
 import PanelControl from "../features/workspace/PanelControl";
 import ViewControls from "../features/workspace/ViewControls";
@@ -222,7 +224,18 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   const committingWorkspace=useRef(false);
 
   const workbenchRef = useRef<HTMLDivElement>(null);
-  const office = useOffice();
+  const activeTextSource = useRef<AnnotationSource>('document');
+  const officeLocation = useRef<{ path: string; workspaceId?: string } | null>(null);
+  const office = useOffice(()=>{
+    if(activeSession.current===OFFICE_EDITOR&&activeTextSource.current==='scratch'){
+      activeTextSource.current='document';
+      redraw();
+    }
+  },()=>{
+    officeLocation.current=null;
+    redraw();
+  });
+  const openingOffice = useRef(false);
   const appearanceSettings=useAppearance();
   const annotationPreferences=useAnnotationPreferences();
   const panelIconDragPreferences=usePanelIconDragPreferences();
@@ -241,7 +254,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   useLayoutEffect(()=>{
     capturePlacement.current=()=>{
       const placement=workspace.capturePlacement();
-      const layout=omitWorkspacePanels(placement.layout,id=>id!=='repositories'&&!id.startsWith(trashPreviewTabPrefix)&&!sessions.current.get(id)?.external);
+      const layout=omitWorkspacePanels(placement.layout,id=>id!=='repositories'&&id!==OFFICE_EDITOR&&!id.startsWith(trashPreviewTabPrefix)&&!sessions.current.get(id)?.external);
       const openEditors=layout.open.filter(isEditorPanel);
       const primaryTab=findPanelGroup(layout.tree,PRIMARY_EDITOR)?.active??PRIMARY_EDITOR;
       const activeEditor=[activeSession.current,primaryTab].find(id=>openEditors.includes(id))??openEditors[0]??PRIMARY_EDITOR;
@@ -252,6 +265,8 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   const active = useMemo(() => activeEditor(sessions, activeSession), [sessions, activeSession]);
   const {view, disk, editorState} = active;
   const activeEditorId = activeSession.current;
+  const officeSelected = office.active && activeEditorId === OFFICE_EDITOR;
+  const officeActive = officeSelected && activeTextSource.current !== 'scratch';
   const currentSession = active.session;
   const file = currentSession?.imagePath || currentSession?.disk?.path || "";
   const dirty = currentSession?.dirty ?? false;
@@ -265,6 +280,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   const editorIds = [...sessions.current.keys()];
   const canDetachDocumentTab=desktopPanels.enabled&&editorIds.filter(id=>workspace.isOpen(id)).length>=2;
   function panelLabel(id:string) {
+    if(id===OFFICE_EDITOR)return office.session?.name || 'Office 文档';
     const session=sessions.current.get(id);
     if(session?.trashPreview)return '回收站 · '+(session.trashPreview.path.split('/').at(-1)||session.trashPreview.path);
     if(session)return session.landing?'新标签页':(session.imagePath||session.disk?.path||session.external?.disk.path)?.split('/').at(-1)||'未命名稿';
@@ -283,9 +299,14 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     setFocusFileSearch(false);
   });
   const scratchView = useRef<EditorView | null>(null),
-    activeTextSource = useRef<AnnotationSource>("document"),
     orbBounds = useRef({ width: 344, height: 520 });
   const searchInScratch=activeTextSource.current==='scratch';
+  useEffect(()=>{
+    if(officeSelected&&!workspace.isOpen('scratch')&&activeTextSource.current==='scratch'){
+      activeTextSource.current='document';
+      redraw();
+    }
+  });
   const searchEditor=searchInScratch?scratchView.current:view.current;
   const propertyTargetAvailable=useRef(false);
   const orbPosition = useRef<{ x: number; y: number } | undefined>(undefined);
@@ -365,6 +386,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   const toolMarks=draftMark?[draftMark,...physicalToolMarks.filter(mark=>mark.id!==draftMark.id)]:physicalToolMarks;
   const chatTarget=targetForChat();
   const displayedTarget=chatBusy?activeRun.target:chatTarget;
+  const officeOutsideWritingTools=officeSelected&&!chatBusy&&displayedTarget.kind==='document'&&!displayedTarget.file;
   const currentMode=useRef(mode),viewApplying=useRef(false),appAlive=useRef(true);currentMode.current=mode;
   useEffect(()=>{appAlive.current=true;return()=>{appAlive.current=false;};},[]);
   useEffect(()=>fileWorkspace.register(async()=>{humanHistory.flushAll();await history.wait();}),[fileWorkspace]);
@@ -417,12 +439,19 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   });
   const writingOutline = useWritingNodes(/\.md$/i.test(file)?file:'', view, setError);
   const redraw = () => setTick((t) => t + 1);
-  const {captureView,applyView}=useViewSnapshots({
+  const {captureView,applyView:applyWorkspaceView}=useViewSnapshots({
     workspace,sessions,activeSession,bindings,activateEditor,api,
     appearance:appearanceSettings,statusPreferences,mode,currentMode,appAlive,viewApplying,running,switching,
     fileBusy,filter,setFilter,collapsed,setCollapsed,chatOrb,setChatOrb,orbPosition,orbBounds,redraw,
   });
-  const chrome:PanelChrome={workspace,sessions,editorIds,panelLabel,closeEditor,minimizeEditor,activateEditor,redraw,activeTextSource,ribbonCommand};
+  const chrome:PanelChrome={workspace,sessions,editorIds,panelLabel,
+    closeEditor:id=>{if(id===OFFICE_EDITOR)void closeOfficeTab();else closeEditor(id);},
+    minimizeEditor,activateEditor,redraw,activeTextSource,ribbonCommand};
+  const applyView: typeof applyWorkspaceView = async view => {
+    if(openingOffice.current)throw new Error('请等待 Office 文档打开后再应用视图。');
+    if (office.active && !await closeOfficeTab()) throw new Error('请先处理 Office 文档的保存状态，再应用视图。');
+    await applyWorkspaceView(view);
+  };
   const inform = (text: string) => {
     setNotice(text);
   };
@@ -600,7 +629,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   };
   function activateEditor(id: string) {
     const next=sessions.current.get(id)!;
-    if((next.trashPreview||next.external)&&activeTextSource.current!=='document'){activeTextSource.current='document';if(id===activeSession.current)redraw();}
+    if((id===OFFICE_EDITOR||next.trashPreview||next.external)&&activeTextSource.current!=='document'){activeTextSource.current='document';if(id===activeSession.current)redraw();}
     if (id === activeSession.current) return;
     const previous = sessions.current.get(activeSession.current)!;
     captureEditorView(previous);
@@ -845,7 +874,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     return retained;
   }
 
-  const { refresh, openFile, safeSwitch, openSaveAs, save, openBlankTab, createQuickNote, openExplorerFile, openDocumentPath, manageFile, preflightFileActions, reloadFromDisk, switchWorkspace, removeRepository, submitDialog, importFile } = useFileActions({
+  const { refresh, openFile, safeSwitch, openSaveAs, save, openBlankTab, createQuickNote, openExplorerFile, openDocumentPath:openMarkdownPath, manageFile, preflightFileActions, reloadFromDisk, switchWorkspace, removeRepository, submitDialog, importFile } = useFileActions({
     api, appAlive, promptRef, hasUnsentChatDraft:()=>unsentDraft.current, dialogRef, uid, workspace, sessions, activeSession, activeTextSource,
     beforeWorkspaceCommit:()=>{
       const desktop=latestDesktop.current;
@@ -858,6 +887,10 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
         try {release(restoreFocus);}
         finally {committingWorkspace.current=false;}
       };
+    },
+    prepareWorkspaceCommit:async()=>{
+      if(openingOffice.current)throw new Error('请等待 Office 文档打开后再切换文件夹。');
+      if (office.active && !await closeOfficeTab()) throw new Error('Office 文档仍有未保存的修改，请先处理后再切换文件夹。');
     },
     proposal, undo, prompt, dialog, running, requestAnchor, structuring, switching, viewApplying,
     creatingNote, savingPaths, fileWorkspace, saveSession, finalizeTrashedSessions, applyDiskFile,applyFormatting:applyNoteTransaction,
@@ -874,8 +907,70 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     setEntries, reportTree, setConfirm, setDialog, setFilter, setRenameRequest, setCollapsed,
     setTrashRevision, setInlineRequest, setOutline, setSelection, setWritingNodeId,
   });
+  async function closeOfficeTab(){
+    if(desktopPanels.isComposing()){
+      setError('请先完成输入法组词，再关闭 Office 文档。');
+      return false;
+    }
+    if(!await office.close())return false;
+    if(sessions.current.has(OFFICE_EDITOR)&&!closeEditor(OFFICE_EDITOR)){
+      setError('文档已保存。完成当前窗口操作后，再关闭这个标签。');
+      return false;
+    }
+    sessions.current.delete(OFFICE_EDITOR);
+    officeLocation.current=null;
+    redraw();
+    return true;
+  }
+
+  async function openOfficeTab(path:string, workspaceId?:string){
+    if(!window.hiveDesktop?.openOffice)throw new Error('请在 HIVE 桌面应用中打开 Word 或 Excel 文档。');
+    if(desktopPanels.isComposing())throw new Error('请先完成输入法组词，再打开 Office 文档。');
+    if(openingOffice.current||switching.current||viewApplying.current||structuring.current||closing.current)
+      throw new Error('请等待当前打开、保存或切换操作完成。');
+    const current=officeLocation.current;
+    const leaf=path.split(/[\\/]/).at(-1);
+    if(office.active&&current?.workspaceId===workspaceId&&current?.path.toLowerCase()===path.toLowerCase()&&
+        office.session?.name===leaf&&sessions.current.has(OFFICE_EDITOR)){
+      if(workspace.isOpen(OFFICE_EDITOR))workspace.open(OFFICE_EDITOR);else workspace.openDocumentTab(OFFICE_EDITOR);
+      return;
+    }
+    openingOffice.current=true;
+    try{
+      if(!await office.open(path,workspaceId))return;
+      officeLocation.current={path,workspaceId};
+      if(!sessions.current.has(OFFICE_EDITOR))sessions.current.set(OFFICE_EDITOR,{id:OFFICE_EDITOR,disk:null,state:null,view:null,dirty:false});
+      if(workspace.isOpen(OFFICE_EDITOR))workspace.open(OFFICE_EDITOR);
+      else if(workspace.openDocumentTab(OFFICE_EDITOR)!=='succeeded'){
+        await closeOfficeTab();
+        throw new Error('正文区正在切换，请完成窗口操作后重试。');
+      }
+      if(workspaceId){rememberRecentDocument(workspaceId,path);quickOpen.visit(parentPath(path));}
+      redraw();
+    }finally{openingOffice.current=false;}
+  }
+  async function openDocumentPath(path:string){
+    if(isOfficePath(path)){
+      if(!/^[a-z]:[\\/]/i.test(path))return openOfficeTab(path,fileWorkspace.info.id);
+      const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
+      const local=path.replace(/\\/g,'/');
+      if(local.toLowerCase().startsWith(root.toLowerCase()))return openOfficeTab(local.slice(root.length),fileWorkspace.info.id);
+      return openOfficeTab(path);
+    }
+    return openMarkdownPath(path);
+  }
+  async function chooseLocalDocument(){
+    try{
+      const path=await window.hiveDesktop?.chooseLocalFile?.();
+      if(path)await (isOfficePath(path)?openOfficeTab(path):openDocumentPath(path));
+    }catch(failure){setError((failure as Error).message);}
+  }
+  const openLocalDocument=window.hiveDesktop?.chooseLocalFile?()=>void chooseLocalDocument():undefined;
+
   async function openAndCount(path:string,newTab=false,reuseExisting=false){
-    await openExplorerFile(path,newTab,reuseExisting);
+    if(isOfficePath(path))return openOfficeTab(path,fileWorkspace.info.id);
+    const fromOffice=activeSession.current===OFFICE_EDITOR;
+    await openExplorerFile(path,newTab||fromOffice,reuseExisting||fromOffice);
     if(appAlive.current&&!switching.current&&[...sessions.current.values()].some(session=>session.disk?.path===path))quickOpen.visit(parentPath(path));
   }
   async function openTrashedDocument(item:TrashRecord){
@@ -931,9 +1026,10 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
     });
   },[entries,fileWorkspace.info.id,recentOpen]);
   async function openRecentDocument(path:string) {
+    if(isOfficePath(path))return openOfficeTab(path,fileWorkspace.info.id);
     const existing=[...sessions.current.values()].find(session=>(session.imagePath||session.disk?.path)===path&&workspace.isOpen(session.id));
     if(existing)workspace.open(existing.id);
-    else await openExplorerFile(path,!sessions.current.get(activeSession.current)?.landing);
+    else await openAndCount(path,!sessions.current.get(activeSession.current)?.landing);
     const id=activeSession.current;
     requestAnimationFrame(()=>{if(activeSession.current===id)sessions.current.get(id)?.view?.focus();});
   }
@@ -1092,6 +1188,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   const closingDocumentTab=useRef(false),closeTabFileBusy=useRef(fileBusy);
   closeTabFileBusy.current=fileBusy;
   async function closeDocumentTab(id:string) {
+    if(id===OFFICE_EDITOR){await closeOfficeTab();return;}
     const session=sessions.current.get(id);
     if(!session||closingDocumentTab.current)return;
     const originalPath=session.disk?.path,originalVersion=session.contentVersion||0,originalProposal=proposalFor(id);
@@ -1187,8 +1284,9 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
       if(target?.closest?.('[data-panel-id="settings"]'))return;
       const dialogOpen=!!target?.closest?.('[role="dialog"],dialog[open]')||!!doc.querySelector('[role="dialog"]:not([data-panel-id="settings"]),dialog[open]');
       const matches=(id:Parameters<typeof matchesShortcut>[1])=>matchesShortcut(shortcutBindings,id,event);
-      if(office.active){
+      if(officeActive&&activeTextSource.current!=='scratch'){
         if(matches('save')){event.preventDefault();event.stopPropagation();void office.save();}
+        else if(matches('openFiles')&&!dialogOpen&&!event.repeat){event.preventDefault();event.stopPropagation();openDocumentList();}
         return;
       }
       const hasLocalTarget=target?.closest?.('.cm-content,.find-replace-content');
@@ -1671,14 +1769,15 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
       onAnnotate:()=>{if(available())setAnnotationTool(active=>!active);}});
   });
   useEffect(()=>{if(office.openError)setError(office.openError);},[office.openError]);
+  const scratchActiveWithOffice=officeSelected&&searchInScratch;
   return (
     <div className="app-shell" data-revision={tick}>
       <AppHeader
         workspace={workspace} openChat={openChat} openSettings={openSettings} openHistory={showHistory} switchRepository={switchWorkspace}
-        save={office.active?async()=>{await office.save();}:save} fileWorkspace={fileWorkspace} config={config}
-        openOffice={window.hiveDesktop?.openOffice?()=>void office.open():undefined} officeActive={office.active} officeBusy={office.busy} officeCanSave={office.canSave}
-        file={file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} chatOpen={chatOpen} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
-      <Ribbon visible={!office.active&&appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
+        save={officeActive?async()=>{await office.save();}:scratchActiveWithOffice?async()=>{await sessionCallbacks.current.prepareScratch?.();}:save} fileWorkspace={fileWorkspace} config={config}
+        openLocalFile={openLocalDocument} officeActive={officeActive} officeBusy={office.busy} officeCanSave={office.canSave}
+        scratchActive={scratchActiveWithOffice} file={scratchActiveWithOffice?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} chatOpen={chatOpen} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
+      <Ribbon visible={!officeActive&&appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
         onCommand={ribbonCommand} editorReady={activeTextSource.current==='scratch'?workspace.isOpen('scratch')&&!!scratchView.current:!!view.current}
         fileActions={{new:{run:()=>void createQuickNote(),disabled:fileBusy||newNoteBusy||busy},open:{run:openDocumentList},
           export:{run:exportMarkdown,disabled:!editorState.current||!!proposal.current||fileBusy},recent:{run:()=>setRecentOpen(true)}}}
@@ -1689,7 +1788,6 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
         <div className="nearby-workbench-middle">
         {iconRail('left')}
       <div className="workbench free-workbench" ref={workbenchRef}>
-        {office.panel}
         <DesktopPanel id="files" title="文档" open={leftOpen}><aside
           data-panel-id="files" aria-label="文档面板"
           ref={leftPanel.ref}
@@ -1714,7 +1812,9 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
             id="sidebar-panel-files"
             aria-label="文档列表"
           >
-            <FileExplorer onRefresh={refresh} entries={entries} workspaceId={fileWorkspace.info.id} root={fileWorkspace.info.root} file={file} dirty={dirty} filter={filter} setFilter={setFilter} collapsed={collapsed} setCollapsed={setCollapsed} renameRequest={renameRequest}
+            <FileExplorer onRefresh={refresh} entries={entries} workspaceId={fileWorkspace.info.id} root={fileWorkspace.info.root}
+              file={officeSelected?officeLocation.current?.workspaceId===fileWorkspace.info.id?officeLocation.current.path:'':file} dirty={officeSelected?office.dirty:dirty}
+              filter={filter} setFilter={setFilter} collapsed={collapsed} setCollapsed={setCollapsed} renameRequest={renameRequest}
               treeStatus={treeStatus} onOpenRepositories={()=>workspace.open('repositories')}
               onOpen={openAndCount} onOpenPath={openDocumentPath} onAction={manageFile} onPreflight={preflightFileActions} onReferenceBatch={addReferenceBatch}
               onFolderVisit={path=>{if(!annotationTool)quickOpen.visit(path);}} onQuickOpenDrop={path=>setQuickOpenError(quickOpen.bind([path]))}
@@ -1739,7 +1839,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
           const external=session.external,documentPath=session.disk?.path||external?.disk.path;
           return (<DesktopPanel key={id} id={id} title={`${panelLabel(id)} · 正文 ${index+1}`} open={workspace.isOpen(id)} visible={documentPanel.visible}><main data-panel-id={id} aria-label={`正文编辑区 ${index+1}`}
           className={
-            "document-pane workspace-panel " + (documentPanel.grouped?'panel-grouped ':'') + (activeEditorId === id ? "active-editor " : "") +
+            "document-pane workspace-panel " + (id===OFFICE_EDITOR?'office-document-pane ':'') + (documentPanel.grouped?'panel-grouped ':'') + (activeEditorId === id ? "active-editor " : "") +
             (documentPanel.floating ? "panel-floating" : "panel-docked")
           }
           ref={documentPanel.ref}
@@ -1756,12 +1856,12 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
               if(!canDetachDocumentTab)return;event.stopPropagation();workspace.beginTabDrag(id,event,{fromTab:true,onFinish:()=>{}});
             }}>
               <span>{panelLabel(id)}</span>
-              {session.dirty && <i className="dirty-dot" />}
+              {(id===OFFICE_EDITOR?office.dirty:session.dirty) && <i className="dirty-dot" title="有未保存的修改" aria-label="有未保存的修改" />}
               <button type="button" className="document-tab-close" data-no-drag aria-label={`关闭${panelLabel(id)}标签页`} title="关闭标签页" onPointerDown={event=>event.stopPropagation()} onClick={event=>{event.stopPropagation();void closeDocumentTab(id);}}><X size={13}/></button>
             </div>
             <NewTabButton onClick={()=>openBlankTab(id)} disabled={writingBusy||newNoteBusy||fileBusy}/>
             <div className="tab-spacer" />
-            <button
+            {id!==OFFICE_EDITOR&&<button
               className="icon-button"
               aria-label="撤回 AI 修改"
               title="撤回最近一次 AI 修改"
@@ -1769,12 +1869,13 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
               disabled={activeEditorId===id?!undo.current.length:!session.context?.undo.length}
             >
               <RotateCcw size={15} />
-            </button>
+            </button>}
             <PanelControls chrome={chrome} id={id} />
             {documentPanel.positionLocked&&<Icon name="panel.positionLocked" className="panel-position-lock-icon" size={11}/>}
           </div>
           {documentPath&&fileConflicts[documentPath]&&<div className="file-conflict" role="alert"><span>{fileConflicts[documentPath]}</span><button type="button" onClick={()=>reloadFromDisk(id)}>重新读取磁盘</button>{!external&&<button type="button" onClick={()=>{activateEditor(id);openSaveAs(documentPath);}}>另存本地副本</button>}</div>}
-          {external?<><div className="external-document-bar">
+          {id===OFFICE_EDITOR?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty} canSave={office.canSave}
+              viewMode={office.viewMode} setViewMode={office.setViewMode} save={()=>void office.save()} saveAs={()=>void office.saveAs()} close={()=>void closeOfficeTab()}/>}{office.surface}</>:external?<><div className="external-document-bar">
             <span title={external.disk.path}>{external.editable?'仓库外文稿':'仓库外 · 只读预览'} · {external.disk.path}</span>
             {external.editable?<button type="button" disabled={!session.dirty||fileBusy} onClick={()=>void saveSession(id)}>保存到原文件</button>:
               <button type="button" onClick={()=>{external.editable=true;redraw();}}>切换到编辑</button>}
@@ -1826,7 +1927,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
             <div className="chat-context">
               {conversationHasNativeTabs&&<WritingModeControl mode={mode} onMode={chooseMode}/>}
               <Icon name="file.text" size={13}/>
-              <span aria-label="AI 操作目标" title={displayedTarget.file}>{displayedTarget.label}</span>
+              <span aria-label="AI 操作目标" title={officeOutsideWritingTools?'正文写作工具适用于 Markdown':displayedTarget.file}>{officeOutsideWritingTools?'Office 文档 · 仅对话':displayedTarget.label}</span>
             </div>
             {chatManagerOpen&&<div className="chat-session-switcher" role="region" aria-label="会话管理">
               <select aria-label="切换聊天" value={conversationId} onChange={event=>setConversationId(event.target.value)}>
@@ -1960,7 +2061,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
         <PanelFrame chrome={chrome} id="search" title="查找替换" className="find-replace-workspace"><FindReplacePanel editor={searchEditor} open={workspace.isOpen('search')} onClose={()=>workspace.close('search')} label={searchInScratch?'自由草稿.md':file.split('/').at(-1)||'未命名稿'}/></PanelFrame>
         {workspace.tabGroups.map(group=><WorkspaceTabs key={group.id} group={group} style={group.style} label={panelLabel} onSelect={workspace.open}
           positionLocked={workspace.isPositionLocked(group.active)} lockHint={workspace.panel(group.active).lockHint} onNewTab={group.panels.every(id=>sessions.current.has(id))?()=>openBlankTab(group.active):undefined} newTabDisabled={writingBusy||newNoteBusy||fileBusy}
-          onTabDrag={canDetachDocumentTab&&group.panels.every(id=>sessions.current.has(id))?workspace.beginTabDrag:undefined} isDirty={id=>!!sessions.current.get(id)?.dirty}
+          onTabDrag={canDetachDocumentTab&&group.panels.every(id=>sessions.current.has(id))?workspace.beginTabDrag:undefined} isDirty={id=>id===OFFICE_EDITOR?office.dirty:!!sessions.current.get(id)?.dirty}
           onCloseTab={group.panels.every(id=>sessions.current.has(id))?id=>void closeDocumentTab(id):undefined}
           onRaise={workspace.panel(group.active).raise} onDrag={workspace.beginGroupDrag} handles={workspace.panel(group.active).groupHandles} controls={<PanelControls chrome={chrome} id={group.active} groupMembers={group.panels} />}/>)}
         {workspace.chrome}

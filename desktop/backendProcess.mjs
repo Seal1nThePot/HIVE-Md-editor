@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import path from 'node:path';
 
 export function workspaceBuildPaths(root, environment = process.env) {
-  const work = path.resolve(environment.HIVE_BUILD_WORK_DIR || path.join(root, '..', '.work', '020-office-experiment'));
+  const work = path.resolve(environment.HIVE_BUILD_WORK_DIR || path.join(root, '..', '.work', '021-office-ribbon-theme'));
   return { work, dist: path.join(work, 'dist'), dotnet: path.join(work, 'dotnet'), publish: path.join(work, 'published-backend'), release: path.join(work, 'release') };
 }
 

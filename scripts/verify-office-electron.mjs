@@ -8,7 +8,8 @@ import { workspaceBuildPaths } from '../desktop/backendProcess.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { work } = workspaceBuildPaths(root);
 const evidence = path.join(work, 'evidence', 'office-electron');
-const input = process.argv[2] ? await realpath(process.argv[2]) : path.join(work, 'fixtures', 'modern');
+const suppliedInput = process.argv.slice(2).find(argument => !argument.startsWith('--'));
+const input = suppliedInput ? await realpath(suppliedInput) : path.join(work, 'fixtures', 'ribbon');
 const runtime = path.join(work, 'third-party', 'onlyoffice-9.1.0-runtime');
 await stat(path.join(runtime, 'manifest.json'));
 await mkdir(evidence, { recursive: true });
@@ -25,6 +26,7 @@ Object.assign(env, {
   HIVE_DESKTOP_OFFSCREEN: '1',
   HIVE_OFFICE_VERIFY_RESULT: output,
   HIVE_OFFICE_VERIFY_INPUT: input,
+  HIVE_OFFICE_VERIFY_PREVIEW: process.argv.includes('--preview') ? '1' : '0',
 });
 console.log(output);
 const child = spawn(electron, ['--disable-gpu', path.join(root, 'scripts', 'office-electron-probe.mjs')], {
