@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('hiveDesktop', Object.freeze({
   openExternalHttpLink: target => typeof target === 'string' && target.length <= 8192 ? ipcRenderer.invoke('hive:open-external-http-link', target) : Promise.resolve(false),
   openLocalMarkdown: (target, root) => ipcRenderer.invoke('hive:open-local-markdown', target, root),
   saveLocalMarkdown: document => ipcRenderer.invoke('hive:save-local-markdown', document),
+  openOffice: () => ipcRenderer.invoke('hive:office-open'),
+  saveOfficeAs: document => ipcRenderer.invoke('hive:office-save-as', document),
   getUpdateMode: () => ipcRenderer.invoke('hive:update-available'),
   setUpdateSource: source => ipcRenderer.invoke('hive:update-source', source),
   getUpdateProgress: () => ipcRenderer.invoke('hive:update-progress'),

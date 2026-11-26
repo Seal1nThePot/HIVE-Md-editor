@@ -1,7 +1,7 @@
 {
   "name": "hive-writing-prototype",
   "private": true,
-  "version": "0.1.9",
+  "version": "0.2.0",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "build:backend": "node scripts/build-runtime.mjs backend",
     "test": "npm run build:backend && vitest run",
     "desktop": "npm run build && electron .",
+    "desktop:office": "node scripts/launch-office.mjs",
     "desktop:dev": "npm run build:backend && node scripts/desktop-dev.mjs",
     "desktop:folder": "node scripts/build-runtime.mjs dir",
     "verify:app": "node scripts/verify-app.mjs",

@@ -1,6 +1,6 @@
 # HIVE 0.2.0 Office 本地实验
 
-在 Windows x64 的实验工作树中启动。
+在 Windows x64 的实验工作树中双击 `Start HIVE Office.cmd`，也可以从 PowerShell 启动。
 
 ```powershell
 Set-Location -LiteralPath 'D:\HIVE context\0.2.0'

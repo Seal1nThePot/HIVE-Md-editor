@@ -16,6 +16,10 @@ type AppHeaderProps = {
     openHistory: () => void;
     switchRepository:(root:string)=>Promise<void>;
     save: () => Promise<void>;
+    openOffice?: () => void;
+    officeActive?: boolean;
+    officeBusy?: boolean;
+    officeCanSave?: boolean;
     fileWorkspace: ReturnType<typeof useFileWorkspace>;
     config: Config;
     file: string;
@@ -28,7 +32,7 @@ type AppHeaderProps = {
 };
 
 /** 顶栏：写作空间、保存/自动保存、帮助、模型、面板切换器、锁定/设置。 */
-export function AppHeader({ workspace, openChat, openSettings, openHistory, switchRepository, save, fileWorkspace, config, file, fileBusy, openingFile, chatOpen, leftOpen, setError, setHelp }: AppHeaderProps) {
+export function AppHeader({ workspace, openChat, openSettings, openHistory, switchRepository, save, fileWorkspace, config, file, fileBusy, openingFile, chatOpen, leftOpen, setError, setHelp, openOffice, officeActive, officeBusy, officeCanSave }: AppHeaderProps) {
     const desktop=useDesktopPanels(),{bindings}=useShortcutPreferences();
     const modelLabel=activeModelLabel(config);
     return (
@@ -39,9 +43,10 @@ export function AppHeader({ workspace, openChat, openSettings, openHistory, swit
         <RecentRepositoryMenu info={fileWorkspace.info} onSwitch={switchRepository} onManage={()=>workspace.reveal('repositories')} onError={setError}/>
         <div className="quick-file-actions" aria-label="文档保存与帮助操作">
           <div className="save-with-autosave">
-            <button type="button" className="header-save-button" aria-label="保存正文" title={`保存 · ${shortcutLabel(bindings,'save')}`} disabled={!file||fileBusy} data-opening-file={file&&openingFile||undefined} onClick={()=>void save()}><Save size={16}/></button>
+            <button type="button" className="header-save-button" aria-label={officeActive?'保存 Office 文档':'保存正文'} title={`保存 · ${shortcutLabel(bindings,'save')}`} disabled={officeActive?!officeCanSave:!file||fileBusy} data-opening-file={!officeActive&&file&&openingFile||undefined} onClick={()=>void save()}><Save size={16}/></button>
             <label className="auto-save-toggle" data-no-drag title={fileWorkspace.info.autoSave?'自动保存已开启 · 点击关闭':'自动保存已关闭 · 点击开启'}><input type="checkbox" role="switch" aria-label="自动保存正文" checked={fileWorkspace.info.autoSave} onChange={event=>void fileWorkspace.update({autoSave:event.target.checked}).catch(error=>setError(error.message))}/></label>
           </div>
+          {openOffice&&<button className="header-office" type="button" disabled={officeBusy||officeActive} onClick={openOffice}>打开 Office</button>}
           <button type="button" className="header-help" aria-label="使用指南" title="使用指南" onClick={() => setHelp(true)}><CircleHelp size={17}/></button>
           <button type="button" className="header-help" aria-label="历史记录" title="历史记录" onClick={()=>openHistory()}><Icon name="history.open" size={17}/></button>
         </div>

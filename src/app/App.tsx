@@ -19,6 +19,7 @@ import {useFileActions} from '../features/files/useFileActions';
 import {useViewSnapshots} from '../features/workspace/useViewSnapshots';
 import {PanelFrame,PanelControls,emptyPanelFooter,type PanelChrome} from '../features/workspace/PanelFrame';
 import {AppHeader} from './AppHeader';
+import {useOffice} from '../features/office/useOffice';
 import {WindowAnnotationProvider,useWindowAnnotations,useWindowAnnotationGesture,type WindowMark,type WorkspaceAnnotationTarget} from '../features/annotations/windowAnnotations';
 import {workspaceAnnotationAttachment} from '../features/annotations/workspaceAnnotationAttachment';
 import {useAnnotationActions} from '../features/annotations/useAnnotationActions';
@@ -221,6 +222,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   const committingWorkspace=useRef(false);
 
   const workbenchRef = useRef<HTMLDivElement>(null);
+  const office = useOffice();
   const appearanceSettings=useAppearance();
   const annotationPreferences=useAnnotationPreferences();
   const panelIconDragPreferences=usePanelIconDragPreferences();
@@ -1168,14 +1170,14 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
   }, [messages, chatBusy, chatOpen, chatTab]);
   useEffect(() => {
     const before = (event: BeforeUnloadEvent) => {
-      if (hasUnsentDraft||[...sessions.current.values()].some(session => session.dirty||proposalFor(session.id))) {
+      if (office.dirty||hasUnsentDraft||[...sessions.current.values()].some(session => session.dirty||proposalFor(session.id))) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", before);
     return () => window.removeEventListener("beforeunload", before);
-  }, [dirty,hasUnsentDraft,proposalFor]);
+  }, [dirty,hasUnsentDraft,proposalFor,office.dirty]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if(committingWorkspace.current){event.preventDefault();event.stopImmediatePropagation();return;}
@@ -1185,6 +1187,10 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
       if(target?.closest?.('[data-panel-id="settings"]'))return;
       const dialogOpen=!!target?.closest?.('[role="dialog"],dialog[open]')||!!doc.querySelector('[role="dialog"]:not([data-panel-id="settings"]),dialog[open]');
       const matches=(id:Parameters<typeof matchesShortcut>[1])=>matchesShortcut(shortcutBindings,id,event);
+      if(office.active){
+        if(matches('save')){event.preventDefault();event.stopPropagation();void office.save();}
+        return;
+      }
       const hasLocalTarget=target?.closest?.('.cm-content,.find-replace-content');
       const editing=target?.closest?.('input,textarea');
       if(!dialogOpen&&!dialog&&!confirm&&!help&&!recentOpen){
@@ -1238,6 +1244,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
         if(desktopPanels.isComposing()||[...sessions.current.values()].some(session=>session.view?.composing)||scratchView.current?.composing)throw new Error('请先完成当前输入法组词，再退出。');
         if(savingPaths.current.size)throw new Error('文件正在保存，请稍后重试退出。');
         const prepare=async()=>{
+          if(!await office.prepareExit())throw new Error('Office 文档未能保存。请处理当前修改后再退出。');
           await fileWorkspace.flush();
           for(const session of sessions.current.values())if(session.dirty&&!await saveSession(session.id,true))throw new Error('有正文未能保存，请先处理冲突或另存副本，再退出。');
           await fileWorkspace.flush();
@@ -1663,13 +1670,15 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
       annotationTool,busy,onRun:mode=>{if(available())runFromDock(mode);},onToggleAi:()=>{if(available())revealConversation();},
       onAnnotate:()=>{if(available())setAnnotationTool(active=>!active);}});
   });
+  useEffect(()=>{if(office.openError)setError(office.openError);},[office.openError]);
   return (
     <div className="app-shell" data-revision={tick}>
       <AppHeader
         workspace={workspace} openChat={openChat} openSettings={openSettings} openHistory={showHistory} switchRepository={switchWorkspace}
-        save={save} fileWorkspace={fileWorkspace} config={config}
+        save={office.active?async()=>{await office.save();}:save} fileWorkspace={fileWorkspace} config={config}
+        openOffice={window.hiveDesktop?.openOffice?()=>void office.open():undefined} officeActive={office.active} officeBusy={office.busy} officeCanSave={office.canSave}
         file={file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} chatOpen={chatOpen} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
-      <Ribbon visible={appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
+      <Ribbon visible={!office.active&&appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
         onCommand={ribbonCommand} editorReady={activeTextSource.current==='scratch'?workspace.isOpen('scratch')&&!!scratchView.current:!!view.current}
         fileActions={{new:{run:()=>void createQuickNote(),disabled:fileBusy||newNoteBusy||busy},open:{run:openDocumentList},
           export:{run:exportMarkdown,disabled:!editorState.current||!!proposal.current||fileBusy},recent:{run:()=>setRecentOpen(true)}}}
@@ -1680,6 +1689,7 @@ function WritingApp({initialPlacement,capturePlacement,toolbarStore}:{
         <div className="nearby-workbench-middle">
         {iconRail('left')}
       <div className="workbench free-workbench" ref={workbenchRef}>
+        {office.panel}
         <DesktopPanel id="files" title="文档" open={leftOpen}><aside
           data-panel-id="files" aria-label="文档面板"
           ref={leftPanel.ref}

@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import path from 'node:path';
 
 export function workspaceBuildPaths(root, environment = process.env) {
-  const work = path.resolve(environment.HIVE_BUILD_WORK_DIR || path.join(root, '..', '.work', '019-csharp-backend'));
+  const work = path.resolve(environment.HIVE_BUILD_WORK_DIR || path.join(root, '..', '.work', '020-office-experiment'));
   return { work, dist: path.join(work, 'dist'), dotnet: path.join(work, 'dotnet'), publish: path.join(work, 'published-backend'), release: path.join(work, 'release') };
 }
 
@@ -86,7 +86,8 @@ export function launchBackend({ root, resources, env = {}, onLine = () => {}, on
   function request(method, body = {}) {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const timeout = method === 'update-stage' ? 1200000 : method === 'update-choice' ? 600000 : method === 'update-begin' ? 30000 : 15000;
+      const timeout = method === 'update-stage' ? 1200000 : method === 'update-choice' ? 600000 : method === 'update-begin' ? 30000 :
+        method.startsWith('office.') ? 65000 : 15000;
       const timer = setTimeout(() => { requests.delete(id); reject(new Error('本地操作等待超时。')); }, timeout);
       requests.set(id, { resolve, reject, timer });
       if (!send({ type: 'hive-native-request', id, method, body })) {

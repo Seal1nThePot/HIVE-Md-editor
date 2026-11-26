@@ -1,5 +1,6 @@
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent} from 'react';
 import {createPortal} from 'react-dom';
+import type {OfficeSaveAs, OfficeSession} from '../office/officeSession';
 import {EditorView} from '@codemirror/view';
 import {PanelDocumentContext} from '../../shared/panelDocument';
 import {measureDockTree,type Rect,type Divider} from './panelLayout';
@@ -26,6 +27,8 @@ declare global {
     openExternalHttpLink?:(target:string)=>Promise<boolean>;
     openLocalMarkdown?:(target:string,root:string)=>Promise<{relative:string}|{external:DiskFile}>;
     saveLocalMarkdown?:(document:DocumentWrite)=>Promise<DocumentWriteResult>;
+    openOffice?:()=>Promise<OfficeSession|null>;
+    saveOfficeAs?:(document:OfficeSaveAs)=>Promise<OfficeSession|null>;
     getUpdateMode?:()=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     setUpdateSource?:(source:'local'|'internet')=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     getUpdateProgress?:()=>Promise<UpdateProgress>;

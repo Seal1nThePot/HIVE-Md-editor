@@ -1,0 +1,14 @@
+{
+  "version": "9.1.0",
+  "platform": "win32-x64",
+  "archive": "DesktopEditors_x64-v9.1.0.zip",
+  "url": "https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v9.1.0/DesktopEditors_x64.zip",
+  "sha256": "17dbdac230adc09b1670e18a67323952054937e02ec7f49b220290e064086345",
+  "size": 436498620,
+  "desktopEditorsCommit": "e3689152346a4dac1cdf54b00cbfd01413347e61",
+  "sdkjsCommit": "d169f841a7e9e46368c36236dd5820e3e10d4a98",
+  "coreCommit": "82e281cf6bf89498e4de6018423b36576706c2b6",
+  "webAppsProCommit": "f63e9674a5d2d2e5a660ab726ec00a359fc3c750",
+  "converterVersion": "9.1.0.168",
+  "referenceOoEditorsCommit": "36865b82b1a569a03e414d5da79bdaa21c6a91b1"
+}
