@@ -36,6 +36,7 @@ internal static partial class ExcelDailyEdit
             "copyCells" => Fill(sheet, args, copy: true),
             "resizeRows" => Layout(() => ResizeRows(sheet, args)),
             "resizeColumns" => Layout(() => ResizeColumns(sheet, args)),
+            "autoFit" => Layout(() => AutoFit(sheet, args)),
             "freeze" => Layout(() => Freeze(sheet, args)),
             "merge" => Merge(sheet, Range(ReadString(args, "range"))),
             "split" => Layout(() => Split(sheet, Range(ReadString(args, "range")))),

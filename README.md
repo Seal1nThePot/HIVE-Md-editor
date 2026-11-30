@@ -57,7 +57,7 @@ npm run desktop:dev
 
 执行 `npm run desktop:folder` 可生成 Windows x64 目录包。运行包自带 .NET 运行时。 [运行手册](docs/runbook.md) · [架构说明](docs/architecture.md) · [更新日志](docs/CHANGELOG.md)
 
-通过 [Start HIVE 0.2.5.cmd](Start%20HIVE%200.2.5.cmd) 启动，在同一工作区打开 Markdown、Word 和 Excel。 [Office 开发路线](docs/office-engine-roadmap.md)
+通过 [Start HIVE 0.2.6.cmd](Start%20HIVE%200.2.6.cmd) 启动，在同一工作区打开 Markdown、Word 和 Excel。 [Office 开发路线](docs/office-engine-roadmap.md)
 
 ## 许可证
 

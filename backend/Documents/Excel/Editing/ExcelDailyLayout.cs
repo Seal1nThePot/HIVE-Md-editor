@@ -16,11 +16,13 @@ internal static partial class ExcelDailyEdit
         Require(end - start < MaxCellsPerOperation, "Excel 操作范围过大。", 413);
         var grid = new Grid(sheet);
         for (var rowNumber = start; rowNumber <= end; rowNumber++)
-        {
-            var row = grid.Row(rowNumber);
-            row.SetAttributeValue("ht", size.ToString("R", CultureInfo.InvariantCulture));
-            row.SetAttributeValue("customHeight", "1");
-        }
+            SetRowHeight(grid.Row(rowNumber), size);
+    }
+
+    static void SetRowHeight(XElement row, double size)
+    {
+        row.SetAttributeValue("ht", size.ToString("R", CultureInfo.InvariantCulture));
+        row.SetAttributeValue("customHeight", "1");
     }
 
     readonly record struct ColumnInterval(int Start, int End, XElement Node);
@@ -58,11 +60,16 @@ internal static partial class ExcelDailyEdit
         var end = ReadInt(args, "end", start, MaxColumns);
         var size = ReadDouble(args, "size", 0.1, 255);
         var columns = WorksheetColumns(sheet) ?? AddToWorksheet(sheet, "cols");
+        SetColumnWidth(columns, start, end, size);
+    }
+
+    static void SetColumnWidth(XElement columns, int start, int end, double size)
+    {
         var intervals = ColumnIntervals(columns);
         var cursor = start;
         XElement Sized(XElement? source, int from, int to)
         {
-            var column = ColumnSegment(source, sheet.Name.Namespace, from, to);
+            var column = ColumnSegment(source, columns.Name.Namespace, from, to);
             column.SetAttributeValue("width", size.ToString("R", CultureInfo.InvariantCulture));
             column.SetAttributeValue("customWidth", 1);
             column.Attribute("bestFit")?.Remove();
@@ -77,13 +84,42 @@ internal static partial class ExcelDailyEdit
                 return;
             }
             if (cursor < left) node.AddBeforeSelf(Sized(null, cursor, left - 1));
-            if (left < start) node.AddBeforeSelf(ColumnSegment(node, sheet.Name.Namespace, left, start - 1));
+            if (left < start) node.AddBeforeSelf(ColumnSegment(node, columns.Name.Namespace, left, start - 1));
             node.AddBeforeSelf(Sized(node, Math.Max(left, start), Math.Min(right, end)));
-            if (right > end) node.AddBeforeSelf(ColumnSegment(node, sheet.Name.Namespace, end + 1, right));
+            if (right > end) node.AddBeforeSelf(ColumnSegment(node, columns.Name.Namespace, end + 1, right));
             node.Remove();
             cursor = right + 1;
         }
         if (cursor <= end) columns.Add(Sized(null, cursor, end));
+    }
+
+    static void AutoFit(XElement sheet, JsonElement args)
+    {
+        var axis = ReadString(args, "axis");
+        Require(axis is "row" or "column", "请选择自动适应的行或列。");
+        var rows = axis == "row";
+        var bounds = rows ? ExcelPreview.MaxRows : ExcelPreview.MaxColumns;
+        var input = Property(args, "sizes");
+        Require(input.ValueKind == JsonValueKind.Array && input.GetArrayLength() is > 0 && input.GetArrayLength() <= bounds,
+            "Excel 自动适应范围无效。");
+        var sizes = new SortedDictionary<int, double>();
+        foreach (var item in input.EnumerateArray())
+        {
+            Object(item);
+            var index = ReadInt(item, "index", 1, bounds);
+            var size = ReadDouble(item, "size", rows ? 0.75 : 0.1, rows ? 409 : 255);
+            Require(sizes.TryAdd(index, size), "Excel 自动适应包含重复行列。");
+        }
+        if (rows)
+        {
+            var grid = new Grid(sheet);
+            foreach (var (index, size) in sizes) SetRowHeight(grid.Row(index), size);
+        }
+        else
+        {
+            var columns = WorksheetColumns(sheet) ?? AddToWorksheet(sheet, "cols");
+            foreach (var (index, size) in sizes) SetColumnWidth(columns, index, index, size);
+        }
     }
 
     static void Freeze(XElement sheet, JsonElement args)

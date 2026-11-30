@@ -21,8 +21,8 @@ sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, boo
 
 sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
-    const int MaxRows = 300;
-    const int MaxColumns = 60;
+    internal const int MaxRows = 300;
+    internal const int MaxColumns = 60;
     static readonly Dictionary<int, string> BuiltIn = new()
     {
         [1] = "0", [2] = "0.00", [3] = "#,##0", [4] = "#,##0.00", [9] = "0%", [10] = "0.00%",
@@ -114,7 +114,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             var basis = At(bases, format.Attr("xfId").Integer(-1));
             var font = At(fonts, FormatAttribute(format, basis, "fontId", "applyFont"));
             var fill = At(fills, FormatAttribute(format, basis, "fillId", "applyFill")).Child("patternFill");
-            var alignment = format.Child("alignment") ?? basis.Child("alignment");
+            var alignment = (format.Attr("applyAlignment") is "0" or "false" ? null : format.Child("alignment")) ?? basis.Child("alignment");
             var style = new CellStyle(fill.Attr("patternType") == "solid" ? XmlValues.Hex(fill.Child("fgColor").Attr("rgb")) : null,
                 XmlValues.Hex(font.Child("color").Attr("rgb")), font.Child("b")?.Enabled() == true, font.Child("i")?.Enabled() == true,
                 font.Child("u") is { } underline && underline.Attr("val") != "none" && underline.Enabled(),

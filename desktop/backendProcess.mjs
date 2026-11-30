@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import path from 'node:path';
 
 export function workspaceBuildPaths(root, environment = process.env) {
-  const work = path.resolve(environment.HIVE_BUILD_WORK_DIR || path.join(root, '..', '.work', '025-excel-recalculation'));
+  const work = path.resolve(environment.HIVE_BUILD_WORK_DIR || path.join(root, '..', '.work', '026-excel-layout-order'));
   return { work, dist: path.join(work, 'dist'), dotnet: path.join(work, 'dotnet'), publish: path.join(work, 'published-backend'), release: path.join(work, 'release') };
 }
 

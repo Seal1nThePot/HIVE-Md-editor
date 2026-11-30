@@ -79,13 +79,22 @@ sealed class ExcelDailyWorkbook
                 IReadOnlyList<string> affected = [];
                 if (kind == "format")
                 {
-                    var style = LoadOrCreateStyles();
-                    var beforeStyle = new XDocument(style.Document);
-                    ExcelDailyEdit.Format(sheet.Document, style.Document, args);
-                    if (!XNode.DeepEquals(beforeStyle, style.Document)) changes[style.Path] = style.Document;
+                    ApplyFormatting(sheet.Document, args);
                 }
                 else affected = ExcelDailyEdit.Apply(sheet.Document, kind, args,
                     kind is "sort" or "filter" or "replace" ? SharedStrings() : null);
+
+                if (kind == "setCells" && args.TryGetProperty("wrapText", out var wrap))
+                {
+                    Require(wrap.ValueKind is JsonValueKind.True or JsonValueKind.False, "Excel 自动换行选项无效。");
+                    var enabled = wrap.GetBoolean();
+                    Require(affected.Count > 0 && args.GetProperty("cells").EnumerateArray().All(cell =>
+                        cell.GetProperty("type").GetString() == "text" && (!enabled || cell.GetProperty("value").GetString()!.Contains('\n'))),
+                        "请对本次编辑的多行文本应用自动换行。");
+                    ApplyFormatting(sheet.Document, JsonSerializer.SerializeToElement(new { wrapText = enabled }), affected);
+                }
+                if (kind is "format" or "setCells" && args.TryGetProperty("autoFit", out var autoFit))
+                    ExcelDailyEdit.Apply(sheet.Document, "autoFit", autoFit);
 
                 if (!XNode.DeepEquals(previous, sheet.Document))
                 {
@@ -106,6 +115,14 @@ sealed class ExcelDailyWorkbook
         var parts = changes.Select(item => new OfficePartEdit(item.Key, item.Value, added.Contains(item.Key)))
             .Concat(removed.Select(path => new OfficePartEdit(path, null))).ToArray();
         return new(parts, calculation);
+    }
+
+    void ApplyFormatting(XDocument sheet, JsonElement args, IReadOnlyList<string>? edited = null)
+    {
+        var style = LoadOrCreateStyles();
+        var previous = new XDocument(style.Document);
+        ExcelDailyEdit.Format(sheet, style.Document, args, edited);
+        if (!XNode.DeepEquals(previous, style.Document)) changes[style.Path] = style.Document;
     }
 
     static bool FormulaDefinitionsChanged(XElement before, XElement after) => !ExcelFormulaEdit.WorksheetCells(before)

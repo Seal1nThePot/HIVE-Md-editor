@@ -125,24 +125,24 @@ internal static partial class ExcelDailyEdit
         return next;
     }
 
-    internal static void Format(XDocument worksheet, XDocument styles, JsonElement args)
+    internal static void Format(XDocument worksheet, XDocument styles, JsonElement args, IReadOnlyList<string>? edited = null)
     {
         var sheet = EditableWorksheet(worksheet);
         var stylesheet = styles.Root;
         Require(stylesheet is not null && stylesheet.Name.LocalName == "styleSheet" &&
             stylesheet.Name.Namespace == sheet.Name.Namespace, "工作簿格式表无效。", 409);
         Object(args);
-        var range = Range(ReadString(args, "range"));
-        Require(range.Count <= MaxCellsPerOperation, "Excel 格式范围过大。", 413);
+        var points = edited == null ? Range(ReadString(args, "range")).Points() : edited.Select(Address);
         var bold = StyleBool(args, "bold");
         var italic = StyleBool(args, "italic");
         var underline = StyleBool(args, "underline");
+        var wrap = StyleBool(args, "wrapText");
         var horizontal = OptionalString(args, "horizontalAlignment");
         var numberFormat = OptionalString(args, "numberFormat");
         var text = StyleColor(args, "textColor", false);
         var fill = StyleColor(args, "fillColor", true);
         Require(horizontal is null or "general" or "left" or "center" or "right", "Excel 对齐方式无效。");
-        Require(bold is not null || italic is not null || underline is not null || horizontal is not null ||
+        Require(bold is not null || italic is not null || underline is not null || wrap is not null || horizontal is not null ||
             numberFormat is not null || text is not null || fill is not null, "请选择要改动的 Excel 格式。");
         if (numberFormat is not null)
             Require(ValidXmlText(numberFormat, 255).Length > 0, "Excel 数字格式为空。");
@@ -152,7 +152,7 @@ internal static partial class ExcelDailyEdit
         var table = EnsureStyleTable(stylesheet, "cellXfs", DefaultXf(ns));
         var known = table.Elements(ns + "xf").ToArray();
         Require(known.Length != 0, "Excel 单元格格式表为空。", 409);
-        var original = range.Points().Select(point =>
+        var original = points.Select(point =>
         {
             var cell = grid.Get(point);
             var previous = cell?.Attribute("s") is { } attribute ? attribute.Value.Integer(-1) : 0;
@@ -192,15 +192,20 @@ internal static partial class ExcelDailyEdit
                 xf.SetAttributeValue("fillId", SaveStyle(fills, painted));
                 xf.SetAttributeValue("applyFill", 1);
             }
-            if (horizontal is not null)
+            if (horizontal is not null || wrap is not null)
             {
-                var alignment = Element(xf, "alignment");
-                if (alignment is null)
+                var current = Element(xf, "alignment");
+                var alignment = xf.Attr("applyAlignment") is "0" or "false" ? null : current;
+                if (alignment == null)
                 {
-                    alignment = new XElement(ns + "alignment");
+                    var basis = Element(stylesheet, "cellStyleXfs")?.Elements(ns + "xf").ElementAtOrDefault(xf.Attr("xfId").Integer());
+                    var inherited = basis.Child("alignment");
+                    alignment = inherited == null ? new XElement(ns + "alignment") : new XElement(inherited);
+                    current?.Remove();
                     xf.AddFirst(alignment);
                 }
-                alignment.SetAttributeValue("horizontal", horizontal);
+                if (horizontal != null) alignment.SetAttributeValue("horizontal", horizontal);
+                if (wrap is bool enabled) alignment.SetAttributeValue("wrapText", enabled ? 1 : 0);
                 xf.SetAttributeValue("applyAlignment", 1);
             }
             if (formatId is not null)

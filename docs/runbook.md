@@ -1,12 +1,12 @@
-# HIVE 0.2.5 运行手册
+# HIVE 0.2.6 运行手册
 
 窗口归属见 [窗口契约](panel-lifecycle.md)。运行包结构与退出协议见 [桌面封装](packaging.md)。
 
-0.2.5 的本地配对入口是 [Start HIVE 0.2.5.cmd](../Start%20HIVE%200.2.5.cmd)。Excel 编辑范围见 [Office 开发路线](office-engine-roadmap.md)。
+0.2.6 的本地配对入口是 [Start HIVE 0.2.6.cmd](../Start%20HIVE%200.2.6.cmd)。Excel 编辑范围见 [Office 开发路线](office-engine-roadmap.md)。
 
 ### Hive-agent 配对
 
-- 启动器从 `K:\Hive-Core\Hive-agent` 构建 UI 和后端。产物写入 0.2.5 的外置构建目录。可通过 `HIVE_CONTEXT_AGENT_SOURCE` 指定其他源目录。首次使用先在两份源码各运行一次 `npm ci`。
+- 启动器从 `K:\Hive-Core\Hive-agent` 构建 UI 和后端。产物写入 0.2.6 的外置构建目录。可通过 `HIVE_CONTEXT_AGENT_SOURCE` 指定其他源目录。首次使用先在两份源码各运行一次 `npm ci`。
 - HIVE 顶栏的「打开 Hive-agent」打开全局聊天。「设置 → 模型」打开同一套 Hive-agent 的模型管理。HIVE 移除了右侧对话栏与本地模型配置页，选区标注仍在顶栏和编辑器中使用。
 - Hive-agent 默认使用 `%APPDATA%\hive-agent` 中的已有资料。模型服务、密钥和对话在 Hive-agent 管理。本机桥接通过当前 Windows 用户的具名管道定位 Agent，`HIVE_CONTEXT_AGENT_PROFILE` 可覆盖该资料目录。
 - 文档生成的后端接口保留供后续功能接入。此版从外部打开 Agent 时只传页面标识。
@@ -27,7 +27,7 @@ npm run desktop:folder  # Windows x64 目录包
 npm run verify:package  # 校验 ASAR、C# 运行时和资源文件
 ```
 
-输出默认在仓库同级的 `.work/025-excel-recalculation`。可用 `HIVE_BUILD_WORK_DIR` 指定外置构建目录。目录包入口是输出目录下 `release/win-unpacked/HIVE markdown editor.exe`。命令行前台服务用 Ctrl+C 停止。
+输出默认在仓库同级的 `.work/026-excel-layout-order`。可用 `HIVE_BUILD_WORK_DIR` 指定外置构建目录。目录包入口是输出目录下 `release/win-unpacked/HIVE markdown editor.exe`。命令行前台服务用 Ctrl+C 停止。
 
 ## 3. 环境变量
 
