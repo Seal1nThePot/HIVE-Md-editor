@@ -1,5 +1,7 @@
 # HIVE Context 0.2.3 Office 只读预览
 
+0.2.4 的段落和单元格保存流程及支持范围见 [Office 局部编辑](office-local-edit.md)。
+
 通过 [Start HIVE 0.2.3.cmd](../Start%20HIVE%200.2.3.cmd) 启动后，可以从「打开本地文件」或仓库文件树打开 DOCX 和 XLSX。文件在中央文档区显示，工具栏标为「只读预览」。预览使用本机 C# 和 HIVE 渲染界面，普通启动无需准备 ONLYOFFICE、x2t 或 Office 安装。
 
 | 格式 | 当前预览覆盖 |

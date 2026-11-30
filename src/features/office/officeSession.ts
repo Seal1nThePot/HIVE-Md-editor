@@ -4,6 +4,7 @@ export type OfficeSession = {
   kind: 'word' | 'cell';
   format: 'docx' | 'xlsx' | 'doc' | 'xls';
   preview?: true;
+  editable?: boolean;
   revision: number;
   dirty: boolean;
 };

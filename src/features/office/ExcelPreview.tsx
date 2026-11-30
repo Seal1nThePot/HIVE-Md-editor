@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import type { ExcelCell, ExcelDocument, ExcelSheet } from './previewTypes';
+import { memo, useMemo, useState } from 'react';
+import type { BeginOfficeEdit, ExcelCell, ExcelDocument, ExcelSheet } from './previewTypes';
 
 function columnName(index: number) {
   let label = '';
@@ -14,7 +14,7 @@ function shownTracks(count: number, hidden: number[]) {
   return Array.from({ length: count }, (_, index) => index + 1).filter(index => !suppressed.has(index));
 }
 
-function ExcelGrid({ sheet }: { sheet: ExcelSheet }) {
+function ExcelGrid({ sheet, onEdit, editing }: { sheet: ExcelSheet; onEdit?: BeginOfficeEdit; editing?: string }) {
   const { rows, columns, cells, anchors, covered } = useMemo(() => {
     const rows = shownTracks(sheet.rowCount, sheet.hiddenRows);
     const columns = shownTracks(sheet.columnCount, sheet.hiddenColumns);
@@ -53,8 +53,22 @@ function ExcelGrid({ sheet }: { sheet: ExcelSheet }) {
           const missing = cell?.cache === 'missing';
           const text = missing ? '无缓存' : cell?.text;
           const formula = cell?.cache && (cell.formula ? '=' + cell.formula : '公式');
-          return <td key={column} data-cell={columnName(column) + row} data-formula-cache={cell?.cache}
-            colSpan={span?.columns} rowSpan={span?.rows} title={formula ? formula + ' · ' + (missing ? '文件未保存计算结果' : '文件已保存的计算结果') : text}
+          const address = columnName(column) + row;
+          const type = cell?.editType;
+          const value = cell?.editValue;
+          const begin = onEdit && type && value !== undefined ? (element: HTMLElement) =>
+            onEdit({ sheet: sheet.name, address, type }, value, element) : undefined;
+          const tooltip = formula ? formula + ' · ' + (missing ? '文件未保存计算结果' : '文件已保存的计算结果，修改后可能过时') : text;
+          return <td key={column} data-cell={address} data-formula-cache={cell?.cache} data-edit-cell={begin ? type : undefined}
+            data-office-editing={begin && editing === address || undefined} tabIndex={begin ? 0 : undefined}
+            aria-keyshortcuts={begin ? 'Enter' : undefined} colSpan={span?.columns} rowSpan={span?.rows}
+            title={begin ? (tooltip ? tooltip + ' · ' : '') + '双击或按 Enter 编辑单元格' : tooltip}
+            onDoubleClick={begin ? event => begin(event.currentTarget) : undefined}
+            onKeyDown={begin ? event => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              begin(event.currentTarget);
+            } : undefined}
             style={{ backgroundColor: style?.fill, color: style?.color, fontWeight: style?.bold ? 700 : undefined,
               fontStyle: style?.italic ? 'italic' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) }}>
             <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{text}</div>
@@ -65,13 +79,15 @@ function ExcelGrid({ sheet }: { sheet: ExcelSheet }) {
   </div>;
 }
 
-export function ExcelPreview({ document }: { document: ExcelDocument }) {
+export const ExcelPreview = memo(function ExcelPreview({ document, onEdit, editing }: {
+  document: ExcelDocument; onEdit?: BeginOfficeEdit; editing?: string;
+}) {
   const [selected, setSelected] = useState(document.active);
   return <>
-    <ExcelGrid key={selected} sheet={document.sheets[selected]}/>
+    <ExcelGrid key={selected} sheet={document.sheets[selected]} onEdit={onEdit} editing={editing}/>
     <div className="excel-preview-tabs" role="group" aria-label="切换工作表">
       {document.sheets.map((sheet, index) => <button type="button" key={index} aria-pressed={index === selected}
-        onClick={() => setSelected(index)}>{sheet.name}</button>)}
+        disabled={editing !== undefined && index !== selected} onClick={() => setSelected(index)}>{sheet.name}</button>)}
     </div>
   </>;
-}
+});

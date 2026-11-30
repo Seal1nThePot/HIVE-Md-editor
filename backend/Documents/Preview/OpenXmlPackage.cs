@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Xml;
 using System.Xml.Linq;
 using static Hive.J;
@@ -15,6 +16,7 @@ sealed class OpenXmlPackage : IDisposable
     readonly Dictionary<string, IReadOnlyDictionary<string, string>> relations = new(StringComparer.Ordinal);
     public HashSet<string> Warnings { get; } = [];
     public string MainPart { get; }
+    public bool Signed { get; }
 
     public OpenXmlPackage(string path, string contentType)
     {
@@ -40,6 +42,9 @@ sealed class OpenXmlPackage : IDisposable
             var types = Xml("[Content_Types].xml");
             Require(types?.Elements().Any(e => e.Attribute("PartName")?.Value == "/" + target &&
                 e.Attribute("ContentType")?.Value == contentType) == true, "文件内容与所选 Office 格式不匹配。", 422);
+            Signed = parts.Keys.Any(name => name.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)) ||
+                rootRels?.Elements().Any(e => e.Attribute("Type")?.Value.Contains("/digital-signature/", StringComparison.Ordinal) == true) == true ||
+                types.Elements().Any(e => e.Attribute("ContentType")?.Value.StartsWith("application/vnd.openxmlformats-package.digital-signature-", StringComparison.Ordinal) == true);
         }
         catch
         {
@@ -49,12 +54,18 @@ sealed class OpenXmlPackage : IDisposable
         }
     }
 
-    public XElement? Xml(string path)
+    public XElement? Xml(string path) => Document(path, preserveMarkup: false)?.Root;
+
+    XDocument? Document(string path, bool preserveMarkup)
     {
         if (!parts.TryGetValue(path, out var entry)) return null;
         using var input = entry.Open();
-        using var reader = XmlReader.Create(input, new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16 * MiB, IgnoreComments = true, IgnoreProcessingInstructions = true });
-        return XDocument.Load(reader, LoadOptions.PreserveWhitespace).Root;
+        using var reader = XmlReader.Create(input, new()
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16 * MiB,
+            IgnoreComments = !preserveMarkup, IgnoreProcessingInstructions = !preserveMarkup
+        });
+        return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
     }
 
     public XElement RequiredXml(string path, string rootName)
@@ -62,6 +73,19 @@ sealed class OpenXmlPackage : IDisposable
         var root = Xml(path);
         Require(root?.Name.LocalName == rootName, "Office 文件的主部件缺失或格式无效。", 422);
         return root;
+    }
+
+    public XDocument DocumentForEdit(string path, string rootName)
+    {
+        var document = Document(path, preserveMarkup: true);
+        Require(document?.Root?.Name.LocalName == rootName, "Office 文件的编辑部件缺失或格式无效。", 422);
+        return document;
+    }
+
+    public async Task<string> HashAsync(CancellationToken cancel)
+    {
+        stream.Position = 0;
+        return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel));
     }
 
     public string? LinkedPart(string part, string? id) =>

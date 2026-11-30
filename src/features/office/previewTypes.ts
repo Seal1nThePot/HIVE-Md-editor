@@ -1,5 +1,9 @@
 export type PreviewContent = WordDocument | ExcelDocument;
 
+export type OfficeEditTarget = { paragraph: number } | { sheet: string; address: string; type: 'number' | 'text' };
+export type OfficeEditDraft = { target: OfficeEditTarget; original: string; value: string };
+export type BeginOfficeEdit = (target: OfficeEditTarget, value: string, element: HTMLElement) => void;
+
 export type WordDocument = {
   kind: 'word';
   sections: { layout: PageLayout; blocks: WordBlock[] }[];
@@ -13,6 +17,7 @@ export type PageLayout = {
 
 export type WordBlock = { paragraph?: WordParagraph; table?: WordTable; pageBreak?: 'before' | 'explicit' };
 export type WordParagraph = {
+  editIndex?: number;
   runs: WordRun[];
   heading: number;
   align?: 'center' | 'right' | 'justify';
@@ -61,5 +66,7 @@ export type ExcelCell = {
   formula?: string;
   cache?: 'stored' | 'missing';
   numeric: boolean;
+  editType?: 'number' | 'text';
+  editValue?: string;
   style?: { fill?: string; color?: string; bold: boolean; italic: boolean; align?: 'left' | 'center' | 'right'; wrap: boolean };
 };

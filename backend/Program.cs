@@ -42,8 +42,8 @@ var models = new ModelService(local, spaces, externalAgent);
 var native = new NativeData(appData, spaces);
 var updates = new Updates(appData, shell);
 var officeRuntime = Environment.GetEnvironmentVariable("HIVE_OFFICE_RUNTIME");
-var preview = new OfficePreview();
 var officeScratch = Path.GetFullPath(Env("HIVE_OFFICE_SESSIONS", Path.Combine(appData, "office-sessions")));
+using var preview = new OfficePreview(Path.Combine(officeScratch, "local-edit"));
 using var office = new OfficeSessions(string.IsNullOrWhiteSpace(officeRuntime) ? null : Path.GetFullPath(officeRuntime), officeScratch);
 var development = Env("HIVE_DESKTOP_DEV", "") == "1" && Env("HIVE_DESKTOP_PACKAGED", "") != "1";
 var developmentBuild = new Lazy<Task<JsonNode>>(() => Updates.DesktopBuildInfo(project, dist, true));
@@ -78,12 +78,14 @@ async Task<byte[]> ReadBytes(HttpContext context, int limit)
     }
     return bytes.ToArray();
 }
-async Task<JsonNode> ReadJson(HttpContext context)
+Task<JsonNode> ReadJson(HttpContext context) => ReadJsonLimited(context, MaxJsonBytes);
+async Task<JsonNode> ReadJsonLimited(HttpContext context, int maxBytes, bool allowDuplicateProperties = true)
 {
     if (!context.Request.HasJsonContentType()) return new JsonObject();
-    var bytes = await ReadBytes(context, MaxJsonBytes);
+    var bytes = await ReadBytes(context, maxBytes);
     if (bytes.Length == 0) return new JsonObject();
-    var parsed = JsonNode.Parse(bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? bytes.AsSpan(3) : bytes);
+    var parsed = JsonNode.Parse(bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? bytes.AsSpan(3) : bytes,
+        documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = allowDuplicateProperties });
     return parsed is JsonObject ? parsed : throw new ApiException("请求 JSON 必须是对象。");
 }
 async Task<byte[]> ReadBinary(HttpContext context, int limit)
@@ -249,7 +251,8 @@ app.Map("/api", (IApplicationBuilder branch) => branch.Run(async context =>
         context.Response.Headers.CacheControl = "no-store";
         var request = context.Request;
         var route = (request.Path.Value ?? "").TrimEnd('/');
-        if (await preview.Http(context, route)) return;
+        if (await preview.Http(context, route, (c, limit) => ReadJsonLimited(c, limit, allowDuplicateProperties: false),
+            app.Lifetime.ApplicationStopping)) return;
         if (route == "/office" || route.StartsWith("/office/", StringComparison.Ordinal))
         {
             if (await office.Http(context, route, ReadJson, app.Lifetime.ApplicationStopping) is { } result)

@@ -9,7 +9,7 @@ sealed record WordSection(PageLayout Layout, List<WordBlock> Blocks);
 sealed record PageLayout(double Width, double Height, double Top, double Right, double Bottom, double Left);
 sealed record WordBlock(WordParagraph? Paragraph = null, WordTable? Table = null, string? PageBreak = null);
 sealed record WordParagraph(List<WordRun> Runs, int Heading, string? Align, double Before, double After, double Left,
-    double Right, double FirstLine, double? LineHeight, bool FixedLineHeight, bool KeepNext, double FontSize);
+    double Right, double FirstLine, double? LineHeight, bool FixedLineHeight, bool KeepNext, double FontSize, int? EditIndex = null);
 sealed record WordRun(string? Text = null, RunStyle? Style = null, string? Image = null, double? Width = null,
     double? Height = null, string? Alt = null, bool LineBreak = false, bool PageBreak = false);
 sealed record RunStyle(string? Font, double FontSize, bool Bold, bool Italic, bool Underline, bool Strike, string? Color);
@@ -17,7 +17,7 @@ sealed record WordTable(double[] Columns, List<WordRow> Rows, double? Width, dou
 sealed record WordRow(List<WordCell> Cells);
 sealed record WordCell(int Span, string? Fill, List<WordParagraph> Paragraphs);
 
-sealed class WordPreview(OpenXmlPackage package)
+sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
 {
     readonly Dictionary<string, XElement> styles = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> images = new(StringComparer.Ordinal);
@@ -50,12 +50,17 @@ sealed class WordPreview(OpenXmlPackage package)
         Require(body != null, "Word 文件缺少正文。", 422);
         var blocks = new List<WordBlock>();
         var sections = new List<WordSection>();
+        var editAllowed = offerEdits && !WordLocalEdit.IsProtected(package);
+        var index = 0;
+        var fieldDepth = 0;
         foreach (var item in body.Elements())
         {
             switch (item.Name.LocalName)
             {
                 case "p":
-                    AppendParagraph(item, blocks);
+                    var ordinal = item.Name == document.Name.Namespace + "p" ? index++ : (int?)null;
+                    var canEdit = editAllowed && fieldDepth == 0 && WordLocalEdit.PlainText(item) is { } text && WordLocalEdit.SingleLine(text.Value);
+                    AppendParagraph(item, blocks, canEdit ? ordinal : null);
                     if (item.Child("pPr").Child("sectPr") is { } end)
                     {
                         sections.Add(Section(end, blocks));
@@ -72,6 +77,17 @@ sealed class WordPreview(OpenXmlPackage package)
                 default:
                     package.Warnings.Add("部分 Word 正文对象未显示。");
                     break;
+            }
+            if (editAllowed)
+            {
+                var ns = document.Name.Namespace;
+                foreach (var field in item.Descendants(ns + "fldChar"))
+                    fieldDepth = field.Attribute(ns + "fldCharType")?.Value switch
+                    {
+                        "begin" => fieldDepth + 1,
+                        "end" => Math.Max(0, fieldDepth - 1),
+                        _ => fieldDepth,
+                    };
             }
         }
         if (blocks.Count > 0 || sections.Count == 0) sections.Add(Section(null, blocks));
@@ -96,9 +112,9 @@ sealed class WordPreview(OpenXmlPackage package)
         return new(layout, blocks);
     }
 
-    void AppendParagraph(XElement element, List<WordBlock> blocks)
+    void AppendParagraph(XElement element, List<WordBlock> blocks, int? editIndex)
     {
-        var paragraph = Paragraph(element, true, out var breakBefore);
+        var paragraph = Paragraph(element, true, out var breakBefore) with { EditIndex = editIndex };
         if (breakBefore) blocks.Add(new(PageBreak: "before"));
         var start = 0;
         for (var index = 0; index < paragraph.Runs.Count; index++)

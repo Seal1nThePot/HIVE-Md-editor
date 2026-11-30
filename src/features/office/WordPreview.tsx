@@ -1,15 +1,29 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import type { PageLayout, WordBlock, WordDocument, WordParagraph } from './previewTypes';
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import type { BeginOfficeEdit, PageLayout, WordBlock, WordDocument, WordParagraph } from './previewTypes';
 
 const fonts = '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 
-function Paragraph({ paragraph, images }: { paragraph: WordParagraph; images: WordDocument['images'] }) {
+function Paragraph({ paragraph, images, onEdit, editing }: {
+  paragraph: WordParagraph; images: WordDocument['images']; onEdit?: BeginOfficeEdit; editing?: number;
+}) {
   const { align, before, after, left, right, firstLine, lineHeight, fixedLineHeight, fontSize } = paragraph;
   const Tag = (paragraph.heading ? 'h' + paragraph.heading : 'p') as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+  const index = paragraph.editIndex;
+  const blank = index !== undefined && !paragraph.runs.some(run => run.text);
+  const begin = onEdit && index !== undefined ? (element: HTMLElement) =>
+    onEdit({ paragraph: index }, paragraph.runs.map(run => run.text ?? '').join(''), element) : undefined;
   return <Tag className="word-preview-paragraph" style={{ textAlign: align, paddingTop: before, paddingBottom: after,
     marginLeft: left, marginRight: right, textIndent: firstLine, lineHeight: fixedLineHeight && lineHeight ? lineHeight + 'px' : lineHeight,
-    fontSize }}>
-    {paragraph.runs.length ? paragraph.runs.map((run, index) => {
+    fontSize }} data-edit-paragraph={begin ? index : undefined} data-office-editing={begin && editing === index || undefined}
+    tabIndex={begin ? 0 : undefined} title={begin ? '双击或按 Enter 编辑段落' : undefined} aria-keyshortcuts={begin ? 'Enter' : undefined}
+    aria-label={begin && blank ? '空白段落' : undefined}
+    onDoubleClick={begin ? event => begin(event.currentTarget) : undefined}
+    onKeyDown={begin ? event => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      begin(event.currentTarget);
+    } : undefined}>
+    {!blank && paragraph.runs.length ? paragraph.runs.map((run, index) => {
       if (run.lineBreak) return <br key={index}/>;
       if (run.image !== undefined) return <img key={index} src={images[run.image]} alt={run.alt ?? '文档图片'}
         style={{ width: run.width, aspectRatio: run.width && run.height ? run.width + ' / ' + run.height : undefined }}/>;
@@ -23,8 +37,10 @@ function Paragraph({ paragraph, images }: { paragraph: WordParagraph; images: Wo
   </Tag>;
 }
 
-function Block({ block, images }: { block: WordBlock; images: WordDocument['images'] }) {
-  if (block.paragraph) return <Paragraph paragraph={block.paragraph} images={images}/>;
+function Block({ block, images, onEdit, editing }: {
+  block: WordBlock; images: WordDocument['images']; onEdit?: BeginOfficeEdit; editing?: number;
+}) {
+  if (block.paragraph) return <Paragraph paragraph={block.paragraph} images={images} onEdit={onEdit} editing={editing}/>;
   const table = block.table;
   if (!table) return null;
   const sum = table.columns.reduce((total, width) => total + width, 0);
@@ -79,7 +95,9 @@ function paperStyle(layout: PageLayout): CSSProperties {
   return { width: layout.width, minHeight: layout.height, padding: [layout.top, layout.right, layout.bottom, layout.left].map(px => px + 'px').join(' ') };
 }
 
-export function WordPreview({ document }: { document: WordDocument }) {
+export const WordPreview = memo(function WordPreview({ document, onEdit, editing }: {
+  document: WordDocument; onEdit?: BeginOfficeEdit; editing?: number;
+}) {
   const ruler = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState<Pages | null>(null);
 
@@ -108,9 +126,9 @@ export function WordPreview({ document }: { document: WordDocument }) {
       {pages?.items.map(({ section, blocks }, index) => <article key={index} className="word-preview-page"
         style={paperStyle(document.sections[section].layout)} aria-label={'第 ' + (index + 1) + ' 页'}>
         {blocks.map(block => <div className="word-preview-block" key={block}>
-          <Block block={document.sections[section].blocks[block]} images={document.images}/>
+          <Block block={document.sections[section].blocks[block]} images={document.images} onEdit={onEdit} editing={editing}/>
         </div>)}
       </article>)}
     </div>
   </div>;
-}
+});

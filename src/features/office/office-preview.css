@@ -22,6 +22,49 @@
 
 ul.office-preview-notice { padding-inline-start: 1.6rem; }
 
+.office-preview-edit {
+  display: grid;
+  grid-template-columns: auto minmax(5rem, 1fr) auto;
+  align-items: center;
+  gap: .3rem .55rem;
+  flex: none;
+  padding: .45rem .65rem;
+  border-block: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-ribbon-title-bg, #282c33);
+  color: var(--hive-ribbon-title-text, #f3f4f6);
+  font-size: .82rem;
+}
+
+.office-preview-edit label { max-width: 12rem; overflow-wrap: anywhere; }
+
+.office-preview-edit input, .office-preview-edit textarea, .office-preview-edit button {
+  min-width: 0;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 4px;
+  padding: .25rem .4rem;
+  background: var(--hive-popup-bg, #25272a);
+  color: inherit;
+  font: inherit;
+}
+
+.office-preview-edit textarea { max-height: 8em; resize: vertical; }
+
+.office-preview-edit input:focus-visible, .office-preview-edit textarea:focus-visible, .office-preview-edit button:focus-visible {
+  outline: 2px solid var(--hive-accent, #4369ee);
+  outline-offset: -1px;
+}
+
+.office-preview-edit small { grid-column: 2 / -1; }
+.office-preview-edit button:disabled { opacity: .55; }
+
+[data-edit-paragraph], [data-edit-cell] { cursor: text; }
+[data-edit-paragraph]:hover, [data-edit-cell]:hover,
+[data-edit-paragraph]:focus-visible, [data-edit-cell]:focus-visible,
+[data-office-editing] {
+  outline: 2px solid var(--hive-accent, #4369ee);
+  outline-offset: -2px;
+}
+
 .word-preview-scroll, .excel-preview-scroll {
   position: relative;
   flex: 1;
@@ -114,6 +157,8 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
   background: var(--hive-selection-bg);
   color: var(--hive-selection-text);
 }
+
+.excel-preview-tabs button:disabled { opacity: .6; }
 
 .excel-preview-tabs button:focus-visible, .word-preview-scroll:focus-visible, .excel-preview-scroll:focus-visible {
   outline: 2px solid var(--hive-accent);

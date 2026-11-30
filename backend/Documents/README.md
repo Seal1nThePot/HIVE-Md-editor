@@ -1,8 +1,10 @@
 # 文档后端管线
 
-## 0.2.3 自研只读预览
+## 自研预览与局部编辑
 
-默认启动的 Office 路径见 [Office 只读预览](../../docs/office-preview.md)。`Preview/` 负责 OOXML 包读取和一次性预览数据。Word 及 Excel 的只读模型由各自目录维护。下文记录配置 ONLYOFFICE 运行时后的编辑实验。
+默认启动的 Office 路径见 [0.2.4 Office 局部编辑](../../docs/office-local-edit.md) 和 [0.2.3 Office 只读预览](../../docs/office-preview.md)。`Preview/` 负责 OOXML 包读取、预览和局部保存会话。Word 与 Excel 各自维护预览模型和 XML 修改规则。
+
+## 可选运行时的编辑实验
 
 | 格式 | 维护位置 | 负责的行为 |
 | --- | --- | --- |

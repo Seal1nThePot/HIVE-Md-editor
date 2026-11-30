@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { localDocumentError } from '../files/writeDocument';
 import {
   officeChannel, officeOrigin, officePreviewPath, officeSessionPath, requireOfficeResponse, requiresModernFormat, type OfficeSession,
 } from './officeSession';
 import { readOfficeTheme, type OfficeTheme, type OfficeViewMode } from './officeTheme';
 import { OfficePreview } from './OfficePreview';
-import type { PreviewContent } from './previewTypes';
+import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import './office.css';
 
 const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
 
 type Snapshot = { binary: ArrayBuffer; generation: number };
+type PreviewSave = { revision: number; content: PreviewContent };
 type State = { generation: number; composing: boolean };
 type Pending<T> = {
   id: string;
@@ -21,6 +22,8 @@ type Appearance = { mode: OfficeViewMode; palette: OfficeTheme };
 type ActiveOffice = {
   session: OfficeSession;
   preview?: PreviewContent;
+  draft?: OfficeEditDraft;
+  editElement?: HTMLElement;
   bridgeId: string;
   generation: number;
   dirty: boolean;
@@ -42,7 +45,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const publish = () => setDocument(active.current && { ...active.current });
+  const publish = useCallback(() => setDocument(active.current && { ...active.current }), []);
   const post = (type: string, data: object = {}, transfers: Transferable[] = []) => {
     if (!active.current) return;
     frame.current?.contentWindow?.postMessage({ channel: officeChannel, session: active.current.bridgeId, type, ...data }, officeOrigin, transfers);
@@ -209,18 +212,102 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
 
   function save(saveAs = false, fromEditor = false) {
     const owner = active.current;
-    return owner?.preview ? Promise.resolve(false) : owner ? run(() => write(owner, saveAs, fromEditor)) : Promise.resolve(true);
+    if (!owner) return Promise.resolve(true);
+    if (!owner.preview) return run(() => write(owner, saveAs, fromEditor));
+    return owner.session.editable && !saveAs ? run(() => savePreview(owner)) : Promise.resolve(false);
+  }
+
+  const beginPreviewEdit = useCallback<BeginOfficeEdit>((target, value, element) => {
+    const owner = active.current;
+    if (!owner?.preview || !owner.session.editable || owner.composing || operation.current) return;
+    if (owner.editElement === element) return;
+    if (owner.dirty) {
+      setError('请先保存或放弃当前修改，再编辑另一处。');
+      return;
+    }
+    owner.draft = { target, original: value, value };
+    owner.editElement = element;
+    setStatus('');
+    setError('');
+    publish();
+  }, [publish]);
+
+  function updatePreviewEdit(value: string) {
+    const owner = active.current;
+    if (!owner?.draft || operation.current) return;
+    owner.dirty = value !== owner.draft.original;
+    owner.draft = { ...owner.draft, value };
+    setStatus('');
+    publish();
+  }
+
+  function composePreviewEdit(composing: boolean) {
+    const owner = active.current;
+    if (!owner?.draft) return;
+    owner.composing = composing;
+    publish();
+  }
+
+  function finishPreviewEdit(owner: ActiveOffice) {
+    const element = owner.editElement;
+    owner.draft = undefined;
+    owner.editElement = undefined;
+    owner.dirty = false;
+    publish();
+    if (element) requestAnimationFrame(() => {
+      if (active.current === owner && !owner.draft && element.isConnected) element.focus({ preventScroll: true });
+    });
+  }
+
+  function cancelPreviewEdit() {
+    const owner = active.current;
+    if (!owner?.draft || owner.composing || operation.current) return;
+    setError('');
+    finishPreviewEdit(owner);
+  }
+
+  async function savePreview(owner: ActiveOffice) {
+    const draft = owner.draft;
+    if (!draft || !owner.dirty) return true;
+    if (owner.composing) throw new Error('请先完成当前输入，再保存 Office 文档。');
+    const { target, value } = draft;
+    const position = 'paragraph' in target ? target : { sheet: target.sheet, address: target.address };
+    const source = officePreviewPath(owner.session);
+    const request = {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: owner.session.revision, ...position, value }),
+    };
+    async function attempt(): Promise<PreviewSave | null> {
+      const response = await fetch(source, request).catch(() => null);
+      if (!response) return null;
+      await requireOfficeResponse(response);
+      return response.json().catch(() => null);
+    }
+    // The local backend can replay an identical edit when its first response is lost.
+    const result = await attempt() ?? await attempt();
+    if (!result) throw new Error('无法确认 Office 是否已保存。请用同一内容重试，或复制当前输入后重新打开文件核对。');
+    owner.session = { ...owner.session, revision: result.revision };
+    owner.preview = result.content;
+    setStatus('已保存');
+    finishPreviewEdit(owner);
+    return true;
+  }
+
+  function requireCleanPreview(owner: ActiveOffice) {
+    if (owner.dirty) throw new Error('Office 文档有未保存的修改。请保存或放弃修改后重试。');
+    return true;
   }
 
   async function prepareOwner(owner: ActiveOffice) {
     await refreshState(owner);
     if (owner.composing) throw new Error('请先完成当前 Office 输入。');
-    return !owner.dirty || await write(owner);
+    return owner.preview ? requireCleanPreview(owner) : !owner.dirty || await write(owner);
   }
 
   async function releaseOwner(owner: ActiveOffice) {
     if (owner.dirty) throw new Error('当前 Office 文档仍有未保存的修改。');
-    if (!owner.preview) await requireOfficeResponse(await fetch(officeSessionPath(owner.session) + '?revision=' + owner.session.revision, { method: 'DELETE' }));
+    const source = owner.preview ? officePreviewPath(owner.session) : officeSessionPath(owner.session) + '?revision=' + owner.session.revision;
+    await requireOfficeResponse(await fetch(source, { method: 'DELETE' }));
     owner.loading.abort();
     if (owner.pendingAppearance) window.clearTimeout(owner.pendingAppearance.timer);
     active.current = null;
@@ -252,7 +339,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
     if (!owner || owner.composing) return !owner;
     // App has already made the body inert before requesting Office persistence.
     await refreshState(owner);
-    return !owner.composing && (!owner.dirty || await save());
+    return !owner.composing && (owner.preview ? requireCleanPreview(owner) : !owner.dirty || await save());
   }
 
   function applyAppearance(owner: ActiveOffice, mode?: OfficeViewMode) {
@@ -339,10 +426,15 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
     return () => observer.disconnect();
   }, []);
 
-  const surface = document && <section className="office-panel" aria-label={document.preview ? "Office 只读预览" : "Office 编辑器"} onFocusCapture={document.preview ? () => onFocus?.() : undefined}>
+  const editable = !!document?.preview && !!document.session.editable;
+  const surface = document && <section className="office-panel" aria-label={editable ? 'Office 局部编辑' : document.preview ? 'Office 只读预览' : 'Office 编辑器'}
+    onFocusCapture={document.preview ? () => onFocus?.() : undefined}>
     {!document.ready && !error && <span className="office-loading" role="status">{status}</span>}
     {error && <p className="office-error" role="alert">{error}</p>}
-    {document.preview ? <OfficePreview key={document.session.sessionId} content={document.preview}/> : <iframe key={document.session.sessionId} ref={frame} title="ONLYOFFICE" sandbox="allow-scripts allow-same-origin"
+    {document.preview ? <OfficePreview key={document.session.sessionId} content={document.preview} editing={editable ? {
+      draft: document.draft, busy, composing: document.composing, begin: beginPreviewEdit,
+      change: updatePreviewEdit, compose: composePreviewEdit, cancel: cancelPreviewEdit,
+    } : undefined}/> : <iframe key={document.session.sessionId} ref={frame} title="ONLYOFFICE" sandbox="allow-scripts allow-same-origin"
       src={officeOrigin + '/app/frame.html?' + new URLSearchParams({ parent: window.location.origin, session: document.bridgeId })} />}
   </section>;
 
@@ -351,6 +443,6 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
     setViewMode, viewMode: document?.appearance?.mode ?? 'original',
     active: !!document, session: document?.session ?? null, ready: !!document?.ready, dirty: !!document?.dirty, status,
     canSave: !!document?.ready && !!document.dirty && !busy && !document.composing,
-    busy, composing: !!document?.composing, openError: !document ? error : '',
+    busy, editable, composing: !!document?.composing, openError: !document ? error : '',
   };
 }
