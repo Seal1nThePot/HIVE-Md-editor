@@ -17,6 +17,7 @@ type Commands = {
   notice: (message: string) => void;
   selectSheet: (sheetId: string) => void;
   autoFit: (axis: ExcelAxis) => Promise<boolean>;
+  insertTracks: (axis: ExcelAxis, after: boolean, single?: boolean) => Promise<boolean>;
 };
 
 const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '数据', sheet: '工作表' };
@@ -29,7 +30,7 @@ const formData = (event: FormEvent<HTMLFormElement>) => new FormData(event.curre
 const buttonValue = (event: FormEvent<HTMLFormElement>) => ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
 
 export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structureEditable, disabled,
-  execute, startFormula, locate, notice, selectSheet, autoFit }: Commands) {
+  execute, startFormula, locate, notice, selectSheet, autoFit, insertTracks }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [matches, setMatches] = useState<string[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
@@ -199,11 +200,17 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
       </div>
       <div className="excel-daily-command-row">
         <button type="button" disabled={readOnly}
-          onClick={() => void update('insertRows', { start: range.top, count: range.bottom - range.top + 1 })}>插入行</button>
+          onClick={() => void insertTracks('row', false).then(ok => { if (ok) setOpen(null); })}>上方插入行</button>
+        <button type="button" disabled={readOnly}
+          onClick={() => void insertTracks('row', true).then(ok => { if (ok) setOpen(null); })}>下方插入行</button>
+        <button type="button" disabled={readOnly}
+          onClick={() => void insertTracks('row', true, true).then(ok => { if (ok) setOpen(null); })}>下方添加一行</button>
         <button type="button" disabled={readOnly}
           onClick={() => void update('deleteRows', { start: range.top, count: range.bottom - range.top + 1 })}>删除行</button>
         <button type="button" disabled={readOnly}
-          onClick={() => void update('insertColumns', { start: range.left, count: range.right - range.left + 1 })}>插入列</button>
+          onClick={() => void insertTracks('column', false).then(ok => { if (ok) setOpen(null); })}>左侧插入列</button>
+        <button type="button" disabled={readOnly}
+          onClick={() => void insertTracks('column', true).then(ok => { if (ok) setOpen(null); })}>右侧插入列</button>
         <button type="button" disabled={readOnly}
           onClick={() => void update('deleteColumns', { start: range.left, count: range.right - range.left + 1 })}>删除列</button>
       </div>

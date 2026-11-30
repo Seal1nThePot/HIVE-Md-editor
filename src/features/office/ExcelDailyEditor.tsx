@@ -93,21 +93,32 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return true;
   }
 
-  async function commitDraft() {
+  async function commitDraft(fillSelection = false) {
     const current = draftRef.current;
     if (!current) return true;
     if (composing.current || editor.busy) return false;
-    if (current.value !== current.original) {
-      const changes = [{ address: excelAddress(current.cell), ...excelScalar(current.value) }];
-      const change = changes[0];
-      const multiline = change.type === 'text' && change.value.includes('\n');
-      const fitted = multiline && scroll.current ? fitTracks(scroll.current, sheet, model, 'row', [current.cell.row],
-        { texts: new Map([[change.address, change.value]]), growOnly: true }) : undefined;
+    const origin = excelAddress(current.cell);
+    const scalar = excelScalar(current.value);
+    const bulk = fillSelection && rangeCellCount(range) > 1;
+    if (bulk || current.value !== current.original) {
+      const rows = bulk ? model.rows.filter(row => row >= range.top && row <= range.bottom) : [current.cell.row];
+      const columns = bulk ? model.columns.filter(column => column >= range.left && column <= range.right) : [current.cell.column];
+      if (rows.length * columns.length > MAX_EXCEL_ACTION_CELLS) {
+        setNotice('选区超出单次批量输入上限。');
+        return false;
+      }
+      const changes = rows.flatMap(row => columns.map(column => ({ address: excelAddress({ row, column }), ...scalar })));
+      if (!changes.length || !validateChanges(changes)) return false;
+      const multiline = scalar.type === 'text' && scalar.value.includes('\n');
+      const fitted = multiline && scroll.current ? fitTracks(scroll.current, sheet, model, 'row', rows,
+        { texts: new Map(changes.map(change => [change.address, change.value])), growOnly: true }) : undefined;
       if (!await editor.action('setCells', sheet.id, {
-        cells: changes, wrapText: multiline ? true : undefined, autoFit: fitted?.sizes.length ? fitted : undefined,
+        cells: changes, formulaOrigin: bulk && scalar.type === 'formula' ? origin : undefined,
+        wrapText: multiline ? true : undefined, autoFit: fitted?.sizes.length ? fitted : undefined,
       })) return false;
     }
     updateDraft(null);
+    setNotice('');
     return true;
   }
 
@@ -468,6 +479,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       requestAnimationFrame(() => node.setSelectionRange(start + 1, start + 1));
       return;
     }
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (draftRef.current) void commitDraft(true).then(ok => { if (ok) focusGrid(); });
+      return;
+    }
     if (draftRef.current) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -531,6 +548,33 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => onEditorKey(event, source),
   });
 
+  async function insertTracks(axis: ExcelAxis, after: boolean, single = false) {
+    if (!sheetWritable || editor.busy || composing.current || !await commitDraft()) return false;
+    const first = axis === 'row' ? range.top : range.left;
+    const last = axis === 'row' ? range.bottom : range.right;
+    const start = after ? last + 1 : first;
+    const count = single ? 1 : last - first + 1;
+    const limit = axis === 'row' ? EXCEL_PREVIEW_ROWS : EXCEL_PREVIEW_COLUMNS;
+    if (start + count - 1 > limit) {
+      setNotice('插入位置超出当前可编辑区域。');
+      return false;
+    }
+    const result = await editor.action(axis === 'row' ? 'insertRows' : 'insertColumns', sheet.id, { start, count });
+    if (!result) return false;
+    const position = axis === 'row' ? { ...active, row: start } : { ...active, column: start };
+    const selected = selectionAt(position);
+    setSelection(selected, selectionRange(selected));
+    setNotice('');
+    focusGrid();
+    return true;
+  }
+
+  async function freezeFirstRow() {
+    if (!sheetWritable || editor.busy || composing.current || !await commitDraft()) return;
+    const rows = sheet.freeze?.rows === 1 ? 0 : 1;
+    if (await editor.action('freeze', sheet.id, { rows, columns: sheet.freeze?.columns ?? 0 })) focusGrid();
+  }
+
   async function switchSheet(next: string) {
     if (next === sheet.id || !await commitDraft()) return;
     setSheetId(next);
@@ -557,10 +601,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void clearSelection()}>清除内容</button>
       <button type="button" aria-pressed={!!currentCell?.style?.wrap} title="为选区切换自动换行"
         disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void toggleWrap()}>自动换行</button>
+      <button type="button" aria-pressed={sheet.freeze?.rows === 1} title="冻结或取消冻结首行"
+        disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void freezeFirstRow()}>冻结首行</button>
       <ExcelDailyCommands key={sheet.id} sheet={sheet} sheets={document.sheets} range={range} merge={gridMerge(model, active)}
         cell={currentCell} structureEditable={document.structureEditable === true}
         disabled={editor.busy || composing.current} execute={command} startFormula={startFormula}
-        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit}/>
+        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit} insertTracks={insertTracks}/>
       {confirmDiscard ? <span className="excel-daily-confirm">
         <button type="button" disabled={editor.busy} onClick={() => void command('discard')}>确认放弃未保存修改</button>
         <button type="button" onClick={() => setConfirmDiscard(false)}>取消</button>
@@ -584,11 +630,14 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
           }
         }}/>
       <label htmlFor={gridId + '-formula'} title="公式与单元格内容">ƒx</label>
-      <textarea ref={formulaBar} id={gridId + '-formula'} aria-label="公式与单元格内容" rows={1}
+      <textarea ref={formulaBar} id={gridId + '-formula'} aria-label="公式与单元格内容"
+        rows={draft?.source === 'bar' ? Math.min(4, draft.value.split(/\r\n|\r|\n/).length) : 1}
         value={draft?.value ?? currentValue} readOnly={!canWrite(active) || editor.busy}
         {...inputEvents('bar')} onFocus={() => beginDraft(active, 'bar')}/>
       {draft && <>
         <button type="button" title="应用输入" disabled={editor.busy} onClick={() => void commitDraft().then(ok => { if (ok) focusGrid(); })}>应用</button>
+        {rangeCellCount(range) > 1 && <button type="button" title="Ctrl+Enter" disabled={editor.busy || composing.current}
+          onClick={() => void commitDraft(true).then(ok => { if (ok) focusGrid(); })}>填入选区</button>}
         <button type="button" title="取消输入" disabled={editor.busy} onClick={() => {
           if (!composing.current) { updateDraft(null); focusGrid(); }
         }}>取消</button>
