@@ -41,6 +41,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const formulaBar = useRef<HTMLTextAreaElement>(null);
   const drag = useRef<{ pointer: number; anchor: ExcelPosition; capture: HTMLElement } | null>(null);
   const preventReveal = useRef(false);
+  const completedCut = useRef<string | null>(null);
 
   const sheet = document.sheets.find(candidate => candidate.id === sheetId) ?? document.sheets[document.active] ?? document.sheets[0];
   const view = views[sheet.id] ?? defaultView();
@@ -339,14 +340,22 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       source: excelRangeAddress(selectedClip.range), target: excelAddress(anchor),
     });
     if (!result) return;
-    setClip(null);
     const next = { anchor, focus };
-    setSelection(next, selectionRange(next));
+    const destination = selectionRange(next);
+    const overlapsSource = destination.top <= selectedClip.range.bottom && destination.bottom >= selectedClip.range.top &&
+      destination.left <= selectedClip.range.right && destination.right >= selectedClip.range.left;
+    if (selectedClip.cutting) completedCut.current = selectedClip.id;
+    setClip(selectedClip.cutting || overlapsSource ? null : { ...selectedClip, generation: result.generation });
+    setSelection(next, destination);
     setNotice('');
     focusGrid();
   }
 
   function pasteClipboard(text: string, id = '') {
+    if (id && completedCut.current === id) {
+      setNotice('该剪切选区已移动。');
+      return;
+    }
     if (id && clip?.id === id && clip.text === text) return pasteSelection(clip);
     return pasteText(text);
   }
@@ -426,6 +435,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     }
     if (event.key === 'Escape' && clip?.cutting) {
       event.preventDefault();
+      completedCut.current = clip.id;
       setClip(null);
       return;
     }
