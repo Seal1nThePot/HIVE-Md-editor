@@ -7,9 +7,10 @@ import {fileURLToPath} from 'node:url';
 import {templateStore,validateTemplateColors} from '../../server/templates.mjs';
 import {pluginStore} from '../../server/plugins.mjs';
 import {validateIconDefinition,validateIconPack} from '../../shared/iconPack.mjs';
+import {workspaceBuildPaths} from '../../desktop/backendProcess.mjs';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
-const work=path.resolve(process.env.HIVE_CATALOG_TEST_ROOT||path.join(project,'..','.work','021-office-ribbon-theme','catalog-tests'));
+const work=path.resolve(process.env.HIVE_CATALOG_TEST_ROOT||path.join(workspaceBuildPaths(project).work,'catalog-tests'));
 const fixture=path.join(work,'fixture');
 const id='claude-olive-gold';
 const checks=[];
@@ -21,7 +22,15 @@ const icon=n=>({viewBox:'0 0 24 24',shapes:[{tag:'path',attrs:{d:`M1 1h${n}`}}]}
 const harness=path.join(work,'harness');
 await fs.mkdir(harness,{recursive:true});
 const xml=s=>s.replaceAll('&','&amp;').replaceAll('"','&quot;');
-await write(path.join(harness,'Harness.csproj'),`<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup>${['Core','CatalogService','Templates','TemplateColors','Icons','Plugins'].map(name=>`<Compile Include="${xml(path.join(project,'backend',name+'.cs'))}"/>`).join('')}<Compile Include="Program.cs"/></ItemGroup></Project>`);
+const catalogSources=[
+ 'Core/Core.cs',
+ 'Catalog/CatalogService.cs',
+ 'Catalog/Templates.cs',
+ 'Catalog/TemplateColors.cs',
+ 'Catalog/Icons.cs',
+ 'Catalog/Plugins.cs',
+];
+await write(path.join(harness,'Harness.csproj'),`<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup>${catalogSources.map(name=>`<Compile Include="${xml(path.join(project,'backend',name))}"/>`).join('')}<Compile Include="Program.cs"/></ItemGroup></Project>`);
 await write(path.join(harness,'Program.cs'),`using Hive;
 using System.Text.Json.Nodes;
 var builder=WebApplication.CreateBuilder(args);builder.WebHost.UseUrls("http://127.0.0.1:0");var app=builder.Build();
