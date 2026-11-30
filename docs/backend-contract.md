@@ -1,6 +1,14 @@
 # 后端契约
 
-0.2.0 实验版的 Office 专用接口见 [Office 会话契约](office-session-contract.md)。
+## 0.2.5 Office 会话
+
+Electron 私有通道在用户选择本地文件或从仓库文件树打开时授权访问。应用通过 `GET /api/office-preview/{id}` 一次性读取预览，使用 `DELETE` 关闭该会话。Word 的局部保存沿用预览路径下的单段落编辑请求。
+
+Excel 工作簿编辑使用 `POST /api/office-preview/{id}/excel`。请求字段为 `generation`、`actionId`、`kind`、可选 `sheetId` 和 `args`。`sheetId` 使用 OOXML 工作表 ID 的字符串形式，在工作表移动和重命名后仍可使用。响应包含 `content`、`generation`、磁盘 `revision`、`dirty`、`canUndo` 和 `canRedo`。查找另返回 `matches`。
+
+动作先修改外置会话工作副本。单次提交可以合并多个单元格的修改和受影响公式的同步更新，并一起撤销或重做。相同的最近请求可用原 `actionId` 安全重试。只有 `save` 核对磁盘哈希、写入原稿快照并替换原文件。磁盘冲突返回 `OFFICE_DISK_CONFLICT`，工作副本仍可查阅。公式状态区分本次成功重算、未重算，以及打开文件时已知未核验的缓存。
+
+历史实验接口见 [0.2.0 Office 会话契约](office-session-contract.md)。
 
 ## 0.1.9 服务入口与兼容格式
 

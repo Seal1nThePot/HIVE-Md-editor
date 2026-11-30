@@ -59,6 +59,7 @@ sealed class ExcelDailyWorkbook
                 var before = OptionalId(args);
                 if (before != declaration && declaration.ElementsAfterSelf(declarations.Name.Namespace + "sheet").FirstOrDefault() != before)
                 {
+                    CheckSheetOrdering(previous);
                     declaration.Remove();
                     if (before == null) declarations.Add(declaration);
                     else before.AddBeforeSelf(declaration);
@@ -146,6 +147,12 @@ sealed class ExcelDailyWorkbook
     void RequireWritableStructure() => Require(workbookRoot.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true"),
         "这个 Excel 工作簿启用了工作表结构保护。", 409);
 
+    void CheckSheetOrdering(XElement[] sheets)
+    {
+        Require(sheets.Length <= 128, "Excel 工作表数量超过当前编辑上限。", 413);
+        ExcelDailyEdit.RequireSafeSheetOrdering(workbook, sheets.Select(item => LoadSheet(item).Document));
+    }
+
     DocumentPart Part(string path, string element, XNamespace ns)
     {
         if (changes.TryGetValue(path, out var queued)) return new(path, queued);
@@ -193,6 +200,7 @@ sealed class ExcelDailyWorkbook
         var name = ExcelDailyEdit.ValidateNewName(nameValue.GetString()!);
         Require(!previous.Any(item => string.Equals(item.Attr("name"), name, StringComparison.OrdinalIgnoreCase)), "已有同名的 Excel 工作表。", 409);
         var before = OptionalId(args);
+        CheckSheetOrdering(previous);
         int sheetId;
         do sheetId = RandomNumberGenerator.GetInt32(1, 65535);
         while (previous.Any(item => SheetId(item) == sheetId.ToString(CultureInfo.InvariantCulture)));
@@ -272,6 +280,7 @@ sealed class ExcelDailyWorkbook
         }
 
         var documents = sheets.ToDictionary(item => item.Key, item => item.Value.Document, StringComparer.OrdinalIgnoreCase);
+        if (kind is "deleteSheet" or "renameSheet") ExcelDailyEdit.RequireSafeSheetOrdering(workbook, documents.Values);
         if (kind == "moveCells") ExcelDailyEdit.MoveCells(workbook, documents, current.Name, args);
         else ExcelDailyEdit.ApplyStructure(workbook, documents, current.Name, kind, args);
         if (kind == "renameSheet") declaration.SetAttributeValue("name", args.GetProperty("name").GetString());
