@@ -4,11 +4,13 @@ using static Hive.J;
 
 namespace Hive;
 
-public sealed class History(string state)
+public sealed class History(string state) : IDisposable
 {
     readonly SemaphoreSlim gate = new(1);
     string Pathname => Path.Combine(state, "history.json");
     JsonNode? data;
+
+    public void Dispose() => gate.Dispose();
 
     static bool Shape(JsonNode? value, string[] required, string[]? optional = null) =>
         value is JsonObject o && required.All(o.ContainsKey) && o.All(p => required.Contains(p.Key) || optional?.Contains(p.Key) == true);

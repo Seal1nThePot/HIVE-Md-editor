@@ -4,21 +4,6 @@ using static Hive.J;
 
 namespace Hive;
 
-public sealed class Repository(string root, string state)
-{
-    public string Root { get; } = root;
-    public string State { get; } = state;
-    public string Id { get; } = Workspaces.IdFor(root);
-    public Files Files { get; } = new(root, state);
-    public SemaphoreSlim Mutations { get; } = new(1);
-    public Metadata Metadata { get; } = new(state);
-    public Explorer Explorer { get; private set; } = null!;
-    public History History { get; } = new(state);
-    public Media Media => new(this);
-    public References References => new(this);
-    public void Initialize(ShellBridge shell) => Explorer = new(this, shell);
-}
-
 public sealed class Workspaces : IDisposable
 {
     const string WorkspaceChanged = "写作空间已在其他窗口切换。请刷新页面后继续；当前内容尚未覆盖磁盘。";
@@ -75,7 +60,9 @@ public sealed class Workspaces : IDisposable
     {
         root = ResolveRoot(root); var id = IdFor(root); if (contexts.TryGetValue(id, out var found)) return found;
         var state = id == DefaultId ? local : Path.Combine(local, "workspaces", id); Directory.CreateDirectory(state);
-        var repository = new Repository(root, state); repository.Initialize(shell); contexts.Add(id, repository); return repository;
+        var repository = new Repository(root, state, shell);
+        contexts.Add(id, repository);
+        return repository;
     }
     static JsonNode Entry(string root, string name = "") { var entry = N(new { id = IdFor(root), root }); if (ValidName(name) && name.Trim().Length > 0) entry["name"] = name.Trim(); return entry; }
     static bool ValidName(string name) => name.Trim().Length <= 80 && !Regex.IsMatch(name, "[\\x00-\\x1f\\x7f]");
@@ -205,5 +192,9 @@ public sealed class Workspaces : IDisposable
         }
         finally { gate.Release(); }
     }
-    public void Dispose() { foreach (var r in contexts.Values) r.Files.Dispose(); gate.Dispose(); }
+    public void Dispose()
+    {
+        foreach (var repository in contexts.Values) repository.Dispose();
+        gate.Dispose();
+    }
 }
