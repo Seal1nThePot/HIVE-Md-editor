@@ -219,8 +219,9 @@ sealed class ExcelDailyWorkbook
     {
         var existing = package.PartOfType(package.MainPart, "styles");
         if (existing != null) return Part(existing, "styleSheet", workbookRoot.Name.Namespace);
-        var target = "styles-" + RandomNumberGenerator.GetHexString(16, lowercase: true) + ".xml";
+        const string target = "styles.xml";
         var path = AdjacentPart(target);
+        Require(!package.HasPart(path), "Excel 包内已有未登记的样式部件。", 409);
         var style = new DocumentPart(path, ExcelDailyEdit.CreateStyles(workbookRoot.Name.Namespace));
         added.Add(path);
         AddRelationship(Relations(), "styles", target);
