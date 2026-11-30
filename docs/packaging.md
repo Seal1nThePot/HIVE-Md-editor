@@ -10,6 +10,20 @@ Electron 主进程直接启动 `resources/backend/Hive.Backend.exe`。Kestrel �
 
 0.1.9 更新包包含 `app.asar` 和完整后端资源。首次由 0.1.8 切换时使用完整目录包。后续更新细节见 [构建记录与更新](build-info.md)。
 
+## 0.2.4 发行许可核对
+
+2026-11-30 从源码提交 7ce01cc 核对 HIVE Context 0.2.4、默认启动器调用的 Hive-agent 0.1.1、npm 运行依赖锁、安装的库和现有 Vite 构建产物。打包范围按构建脚本静态核对，未核对最终安装包或全部资产的版权归属。
+
+| 组件 | 当前许可与供后续发行核对的事项 |
+| --- | --- |
+| HIVE Context 与自研 OOXML 代码、Hive-agent | 两个项目的清单都标注 AGPL-3.0-or-later。若依据 AGPL 使用受其约束的现有代码，分发相应的衍生版本须履行 AGPL 义务。如希望将自己控制版权的部分另作商业许可，须有相关代码的重新授权权利，并逐项确认外部贡献、上游代码与资产。既有合规接收者继续享有已授予的许可。 [HIVE 许可](../LICENSE) · [AGPL 第 2、5、6 条](https://opensource.org/license/agpl-3.0) |
+| Electron 45.3.3、Chromium、Node.js 与 Windows .NET 运行时 | Electron 自身为 MIT。实际 Electron 发行目录含 LICENSE、LICENSES.chromium.html 和 ffmpeg.dll，包含 LGPL 等第三方条款，需按所用二进制核对其声明和源码提供要求。.NET 源码采用 MIT，微软 Windows 运行时产品包适用 .NET Library License；自包含包同时核对该运行时的许可和第三方声明。 [Electron 许可](https://github.com/electron/electron/blob/v45.3.3/LICENSE) · [FFmpeg 分发说明](https://ffmpeg.org/legal.html) · [.NET 发行说明](https://github.com/dotnet/core/blob/main/license-information.md) |
+| Markdown 与常用界面库 | CodeMirror、Lezer、React、Mermaid 和 KaTeX 代码为 MIT，Markdig 1.6.0 为 BSD-2-Clause，Lucide 为 ISC。发行时保留各自的版权与许可声明。字体、图标和模板按实际随包资产核对。 [Markdig 许可](https://github.com/xoofx/markdig/blob/main/license.txt) |
+| Mermaid 的间接依赖 | elkjs 0.12.1 的锁定许可为 EPL-2.0 OR GPL-3.0-or-later。当前构建的 Mermaid 模块实际引用 elk- 开头的产物。向闭源发行准备时优先核对 EPL 路径是否适用，保留其声明并提供对应 Program 源码的获取方式。DOMPurify 3.4.18 的授权选项包括 Apache-2.0；khroma 2.1.0 的锁中缺少许可字段，npm 发行包所附原文为 MIT。 [elkjs 许可](https://github.com/kieler/elkjs/blob/master/LICENSE.md) · [EPL 2.0](https://www.eclipse.org/legal/epl-2.0/) · [DOMPurify 许可](https://github.com/cure53/DOMPurify#license) |
+| Office 外部运行时 | 默认入口使用 HIVE 自研 OOXML 代码。0.2.4 源码仍有旧实验入口，默认启动器清除 HIVE_OFFICE_RUNTIME，常规打包配置未收集 LibreOffice、ONLYOFFICE 或 x2t 运行时。后续范围以 [Office 内核决定](office-engine-roadmap.md#2026-11-30-office-内核决定) 为准。 |
+
+从 0.2.4 的打包脚本未见专门汇集应用第三方声明的步骤。后续制作发行包时，按最终包的原生二进制、前端构建产物和资源落盘检查对应许可和版权声明。
+
 ## 0.1.6 封装与窗口协议记录
 
 以下是 0.1.6 封装与窗口协议的历史记录。当前构建和服务启动以本页开头及运行手册为准。
