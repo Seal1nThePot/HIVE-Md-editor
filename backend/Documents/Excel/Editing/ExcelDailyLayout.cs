@@ -25,6 +25,12 @@ internal static partial class ExcelDailyEdit
 
     readonly record struct ColumnInterval(int Start, int End, XElement Node);
 
+    static XElement? WorksheetColumns(XElement sheet)
+    {
+        var columns = sheet.Elements(sheet.Name.Namespace + "cols").Take(2).ToArray();
+        Require(columns.Length < 2, "工作表包含多组列定义，无法安全调整。", 409);
+        return columns.FirstOrDefault();
+    }
     static ColumnInterval[] ColumnIntervals(XElement columns)
     {
         var previous = 0;
@@ -51,7 +57,7 @@ internal static partial class ExcelDailyEdit
         var start = ReadInt(args, "start", 1, MaxColumns);
         var end = ReadInt(args, "end", start, MaxColumns);
         var size = ReadDouble(args, "size", 0.1, 255);
-        var columns = Element(sheet, "cols") ?? AddToWorksheet(sheet, "cols");
+        var columns = WorksheetColumns(sheet) ?? AddToWorksheet(sheet, "cols");
         var intervals = ColumnIntervals(columns);
         var cursor = start;
         XElement Sized(XElement? source, int from, int to)

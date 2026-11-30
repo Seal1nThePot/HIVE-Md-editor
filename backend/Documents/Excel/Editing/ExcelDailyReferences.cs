@@ -13,13 +13,13 @@ internal static partial class ExcelDailyEdit
     const string ColumnReferencePattern = @"\$?[A-Za-z]{1,3}";
     const string RowReferencePattern = @"\$?[0-9]{1,7}";
     static readonly Regex ReferencePattern = new(@"\G(?:(?<sheet>" + SheetNamePattern + @")!)?(?:" +
-        @"(?<firstCell>" + CellReferencePattern + @")(?::(?:(?<lastSheet>" + SheetNamePattern + @")!)?(?<lastCell>" + CellReferencePattern + @"))?" +
-        @"|(?<firstColumn>" + ColumnReferencePattern + @"):(?:(?<lastSheet>" + SheetNamePattern + @")!)?(?<lastColumn>" + ColumnReferencePattern + @")" +
-        @"|(?<firstRow>" + RowReferencePattern + @"):(?:(?<lastSheet>" + SheetNamePattern + @")!)?(?<lastRow>" + RowReferencePattern + @"))" +
+        @"(?<firstCell>" + CellReferencePattern + @")(?:[ \t]*:[ \t]*(?:(?<lastSheet>" + SheetNamePattern + @")!)?(?<lastCell>" + CellReferencePattern + @"))?" +
+        @"|(?<firstColumn>" + ColumnReferencePattern + @")[ \t]*:[ \t]*(?:(?<lastSheet>" + SheetNamePattern + @")!)?(?<lastColumn>" + ColumnReferencePattern + @")" +
+        @"|(?<firstRow>" + RowReferencePattern + @")[ \t]*:[ \t]*(?:(?<lastSheet>" + SheetNamePattern + @")!)?(?<lastRow>" + RowReferencePattern + @"))" +
         @"(?![\p{L}\p{N}_.\\!\[])", RegexOptions.CultureInvariant);
     static readonly Regex ThreeDimensionalPattern = new(@"\G" + SheetNamePattern + ":" + SheetNamePattern + "!",
         RegexOptions.CultureInvariant);
-    static readonly Regex QualifiedNamePattern = new(@"\G(?<sheet>" + SheetNamePattern + @")!(?<name>[\p{L}_\\][\p{L}\p{N}_.\\]*)",
+    static readonly Regex QualifiedNamePattern = new(@"\G(?<sheet>" + SheetNamePattern + @")!(?<name>[\p{L}_\\][\p{L}\p{N}_.\\]*|#REF!)",
         RegexOptions.CultureInvariant);
     static readonly Regex QualifierPattern = new(@"\G(?<sheet>" + SheetNamePattern + ")!", RegexOptions.CultureInvariant);
 
@@ -160,7 +160,7 @@ internal static partial class ExcelDailyEdit
             if (character == '[')
             {
                 var after = SkipBrackets(formula, position);
-                Require(!QualifierPattern.Match(formula, after).Success,
+                Require(after == formula.Length || formula[after] != '!' && !QualifierPattern.Match(formula, after).Success,
                     "这个公式包含外部工作簿引用，无法安全移动。", 409);
                 position = after;
                 continue;
@@ -215,10 +215,24 @@ internal static partial class ExcelDailyEdit
             return (reference with { First = first, Last = last }).ToString();
         });
 
-    static IReadOnlyList<string> Fill(XElement sheet, System.Text.Json.JsonElement args)
+    static CellRange CopyTarget(CellRange source, string requested)
+    {
+        var target = Range(requested);
+        if (target.Count == 1)
+            target = new(target.Start, new Point(target.Start.Row + source.Height - 1,
+                target.Start.Column + source.Width - 1));
+        Require(source.Height == target.Height && source.Width == target.Width &&
+            target.End.Row <= MaxRows && target.End.Column <= MaxColumns,
+            "Excel 目标超出工作表或与原范围大小不符。");
+        return target;
+    }
+
+    static IReadOnlyList<string> Fill(XElement sheet, System.Text.Json.JsonElement args, bool copy)
     {
         var source = Range(ReadString(args, "source"));
-        var target = Range(ReadString(args, "target"));
+        var requested = ReadString(args, "target");
+        var target = copy ? CopyTarget(source, requested) : Range(requested);
+        if (source == target) return [];
         var grid = new Grid(sheet);
         var special = SpecialFormulaRanges(grid);
         Require(target.Count <= MaxCellsPerOperation && source.Count <= MaxCellsPerOperation, "Excel 填充范围过大。", 413);
@@ -227,20 +241,23 @@ internal static partial class ExcelDailyEdit
         var changes = new Dictionary<Point, XElement?>();
         foreach (var destination in target.Points())
         {
-            if (source.Contains(destination) && target.Overlaps(source)) continue;
-            var origin = new Point(source.Start.Row + Modulo(destination.Row - source.Start.Row, source.Height),
-                source.Start.Column + Modulo(destination.Column - source.Start.Column, source.Width));
+            if (!copy && source.Contains(destination)) continue;
+            var origin = copy
+                ? new Point(source.Start.Row + destination.Row - target.Start.Row,
+                    source.Start.Column + destination.Column - target.Start.Column)
+                : new Point(source.Start.Row + Modulo(destination.Row - source.Start.Row, source.Height),
+                    source.Start.Column + Modulo(destination.Column - source.Start.Column, source.Width));
             var cell = grid.Get(origin);
             RequireEditableCell(cell);
             RequireEditableCell(grid.Get(destination));
-            var copy = cell is null ? null : new XElement(cell);
-            if (copy is not null && Element(copy, "f") is { } formula)
+            var newCell = cell is null ? null : new XElement(cell);
+            if (newCell is not null && Element(newCell, "f") is { } formula)
             {
                 formula.Value = MoveRelativeFormula(formula.Value, origin, destination);
-                Element(copy, "v")?.Remove();
-                copy.Attribute("t")?.Remove();
+                Element(newCell, "v")?.Remove();
+                newCell.Attribute("t")?.Remove();
             }
-            changes.Add(destination, copy);
+            changes.Add(destination, newCell);
         }
         return WriteCells(grid, changes);
     }

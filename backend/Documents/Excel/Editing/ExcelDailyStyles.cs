@@ -108,7 +108,7 @@ internal static partial class ExcelDailyEdit
 
     static int NumberFormat(XElement stylesheet, string format)
     {
-        if (format == "currency") format = "$#,##0.00";
+        if (string.Equals(format, "currency", StringComparison.OrdinalIgnoreCase)) format = "$#,##0.00";
         if (NumberFormatIds.TryGetValue(format, out var builtIn)) return builtIn;
         var table = EnsureStyleTable(stylesheet, "numFmts");
         var ns = stylesheet.Name.Namespace;

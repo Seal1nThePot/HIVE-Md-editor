@@ -32,7 +32,8 @@ internal static partial class ExcelDailyEdit
         return kind switch
         {
             "setCells" => SetCells(sheet, args),
-            "fill" => Fill(sheet, args),
+            "fill" => Fill(sheet, args, copy: false),
+            "copyCells" => Fill(sheet, args, copy: true),
             "resizeRows" => Layout(() => ResizeRows(sheet, args)),
             "resizeColumns" => Layout(() => ResizeColumns(sheet, args)),
             "freeze" => Layout(() => Freeze(sheet, args)),
@@ -192,7 +193,8 @@ internal static partial class ExcelDailyEdit
     {
         readonly XElement sheet;
         readonly XElement data;
-        readonly SortedDictionary<int, XElement> rows = [];
+        readonly SortedSet<int> rowNumbers = [];
+        readonly Dictionary<int, XElement> rows = [];
         readonly Dictionary<int, SortedDictionary<int, XElement>> cellsByRow = [];
         public Grid(XElement sheet)
         {
@@ -206,6 +208,7 @@ internal static partial class ExcelDailyEdit
                 Require(number > previousRow && number <= MaxRows, "工作表的行地址缺失或顺序异常。", 409);
                 previousRow = number;
                 rows.Add(number, row);
+                rowNumbers.Add(number);
                 var rowCells = cellsByRow[number] = [];
                 var previousColumn = 0;
                 foreach (var cell in row.Elements(ns + "c"))
@@ -218,7 +221,8 @@ internal static partial class ExcelDailyEdit
             }
         }
 
-        public IEnumerable<KeyValuePair<int, XElement>> Rows => rows;
+        public IEnumerable<KeyValuePair<int, XElement>> Rows =>
+            rowNumbers.Select(number => KeyValuePair.Create(number, rows[number]));
 
         public IEnumerable<(Point Point, XElement Cell)> Existing =>
             cellsByRow.SelectMany(row => row.Value.Select(cell => (new Point(row.Key, cell.Key), cell.Value)));
@@ -229,10 +233,12 @@ internal static partial class ExcelDailyEdit
         {
             if (rows.TryGetValue(number, out var row)) return row;
             row = new XElement(sheet.Name.Namespace + "row", new XAttribute("r", number));
-            var following = rows.FirstOrDefault(item => item.Key > number).Value;
+            var followingNumber = number == MaxRows ? 0 : rowNumbers.GetViewBetween(number + 1, MaxRows).Min;
+            var following = rows.GetValueOrDefault(followingNumber);
             if (following is null) data.Add(row);
             else following.AddBeforeSelf(row);
             rows[number] = row;
+            rowNumbers.Add(number);
             cellsByRow[number] = [];
             return row;
         }

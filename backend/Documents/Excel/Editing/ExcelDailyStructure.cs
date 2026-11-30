@@ -204,7 +204,7 @@ internal static partial class ExcelDailyEdit
         }
         else
         {
-            if (Element(sheet, "cols") is { } columns)
+            if (WorksheetColumns(sheet) is { } columns)
             {
                 foreach (var (start, end, column) in ColumnIntervals(columns))
                 {

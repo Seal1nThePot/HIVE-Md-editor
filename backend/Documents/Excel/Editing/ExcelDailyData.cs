@@ -41,7 +41,8 @@ internal static partial class ExcelDailyEdit
 
     static Scalar ReadKey(XElement? cell, IReadOnlyList<string>? sharedStrings)
     {
-        Require(cell is null || Element(cell, "f") is null,
+        Require(cell is null || Element(cell, "f") is null &&
+            cell.Attribute("cm") is null && cell.Attribute("vm") is null,
             "排序和筛选暂时只支持直接输入的数据列。公式结果可能还未重算。", 409);
         return ReadScalar(cell, sharedStrings);
     }
@@ -166,8 +167,13 @@ internal static partial class ExcelDailyEdit
 
     static bool IsHidden(XElement row) => row.Attribute("hidden")?.Value is "1" or "true";
 
-    static bool Passes(Grid grid, int row, IEnumerable<FilterSelection> filters, IReadOnlyList<string>? sharedStrings) =>
-        filters.All(filter => filter.Values.Contains(ReadKey(grid.Get(new(row, filter.Column)), sharedStrings).Text));
+    static bool Passes(Grid grid, int row, IEnumerable<FilterSelection> filters, IReadOnlyList<string>? sharedStrings)
+    {
+        var visible = true;
+        foreach (var filter in filters)
+            visible &= filter.Values.Contains(ReadKey(grid.Get(new(row, filter.Column)), sharedStrings).Text);
+        return visible;
+    }
 
     static void Filter(XElement sheet, JsonElement args, IReadOnlyList<string>? sharedStrings)
     {
@@ -215,8 +221,16 @@ internal static partial class ExcelDailyEdit
 
         var rules = oldRules.Where(filter => filter.Column != column).Append(new FilterSelection(column, values))
             .OrderBy(filter => filter.Column).ToArray();
-        var hide = Enumerable.Range(range.Start.Row + 1, range.Height - 1)
-            .Where(row => !Passes(grid, row, rules, sharedStrings)).ToArray();
+        var firstDataRow = range.Start.Row + 1;
+        var dataRows = Enumerable.Range(firstDataRow, range.Height - 1);
+        var special = SpecialFormulaRanges(grid);
+        foreach (var rule in rules)
+        {
+            var keyRange = new CellRange(new(firstDataRow, rule.Column), new(range.End.Row, rule.Column));
+            Require(!special.Any(keyRange.Overlaps), "筛选列包含数组公式或共享公式的结果。", 409);
+            foreach (var row in dataRows) _ = ReadKey(grid.Get(new(row, rule.Column)), sharedStrings);
+        }
+        var hide = dataRows.Where(row => !Passes(grid, row, rules, sharedStrings)).ToArray();
         UnhideFilteredRows(grid);
         AllowEditingMetadata(sheet);
         autoFilter ??= AddToWorksheet(sheet, "autoFilter");
