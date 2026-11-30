@@ -56,6 +56,8 @@ sealed class OpenXmlPackage : IDisposable
 
     public XElement? Xml(string path) => Document(path, preserveMarkup: false)?.Root;
 
+    public bool HasPart(string path) => parts.ContainsKey(path);
+
     XDocument? Document(string path, bool preserveMarkup)
     {
         if (!parts.TryGetValue(path, out var entry)) return null;
@@ -109,13 +111,13 @@ sealed class OpenXmlPackage : IDisposable
         return relations[part] = map;
     }
 
-    static string RelationPath(string part)
+    internal static string RelationPath(string part)
     {
         var split = part.LastIndexOf('/') + 1;
         return part[..split] + "_rels/" + part[split..] + ".rels";
     }
 
-    static string? ResolveTarget(string source, XElement? relation)
+    internal static string? ResolveTarget(string source, XElement? relation)
     {
         if (relation?.Attribute("TargetMode")?.Value == "External" || relation?.Attribute("Target") is not { } attribute)
             return null;

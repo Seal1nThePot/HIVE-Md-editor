@@ -6,14 +6,18 @@ using static Hive.J;
 
 namespace Hive.Documents.Excel;
 
-sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IEnumerable<string> Warnings, ExcelFormulaSummary? FormulaCalculation);
+sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IEnumerable<string> Warnings, ExcelFormulaSummary? FormulaCalculation,
+    bool Editable, bool StructureEditable);
 sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
-    Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns);
+    Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns,
+    string Id, bool Editable, ExcelFreeze? Freeze);
+sealed record ExcelFreeze(int Rows, int Columns);
 sealed record ExcelCell(int Row, int Column, string Text, string? Formula, string? Cache, bool Numeric, CellStyle? Style,
-    string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason);
+    string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason, bool Editable, ExcelRawCell? Raw);
+sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
-sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, string? Align, bool Wrap);
+sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap);
 
 sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
@@ -76,13 +80,17 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             if (isActive) active = sheets.Count;
             var name = sheet.Attr("name");
             if (name != null) Require(sheetNames.Add(name), "Excel 工作簿含有重复的工作表名称。", 422);
-            sheets.Add(ReadSheet(name ?? "工作表", xml, editAllowed && name is { Length: > 0 and <= 31 }));
+            var sheetId = sheet.Attr("sheetId");
+            var stable = uint.TryParse(sheetId, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
+            sheets.Add(ReadSheet(name ?? "工作表", xml, stable ? number.ToString(CultureInfo.InvariantCulture) : $"preview-{index}",
+                editAllowed && name is { Length: > 0 and <= 31 }, stable));
         }
         Require(sheets.Count > 0, "Excel 工作簿没有可预览的工作表。", 422);
         var (recalculated, skipped) = calculation?.Counts ?? (0, 0);
         var summary = calculation?.Limited == true || recalculated != 0 || skipped != 0
             ? new ExcelFormulaSummary(recalculated, skipped, calculation?.Limited == true) : null;
-        return new("cell", sheets, active, package.Warnings, summary);
+        var structureEditable = editAllowed && workbook.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true");
+        return new("cell", sheets, active, package.Warnings, summary, sheets.Any(sheet => sheet.Editable) || structureEditable, structureEditable);
     }
 
     XElement? ReadRelated(string type)
@@ -109,10 +117,11 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             var alignment = format.Child("alignment") ?? basis.Child("alignment");
             var style = new CellStyle(fill.Attr("patternType") == "solid" ? XmlValues.Hex(fill.Child("fgColor").Attr("rgb")) : null,
                 XmlValues.Hex(font.Child("color").Attr("rgb")), font.Child("b")?.Enabled() == true, font.Child("i")?.Enabled() == true,
+                font.Child("u") is { } underline && underline.Attr("val") != "none" && underline.Enabled(),
                 alignment.Attr("horizontal") switch { "left" => "left", "center" => "center", "right" => "right", _ => null },
                 alignment.Attr("wrapText") is "1" or "true");
             styles.Add((FormatAttribute(format, basis, "numFmtId", "applyNumberFormat"),
-                style == new CellStyle(null, null, false, false, null, false) ? null : style));
+                style == new CellStyle(null, null, false, false, false, null, false) ? null : style));
         }
     }
 
@@ -121,7 +130,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
     static int FormatAttribute(XElement format, XElement? basis, string attribute, string apply) =>
         (format.Attr(apply) is "0" or "false" ? basis.Attr(attribute) : format.Attr(attribute) ?? basis.Attr(attribute)).Integer();
 
-    ExcelSheet ReadSheet(string name, XElement sheet, bool editAllowed)
+    ExcelSheet ReadSheet(string name, XElement sheet, string id, bool editAllowed, bool stable)
     {
         var cells = new List<ExcelCell>();
         var merges = new List<ExcelMerge>();
@@ -208,6 +217,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             package.Warnings.Add("图表与条件格式暂未显示。");
         if (formulas != null)
         {
+            var anchors = merges.Select(merge => (merge.Row, merge.Column)).ToHashSet();
             foreach (var formula in sheet.Child("sheetData").Children("row").SelectMany(row => row.Children("c")).Select(cell => cell.Child("f")))
                 MarkFormulaRange(formulas, formula.Attr("ref"));
             for (var r = 1; r <= MaxRows; r++)
@@ -216,11 +226,17 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             for (var i = 0; i < cells.Count; i++)
             {
                 var cell = cells[i];
-                if (cell.EditType != null && (merged.Contains((cell.Row, cell.Column)) || formulas[cell.Row, cell.Column] > 0))
-                    cells[i] = cell with { EditType = null, EditValue = null };
+                var insideMerge = merged.Contains((cell.Row, cell.Column));
+                var spill = formulas[cell.Row, cell.Column] > 0;
+                var mergeFollower = insideMerge && !anchors.Contains((cell.Row, cell.Column));
+                if (spill || insideMerge)
+                    cells[i] = cell with { EditType = null, EditValue = null, Editable = cell.Editable && !spill && !mergeFollower };
             }
         }
-        return new(name, rowCount, columnCount, cells, merges, widths, heights, hiddenRows, hiddenColumns.Order().ToList());
+        var pane = sheet.Child("sheetViews").Child("sheetView").Child("pane");
+        var freeze = pane.Attr("state") is "frozen" or "frozenSplit"
+            ? new ExcelFreeze(pane.Attr("ySplit").Integer(), pane.Attr("xSplit").Integer()) : null;
+        return new(name, rowCount, columnCount, cells, merges, widths, heights, hiddenRows, hiddenColumns.Order().ToList(), id, editAllowed && stable, freeze);
     }
 
     static void MarkFormulaRange(int[,] ranges, string? reference)
@@ -256,14 +272,34 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
         var shared = type == "s" ? value.Integer(-1) : -1;
         var editType = editable ? ExcelLocalEdit.InputType(cell, shared >= 0 && shared < plainStrings.Length && plainStrings[shared]) : null;
         var (status, reason) = formula == null ? (null, null) : calculation?.Status(sheet, row, column) ?? (null, null);
-        if (formula != null && status == null &&
-            (ExcelFormulaEdit.UnsupportedKind(cell, formula) ?? (manualCalculation ? FormulaSkipReason.ManualCalculation : null)) is { } unsupported)
+        if (formula != null && status == null)
         {
-            status = "unverified";
-            reason = ExcelFormulaEdit.Reason(unsupported);
+            var unsupported = ExcelFormulaEdit.UnsupportedKind(cell, formula);
+            if (unsupported == null && manualCalculation) unsupported = FormulaSkipReason.ManualCalculation;
+            if (unsupported == null) FormulaParser.Parse(expression!, out unsupported);
+            if (unsupported is { } unresolved)
+            {
+                status = "unverified";
+                reason = ExcelFormulaEdit.Reason(unresolved);
+            }
         }
+        var raw = formula != null ? new ExcelRawCell("formula", "=" + expression) : type switch
+        {
+            "inlineStr" or "s" or "str" => new("text", text),
+            "b" when value is "0" or "1" => new("boolean", text),
+            "e" when value != null => new("error", value),
+            null or "n" when value.Number() != null => new("number", value!),
+            null or "n" when string.IsNullOrEmpty(value) => new("blank", ""),
+            _ => null,
+        };
+        var writable = editable && raw != null && cell.Attr("r") != null &&
+            cell.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XNamespace.None &&
+                attribute.Name.LocalName is "r" or "t" or "s") &&
+            cell.Elements().All(element => element.Name.Namespace == cell.Name.Namespace && element.Name.LocalName is "v" or "is" or "f") &&
+            (formula == null || !formula.HasAttributes && ExcelFormulaEdit.UnsupportedKind(cell, formula) == null) &&
+            (type != "inlineStr" || ExcelLocalEdit.SimpleText(cell.Child("is")) != null);
         return new(row, column, text, expression, cache, numeric, style, editType, editType == "number" ? value : editType == "text" ? text : null,
-            status, reason);
+            status, reason, writable, raw);
     }
 
     internal static string RichText(XElement? node) =>

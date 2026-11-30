@@ -58,6 +58,7 @@ sealed class OfficePreview(string scratch) : IDisposable
         public int Revision { get; set; }
         public OfficeEditRequest? LastEdit { get; set; }
         public ExcelFormulaEdit? LastCalculation { get; set; }
+        public ExcelWorkingHistory? Excel { get; set; }
     }
 
     public async Task<JsonNode> Open(string path, CancellationToken cancellation)
@@ -84,12 +85,13 @@ sealed class OfficePreview(string scratch) : IDisposable
             var content = Read(package, type, !package.Signed && CanEditPath(path));
             var data = Serialize(content, ContentLimit);
             var targets = EditableTargets.From(content);
-            var baseline = targets.Any ? await package.HashAsync(cancellation) : null;
+            var editable = targets.Any || content is ExcelDocument { Editable: true };
+            var baseline = editable ? await package.HashAsync(cancellation) : null;
             var id = RandomNumberGenerator.GetHexString(48, lowercase: true);
             cancellation.ThrowIfCancellationRequested();
-            lock (sessions) sessions.Add(id, new(targets.Any ? path : null, type, baseline, targets, data));
+            lock (sessions) sessions.Add(id, new(editable ? path : null, type, baseline, targets, data));
             return N(new { sessionId = id, name = Path.GetFileName(path), kind = extension == ".docx" ? "word" : "cell",
-                format = extension[1..], preview = true, editable = targets.Any, revision = 0, dirty = false });
+                format = extension[1..], preview = true, editable, revision = 0, dirty = false });
         }
         catch (Exception error) when (error is InvalidDataException or XmlException or EndOfStreamException)
         {
@@ -150,6 +152,7 @@ sealed class OfficePreview(string scratch) : IDisposable
             if (!sessions.TryGetValue(id, out var current) || current.Data != null || current.Target == null) throw NoSession();
             session = current;
         }
+        Require(session.Excel == null, "请通过 Excel 工作区保存当前修改。", 409);
         var target = session.Target!;
         var replay = edit == session.LastEdit;
         if (!replay && edit.Revision != session.Revision)
@@ -219,6 +222,148 @@ sealed class OfficePreview(string scratch) : IDisposable
         finally { RemoveFile(candidate); }
     }
 
+    string WorkingPath()
+    {
+        Directory.CreateDirectory(staging);
+        CheckCanonical(staging);
+        return Path.Combine(staging, RandomNumberGenerator.GetHexString(24, lowercase: true) + ".xlsx");
+    }
+
+    async Task<ExcelWorkingHistory> ExcelHistory(Session session, CancellationToken cancel)
+    {
+        if (session.Excel != null) return session.Excel;
+        var original = WorkingPath();
+        try
+        {
+            if (!File.Exists(session.Target) || await Snapshot(session.Target!, original, cancel) != session.Baseline) throw LocalEditConflict();
+            return session.Excel = new(new(original, session.Baseline!, new FileInfo(original).Length, session.LastCalculation));
+        }
+        catch
+        {
+            RemoveFile(original);
+            throw;
+        }
+    }
+
+    byte[] ExcelResponse(ExcelWorkingCopy copy, int generation, int revision, bool dirty, bool canUndo, bool canRedo,
+        IReadOnlyList<string>? matches = null)
+    {
+        using var package = new OpenXmlPackage(copy.Path, ExcelContentType);
+        var content = new ExcelPreview(package, offerEdits: true, copy.Calculation).Read();
+        return Serialize(new { content, generation, revision, dirty, canUndo, canRedo, matches }, ContentLimit + 128 * 1024);
+    }
+
+    async Task<byte[]> EditExcel(string id, ExcelDailyRequest action, CancellationToken cancel)
+    {
+        Session session;
+        lock (sessions)
+        {
+            if (!sessions.TryGetValue(id, out var found) || found.Target == null || found.Data != null) throw NoSession();
+            session = found;
+        }
+        Require(session.ContentType == ExcelContentType, "此 Office 会话不是 Excel 工作簿。", 409);
+        var target = session.Target!;
+        string? candidate = null;
+        try
+        {
+            if (session.Excel?.Replay(action) is { } replay)
+            {
+                if (action.Kind == "save" && (!File.Exists(target) || await HashDocument(target, cancel) != session.Baseline)) throw LocalEditConflict();
+                return replay;
+            }
+            Require(action.Generation == (session.Excel?.Generation ?? 0), "Excel 工作簿编辑状态已更新，请重试操作。", 409);
+            var state = await ExcelHistory(session, cancel);
+            var generation = action.Kind == "find" ? state.Generation : checked(state.Generation + 1);
+            var revision = session.Revision;
+            var current = state.Current;
+            var canUndo = state.Previous != null;
+            var canRedo = state.Next != null;
+            var dirty = current.Hash != session.Baseline;
+            byte[] response;
+
+            switch (action.Kind)
+            {
+                case "find":
+                    Require(action.SheetId != null, "请选择要查找的工作表。");
+                    using (var package = new OpenXmlPackage(current.Path, ExcelContentType))
+                    {
+                        var matches = new ExcelDailyWorkbook(package).Find(action.SheetId, action.Args).Take(5000).ToArray();
+                        response = ExcelResponse(current, generation, revision, dirty, canUndo, canRedo, matches);
+                    }
+                    break;
+                case "undo":
+                case "redo":
+                    var undo = action.Kind == "undo";
+                    var selected = undo ? state.Previous : state.Next;
+                    Require(selected != null, undo ? "没有可撤销的 Excel 操作。" : "没有可重做的 Excel 操作。", 409);
+                    response = ExcelResponse(selected, generation, revision, selected.Hash != session.Baseline,
+                        !undo || state.HasEarlier, undo || state.HasLater);
+                    state.Move(undo ? -1 : 1);
+                    break;
+                case "discard":
+                    response = ExcelResponse(state.Saved, generation, revision, false, false, false);
+                    state.Discard();
+                    break;
+                case "save":
+                    if (!File.Exists(target)) throw LocalEditConflict();
+                    Require(CanEditPath(target), "Excel 原文件暂不可写，请检查文件的属性和位置。", 409);
+                    Require(await HashDocument(current.Path, cancel) == current.Hash, "Excel 工作副本已变化。", 409);
+                    if (dirty) revision = checked(revision + 1);
+                    response = ExcelResponse(current, generation, revision, false, canUndo, canRedo);
+                    if (dirty) await Publish(current.Path, target, session.Baseline, backups, cancel);
+                    else if (await HashDocument(target, cancel) != session.Baseline) throw LocalEditConflict();
+                    session.Baseline = current.Hash;
+                    session.Revision = revision;
+                    state.Save();
+                    break;
+                default:
+                    candidate = WorkingPath();
+                    Require(await Snapshot(current.Path, candidate, cancel) == current.Hash, "Excel 工作副本已变化。", 409);
+                    ExcelDailyMutation edit;
+                    using (var package = new OpenXmlPackage(candidate, ExcelContentType))
+                        edit = new ExcelDailyWorkbook(package).Apply(action.Kind, action.SheetId, action.Args);
+                    if (edit.Parts.Length == 0)
+                    {
+                        response = ExcelResponse(current, generation, revision, dirty, canUndo, canRedo);
+                        break;
+                    }
+                    OfficePartEdit.Write(candidate, edit.Parts);
+                    ExcelWorkingCopy copy;
+                    using (var package = new OpenXmlPackage(candidate, ExcelContentType))
+                    {
+                        edit.Calculation?.Validate(package);
+                        foreach (var part in edit.Parts)
+                        {
+                            if (part.Document == null) Require(!package.HasPart(part.Path), "无法验证 Excel 部件删除。", 422);
+                            else
+                            {
+                                var reread = package.DocumentForEdit(part.Path, part.Document.Root!.Name.LocalName);
+                                var expected = System.Xml.Linq.XDocument.Parse(
+                                    part.Document.ToString(System.Xml.Linq.SaveOptions.DisableFormatting), System.Xml.Linq.LoadOptions.PreserveWhitespace);
+                                Require(System.Xml.Linq.XNode.DeepEquals(reread.Root, expected.Root), "无法验证 Excel 文件修改。", 422);
+                            }
+                        }
+                        copy = new(candidate, await package.HashAsync(cancel), new FileInfo(candidate).Length, edit.Calculation ?? current.Calculation);
+                    }
+                    response = ExcelResponse(copy, generation, revision, copy.Hash != session.Baseline, true, false);
+                    state.Push(copy);
+                    candidate = null;
+                    break;
+            }
+            state.Remember(action, response, generation);
+            return response;
+        }
+        catch (Exception error) when (error is InvalidDataException or XmlException or EndOfStreamException)
+        {
+            throw new ApiException("Excel 修改无法验证，已保留修改前的版本。", 422);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or ApiException { Code: "OFFICE_DISK_CONFLICT" })
+        { throw LocalEditConflict(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { throw new ApiException("Excel 文件暂不可操作。请检查文件权限或关闭占用文件的软件后重试。", 409); }
+        finally { if (candidate != null) RemoveFile(candidate); }
+    }
+
     static bool SavedValueMatches(object content, OfficeEditRequest edit)
     {
         if (content is WordDocument word)
@@ -245,7 +390,15 @@ sealed class OfficePreview(string scratch) : IDisposable
             (origin.Length == 0 || origin == $"{request.Scheme}://{request.Host.Value}"), "不能跨来源访问 Office 预览。", 403);
         Require(HttpMethods.IsGet(request.Method) || HttpMethods.IsDelete(request.Method) || HttpMethods.IsPost(request.Method),
             "不支持这个预览请求。", 405);
+        const string excelSuffix = "/excel";
+        var excel = route.EndsWith(excelSuffix, StringComparison.Ordinal);
+        Require(!excel || HttpMethods.IsPost(request.Method), "Excel 操作需要 POST 请求。", 405);
         var id = route[Prefix.Length..];
+        if (excel)
+        {
+            Require(id.Length == 48 + excelSuffix.Length, "预览会话无效。", 404);
+            id = id[..^excelSuffix.Length];
+        }
         Require(id.Length == 48 && id.All(Uri.IsHexDigit), "预览会话无效。", 404);
 
         byte[] data;
@@ -255,19 +408,27 @@ sealed class OfficePreview(string scratch) : IDisposable
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
             var cancel = linked.Token;
             var deletion = HttpMethods.IsDelete(request.Method);
-            OfficeEditRequest? edit;
-            try { edit = deletion ? null : OfficeEditRequest.Read(await readJson(context, 256 * 1024)); }
+            OfficeEditRequest? edit = null;
+            ExcelDailyRequest? excelEdit = null;
+            try
+            {
+                if (excel) excelEdit = ExcelDailyRequest.Read(await readJson(context, 4 * 1024 * 1024));
+                else if (!deletion) edit = OfficeEditRequest.Read(await readJson(context, 256 * 1024));
+            }
             catch (InvalidOperationException) { throw new ApiException("Office 编辑参数中的 Unicode 文本无效。"); }
             await gate.WaitAsync(cancel);
             try
             {
                 if (deletion)
                 {
-                    lock (sessions) sessions.Remove(id);
+                    lock (sessions)
+                    {
+                        if (sessions.Remove(id, out var closed)) closed.Excel?.Dispose();
+                    }
                     context.Response.StatusCode = 204;
                     return true;
                 }
-                data = await Save(id, edit!, cancel);
+                data = excelEdit != null ? await EditExcel(id, excelEdit, cancel) : await Save(id, edit!, cancel);
             }
             finally { gate.Release(); }
         }

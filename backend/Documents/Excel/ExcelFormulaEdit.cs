@@ -47,7 +47,10 @@ sealed class ExcelFormulaEdit
     };
 
     public static ExcelFormulaEdit Recalculate(OpenXmlPackage package, XElement workbook, FormulaCellAddress changed,
-        Dictionary<string, XDocument> changes)
+        Dictionary<string, XDocument> changes) => Recalculate(package, workbook, [changed], changes);
+
+    public static ExcelFormulaEdit Recalculate(OpenXmlPackage package, XElement workbook, IReadOnlyCollection<FormulaCellAddress> changed,
+        Dictionary<string, XDocument> changes, bool full = false)
     {
         var result = new ExcelFormulaEdit();
         var declarations = workbook.Child("sheets").Children("sheet").Take(MaxWorksheets + 1).ToArray();
@@ -101,7 +104,8 @@ sealed class ExcelFormulaEdit
         var settings = workbook.Child("calcPr");
         var manual = settings.Attr("calcMode") is "manual";
         var fullPrecision = settings.Attr("fullPrecision") is not ("0" or "false");
-        var recalculation = ExcelFormulaEngine.Recalculate(new(sheets), changed, manual);
+        var seeds = full ? sheets.SelectMany(sheet => sheet.Value.Formulas.Keys.Select(cell => new FormulaCellAddress(sheet.Key, cell.Row, cell.Column))).ToArray() : changed;
+        var recalculation = ExcelFormulaEngine.Recalculate(new(sheets), seeds, manual);
         if (recalculation.WorkbookSkipReason != null)
         {
             result.limited = true;

@@ -27,7 +27,7 @@ sealed record OfficeEditRequest(int Revision, int? Paragraph, string? Sheet, str
     }
 }
 
-sealed record OfficePartEdit(string Path, XDocument Document)
+sealed record OfficePartEdit(string Path, XDocument? Document, bool Create = false)
 {
     public static void ReplaceText(XElement element, string value)
     {
@@ -43,13 +43,15 @@ sealed record OfficePartEdit(string Path, XDocument Document)
             foreach (var change in changes)
             {
                 var prior = archive.GetEntry(change.Path);
-                Require(prior != null, "要修改的 Office 部件不存在。", 422);
-                var timestamp = prior.LastWriteTime;
-                var attributes = prior.ExternalAttributes;
-                prior.Delete();
+                Require(change.Create ? prior == null && change.Document != null : prior != null,
+                    "Office 部件的写入目标无效。", 422);
+                var timestamp = prior?.LastWriteTime;
+                var attributes = prior?.ExternalAttributes;
+                prior?.Delete();
+                if (change.Document == null) continue;
                 var replacement = archive.CreateEntry(change.Path, CompressionLevel.Optimal);
-                replacement.LastWriteTime = timestamp;
-                replacement.ExternalAttributes = attributes;
+                if (timestamp is { } savedTime) replacement.LastWriteTime = savedTime;
+                if (attributes is { } savedAttributes) replacement.ExternalAttributes = savedAttributes;
                 using var stream = replacement.Open();
                 using var writer = XmlWriter.Create(stream, new XmlWriterSettings { NewLineHandling = NewLineHandling.Entitize });
                 change.Document.Save(writer);
