@@ -120,3 +120,6 @@
   color: var(--office-preview-missing-cache);
   font-style: italic;
 }
+
+.excel-daily-actions > button[aria-pressed=true] { border-color: var(--hive-accent, #4369ee); }
+.excel-daily-composer[data-editing] { overflow: auto; }

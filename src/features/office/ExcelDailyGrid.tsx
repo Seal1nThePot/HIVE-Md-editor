@@ -1,6 +1,6 @@
 import { memo, useMemo, type CSSProperties, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { formulaTooltip } from './ExcelPreview';
-import type { ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
+import type { ExcelAxis, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, visibleTracks, type ExcelPosition, type ExcelRange } from './excelSelection';
 
 export const EXCEL_PREVIEW_ROWS = 300;
@@ -71,7 +71,7 @@ type GridRow = {
 const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id }: GridRow) {
   const top = model.frozenRows.get(row);
   return <tr role="row" aria-rowindex={row} style={{ height: sheet.heights[row] ?? 23 }}>
-    <th scope="row" role="rowheader" style={top !== undefined ? { top, zIndex: 5 } : undefined}>{row}</th>
+    <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row} title="双击自动调整行高" style={top !== undefined ? { top, zIndex: 5 } : undefined}>{row}</th>
     {model.columns.map(column => {
       const cellKey = key(row, column);
       const merge = model.merged.get(cellKey);
@@ -128,7 +128,7 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
       <colgroup><col style={{ width: ROW_HEADER }}/>{model.columns.map(column =>
         <col key={column} style={{ width: sheet.widths[column] ?? 84 }}/>)}</colgroup>
       <thead><tr role="row"><th className="excel-preview-corner" aria-label="行列标题"/>{model.columns.map(column =>
-        <th key={column} scope="col" role="columnheader" style={model.frozenColumns.has(column)
+        <th key={column} scope="col" role="columnheader" data-excel-axis="column" data-excel-index={column} title="双击自动调整列宽" style={model.frozenColumns.has(column)
           ? { left: model.frozenColumns.get(column), zIndex: 6 } : undefined}>{excelColumnName(column)}</th>)}</tr></thead>
       <tbody>{model.rows.map(row => <ExcelGridRow key={row} id={id} row={row} model={model} sheet={sheet}
         selection={row >= selection.top && row <= selection.bottom ? selection : undefined}
@@ -143,4 +143,10 @@ export function gridPointerPosition(event: PointerEvent<HTMLDivElement>, fromPoi
   const element = fromPoint ? event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY) : event.target as HTMLElement;
   const cell = element?.closest<HTMLTableCellElement>('td[data-row][data-column]');
   return cell && event.currentTarget.contains(cell) ? { row: Number(cell.dataset.row), column: Number(cell.dataset.column) } : null;
+}
+
+export function gridHeaderPosition(element: Element | null) {
+  const header = element?.closest<HTMLElement>('th[data-excel-axis][data-excel-index]');
+  if (!header) return null;
+  return { axis: header.dataset.excelAxis as ExcelAxis, index: Number(header.dataset.excelIndex), element: header };
 }

@@ -17,7 +17,10 @@ export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {
 };
 export type ExcelDailyDocument = Omit<ExcelDocument, 'sheets'> & { sheets: ExcelDailySheet[]; editable?: boolean; structureEditable?: boolean };
 
-export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'resizeRows' | 'resizeColumns' | 'freeze' |
+export type ExcelAxis = 'row' | 'column';
+export type ExcelAutoFit = { axis: ExcelAxis; sizes: { index: number; size: number }[] };
+
+export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'freeze' |
   'merge' | 'split' | 'sort' | 'filter' | 'find' | 'replace' | 'insertRows' | 'deleteRows' | 'insertColumns' |
   'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
 

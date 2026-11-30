@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { fitTracks } from './excelAutoFit';
 import { ExcelDailyCommands } from './ExcelDailyCommands';
-import { ExcelDailyGrid, EXCEL_PREVIEW_COLUMNS, EXCEL_PREVIEW_ROWS, gridCell, gridMerge, gridPointerPosition, makeExcelGrid } from './ExcelDailyGrid';
+import { ExcelDailyGrid, EXCEL_PREVIEW_COLUMNS, EXCEL_PREVIEW_ROWS, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid } from './ExcelDailyGrid';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
 import { excelAddress, excelRangeAddress, moveExcelPosition, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
   selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
-import type { ExcelActionKind, ExcelChange, ExcelDailyDocument, ExcelEditorModel } from './excelDailyTypes';
+import type { ExcelActionKind, ExcelAxis, ExcelChange, ExcelDailyDocument, ExcelEditorModel } from './excelDailyTypes';
 import './excel-daily.css';
 
 type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
@@ -98,7 +99,13 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (composing.current || editor.busy) return false;
     if (current.value !== current.original) {
       const changes = [{ address: excelAddress(current.cell), ...excelScalar(current.value) }];
-      if (!await editor.action('setCells', sheet.id, { cells: changes })) return false;
+      const change = changes[0];
+      const multiline = change.type === 'text' && change.value.includes('\n');
+      const fitted = multiline && scroll.current ? fitTracks(scroll.current, sheet, model, 'row', [current.cell.row],
+        { texts: new Map([[change.address, change.value]]), growOnly: true }) : undefined;
+      if (!await editor.action('setCells', sheet.id, {
+        cells: changes, wrapText: multiline ? true : undefined, autoFit: fitted?.sizes.length ? fitted : undefined,
+      })) return false;
     }
     updateDraft(null);
     return true;
@@ -125,7 +132,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     target.style.left = (bounds.left - frame.left + viewport.scrollLeft) + 'px';
     target.style.top = (bounds.top - frame.top + viewport.scrollTop) + 'px';
     target.style.width = Math.max(1, bounds.width) + 'px';
-    target.style.height = Math.max(1, bounds.height) + 'px';
+    const lines = draftRef.current?.source === 'grid' ? draftRef.current.value.split(/\r\n|\r|\n/).length : 1;
+    const css = viewport.ownerDocument.defaultView?.getComputedStyle(target);
+    const lineHeight = Number.parseFloat(css?.lineHeight ?? '') || 18;
+    target.style.height = Math.max(1, bounds.height, Math.min(126, lines * lineHeight + 5)) + 'px';
   }
 
   useLayoutEffect(() => {
@@ -133,7 +143,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     preventReveal.current = false;
     placeComposer();
   }, [gridId, sheet.id, selection.focus.row, selection.focus.column, active.row, active.column, draft?.source,
-    draft?.cell.row, draft?.cell.column, model]);
+    draft?.cell.row, draft?.cell.column, draft?.value.split(/\r\n|\r|\n/).length, model]);
 
   function setSelection(next: ExcelSelection, expand?: ExcelRange) {
     setViews(previous => {
@@ -215,7 +225,35 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (gesture.capture.hasPointerCapture(event.pointerId)) gesture.capture.releasePointerCapture(event.pointerId);
   }
 
+  async function autoFit(axis: ExcelAxis, indices?: number[]) {
+    if (!sheetWritable || editor.busy || composing.current || !await commitDraft() || !scroll.current) return false;
+    const tracks = axis === 'row' ? model.rows : model.columns;
+    const selected = indices ?? tracks.filter(index => axis === 'row' ? index >= range.top && index <= range.bottom
+      : index >= range.left && index <= range.right);
+    const dimensions = fitTracks(scroll.current, sheet, model, axis, selected);
+    if (!dimensions.sizes.length) return false;
+    const result = await editor.action('autoFit', sheet.id, dimensions);
+    if (result) focusGrid();
+    return !!result;
+  }
+
+  async function toggleWrap() {
+    if (!sheetWritable || editor.busy || composing.current || !await commitDraft()) return;
+    const wrapText = !currentCell?.style?.wrap;
+    const rows = model.rows.filter(index => index >= range.top && index <= range.bottom);
+    const dimensions = wrapText && scroll.current ? fitTracks(scroll.current, sheet, model, 'row', rows,
+      { wrapRange: range, growOnly: true }) : undefined;
+    if (await editor.action('format', sheet.id, {
+      range: rangeLabel, wrapText, autoFit: dimensions?.sizes.length ? dimensions : undefined,
+    })) focusGrid();
+  }
+
   function doubleClick(target: HTMLElement) {
+    const header = gridHeaderPosition(target);
+    if (header) {
+      void autoFit(header.axis, [header.index]);
+      return;
+    }
     const cell = target.closest<HTMLElement>('td[data-row][data-column]');
     if (!cell) return;
     const position = { row: Number(cell.dataset.row), column: Number(cell.dataset.column) };
@@ -414,8 +452,22 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return editor.action(kind, target, args);
   }
 
-  function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>, source: Draft['source']) {
     if (isComposingKey(event) || composing.current || editor.busy) return;
+    if (event.key === 'Enter' && event.altKey && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      const node = event.currentTarget;
+      const current = draftRef.current;
+      const value = current?.value ?? node.value;
+      const start = node.selectionStart ?? value.length;
+      const end = node.selectionEnd ?? start;
+      const next = value.slice(0, start) + '\n' + value.slice(end);
+      if (current) updateDraft({ ...current, value: next });
+      else if (!beginDraft(active, source, next)) return;
+      requestAnimationFrame(() => node.setSelectionRange(start + 1, start + 1));
+      return;
+    }
     if (draftRef.current) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -476,7 +528,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       composing.current = false;
       onInput(event.currentTarget.value, source);
     },
-    onKeyDown: onEditorKey,
+    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => onEditorKey(event, source),
   });
 
   async function switchSheet(next: string) {
@@ -503,10 +555,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         onClick={() => void menuPaste()}>粘贴</button>
       {clip?.localOnly && <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void pasteSelection(clip)}>粘贴内部选区</button>}
       <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void clearSelection()}>清除内容</button>
+      <button type="button" aria-pressed={!!currentCell?.style?.wrap} title="为选区切换自动换行"
+        disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void toggleWrap()}>自动换行</button>
       <ExcelDailyCommands key={sheet.id} sheet={sheet} sheets={document.sheets} range={range} merge={gridMerge(model, active)}
         cell={currentCell} structureEditable={document.structureEditable === true}
         disabled={editor.busy || composing.current} execute={command} startFormula={startFormula}
-        locate={applyAddress} notice={setNotice} selectSheet={setSheetId}/>
+        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit}/>
       {confirmDiscard ? <span className="excel-daily-confirm">
         <button type="button" disabled={editor.busy} onClick={() => void command('discard')}>确认放弃未保存修改</button>
         <button type="button" onClick={() => setConfirmDiscard(false)}>取消</button>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { ExcelActionKind, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
+import type { ExcelActionKind, ExcelAxis, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
 import { excelColumnName, excelRangeAddress, parseExcelAddress, rangeCellCount, type ExcelRange } from './excelSelection';
 
 type Menu = 'formula' | 'format' | 'dimension' | 'data' | 'sheet';
@@ -16,6 +16,7 @@ type Commands = {
   locate: (address: string) => boolean;
   notice: (message: string) => void;
   selectSheet: (sheetId: string) => void;
+  autoFit: (axis: ExcelAxis) => Promise<boolean>;
 };
 
 const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '数据', sheet: '工作表' };
@@ -28,7 +29,7 @@ const formData = (event: FormEvent<HTMLFormElement>) => new FormData(event.curre
 const buttonValue = (event: FormEvent<HTMLFormElement>) => ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
 
 export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structureEditable, disabled,
-  execute, startFormula, locate, notice, selectSheet }: Commands) {
+  execute, startFormula, locate, notice, selectSheet, autoFit }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [matches, setMatches] = useState<string[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
@@ -174,6 +175,10 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
       </div>
     </>)}
     {panel('dimension', <>
+      <div className="excel-daily-command-row">
+        <button type="button" disabled={readOnly} onClick={() => void autoFit('row').then(ok => { if (ok) setOpen(null); })}>自动行高</button>
+        <button type="button" disabled={readOnly} onClick={() => void autoFit('column').then(ok => { if (ok) setOpen(null); })}>自动列宽</button>
+      </div>
       <form onSubmit={event => { event.preventDefault(); void update('resizeRows', {
         start: range.top, end: range.bottom, size: Number(field(formData(event), 'size')),
       }); }}>
