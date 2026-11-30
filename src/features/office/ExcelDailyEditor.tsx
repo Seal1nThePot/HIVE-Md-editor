@@ -1,15 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { fitTracks } from './excelAutoFit';
+import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelDailyCommands } from './ExcelDailyCommands';
-import { ExcelDailyGrid, EXCEL_PREVIEW_COLUMNS, EXCEL_PREVIEW_ROWS, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid } from './ExcelDailyGrid';
+import { ExcelDailyGrid, EXCEL_PREVIEW_COLUMNS, EXCEL_PREVIEW_ROWS, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
 import { excelAddress, excelRangeAddress, moveExcelPosition, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
-  selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
-import type { ExcelActionKind, ExcelAxis, ExcelChange, ExcelDailyDocument, ExcelEditorModel } from './excelDailyTypes';
+  selectionRange, selectPosition, visibleTracks, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
+import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelChange, ExcelDailyDocument, ExcelDailySheet, ExcelEditorModel } from './excelDailyTypes';
 import './excel-daily.css';
 
 type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
-type SheetView = { selection: ExcelSelection; rows: number; columns: number };
+type AxisSelection = ExcelAxisBlock & { anchor: number };
+type SheetView = { selection: ExcelSelection; rows: number; columns: number; axis?: AxisSelection };
+type HeaderDrag = { block: AxisSelection; pointer: number; capture: HTMLElement; x: number; y: number; moved: boolean };
 type Direction = Parameters<typeof moveExcelPosition>[1];
 type SelectedClipboard = {
   id: string; sheetId: string; range: ExcelRange; generation: number; cutting: boolean;
@@ -34,6 +37,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [clip, setClip] = useState<SelectedClipboard | null>(null);
+  const [axisGuide, setAxisGuide] = useState<ExcelAxisGuide | null>(null);
+  const [lastSort, setLastSort] = useState<{ sheet: string; range: string; column: number; descending: boolean } | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const composing = useRef(false);
   const published = useRef({ composing: false, dirty: false });
@@ -41,6 +46,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const input = useRef<HTMLTextAreaElement>(null);
   const formulaBar = useRef<HTMLTextAreaElement>(null);
   const drag = useRef<{ pointer: number; anchor: ExcelPosition; capture: HTMLElement } | null>(null);
+  const headerDrag = useRef<HeaderDrag | null>(null);
   const preventReveal = useRef(false);
   const completedCut = useRef<string | null>(null);
 
@@ -56,13 +62,25 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
   const selection = { anchor: visiblePosition(view.selection.anchor), focus: visiblePosition(view.selection.focus) };
   const active = selection.anchor;
-  const range = selectionRange(selection);
+  const range = selectionRange(view.axis ? view.selection : selection);
   const address = excelAddress(active);
   const rangeLabel = excelRangeAddress(range);
   const currentCell = gridCell(model, active);
   const currentValue = excelCellInput(currentCell);
   const hasVisibleCells = model.rows.length > 0 && model.columns.length > 0;
   const sheetWritable = sheet.editable && hasVisibleCells;
+  const sortableRange = useMemo(() => {
+    if (!sheetWritable || view.axis) return null;
+    const rows = new Set(model.rows);
+    const columns = new Set(model.columns);
+    const read = (row: number, column: number) => gridCell(model, { row, column });
+    const candidate = rangeCellCount(range) === 1 ? inferTableRange(active, read, EXCEL_PREVIEW_ROWS, EXCEL_PREVIEW_COLUMNS) :
+      hasClearTableBoundary(range, read, EXCEL_PREVIEW_ROWS, EXCEL_PREVIEW_COLUMNS) ? range : null;
+    return candidate && hasSortableHeader(candidate, read, (row, column) => rows.has(row) && columns.has(column),
+      (row, column) => !!gridMerge(model, { row, column })) ? candidate : null;
+  }, [sheetWritable, view.axis, model, range.top, range.bottom, range.left, range.right]);
+  const sortableLabel = sortableRange ? excelRangeAddress(sortableRange) : null;
+  const currentSort = lastSort?.sheet === sheet.id && lastSort.range === sortableLabel ? lastSort : null;
   function canWrite(position: ExcelPosition) {
     const merge = gridMerge(model, position);
     return sheetWritable && (!merge || sameExcelPosition(merge.original, position)) &&
@@ -150,22 +168,44 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   useLayoutEffect(() => {
-    if (!preventReveal.current) reveal(selection.focus);
+    if (!preventReveal.current) {
+      if (view.axis) {
+        const index = view.axis.start + view.axis.count - 1;
+        scroll.current?.querySelector('th[data-excel-axis=' + view.axis.axis + '][data-excel-index="' + index + '"]')
+          ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } else reveal(selection.focus);
+    }
     preventReveal.current = false;
     placeComposer();
   }, [gridId, sheet.id, selection.focus.row, selection.focus.column, active.row, active.column, draft?.source,
-    draft?.cell.row, draft?.cell.column, draft?.value.split(/\r\n|\r|\n/).length, model]);
+    draft?.cell.row, draft?.cell.column, draft?.value.split(/\r\n|\r|\n/).length, model, view.axis]);
 
-  function setSelection(next: ExcelSelection, expand?: ExcelRange) {
+  function setSelection(next: ExcelSelection, expand?: ExcelRange, axis?: AxisSelection) {
     setViews(previous => {
       const current = previous[sheet.id] ?? defaultView();
       return { ...previous, [sheet.id]: {
-        selection: next,
+        selection: next, axis,
         rows: Math.max(current.rows, expand?.bottom ?? 0),
         columns: Math.max(current.columns, expand?.right ?? 0),
       } };
     });
     setAddressDraft(null);
+  }
+
+  function setAxisBlock(block: AxisSelection, updatedSheet: ExcelDailySheet = sheet) {
+    const row = block.axis === 'row';
+    const end = block.start + block.count - 1;
+    const rows = visibleTracks(Math.max(updatedSheet.rowCount, view.rows, row ? end : 0), updatedSheet.hiddenRows);
+    const columns = visibleTracks(Math.max(updatedSheet.columnCount, view.columns, row ? 0 : end), updatedSheet.hiddenColumns);
+    const selected = (row ? rows : columns).filter(index => index >= block.start && index <= end);
+    if (!rows.length || !columns.length || !selected.length) {
+      const position = row ? { ...active, row: block.start } : { ...active, column: block.start };
+      setSelection(selectionAt(position), selectionRange(selectionAt(position)), block);
+      return;
+    }
+    const next = { anchor: { row: row ? selected[0] : rows[0], column: row ? columns[0] : selected[0] },
+      focus: { row: row ? selected.at(-1)! : rows.at(-1)!, column: row ? columns.at(-1)! : selected.at(-1)! } };
+    setSelection(next, selectionRange(next), block);
   }
 
   function applyAddress(next: string) {
@@ -193,8 +233,58 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     setSelection(selectPosition(selection, visiblePosition(next), extend));
   }
 
+  function pressHeader(event: PointerEvent<HTMLDivElement>, header: NonNullable<ReturnType<typeof gridHeaderPosition>>) {
+    const prior = view.axis?.axis === header.axis ? view.axis : undefined;
+    const inside = prior && header.index >= prior.start && header.index < prior.start + prior.count;
+    const anchor = event.shiftKey ? prior?.anchor ?? header.index : header.index;
+    const block = !event.shiftKey && inside ? prior : {
+      axis: header.axis, anchor, start: Math.min(anchor, header.index), count: Math.abs(anchor - header.index) + 1,
+    };
+    const select = () => {
+      setNotice('');
+      preventReveal.current = true;
+      setAxisBlock(block);
+      focusGrid();
+    };
+    event.preventDefault();
+    if (draftRef.current) {
+      void commitDraft().then(ok => { if (ok) select(); });
+      return;
+    }
+    if (sheetWritable && !event.shiftKey) {
+      header.element.setPointerCapture(event.pointerId);
+      headerDrag.current = { block, pointer: event.pointerId, capture: header.element, x: event.clientX, y: event.clientY, moved: false };
+    }
+    select();
+  }
+
+  function moveHeader(event: PointerEvent<HTMLDivElement>, gesture: HeaderDrag) {
+    const distance = gesture.block.axis === 'row' ? Math.abs(event.clientY - gesture.y) : Math.abs(event.clientX - gesture.x);
+    if (!gesture.moved && distance < 4) return;
+    gesture.moved = true;
+    const mode = event.altKey ? 'swap' : 'move';
+    const guide = gridAxisDrop(event.currentTarget, gesture.block.axis, mode, gesture.block.count, event.clientX, event.clientY);
+    const limit = gesture.block.axis === 'row' ? EXCEL_PREVIEW_ROWS : EXCEL_PREVIEW_COLUMNS;
+    setAxisGuide(guide && axisDestination(gesture.block, guide.target, mode, limit) != null ? guide : null);
+  }
+
+  function endHeader(event: PointerEvent<HTMLDivElement>, gesture: HeaderDrag) {
+    headerDrag.current = null;
+    setAxisGuide(null);
+    if (gesture.capture.hasPointerCapture(event.pointerId)) gesture.capture.releasePointerCapture(event.pointerId);
+    if (!gesture.moved || event.type !== 'pointerup') return;
+    const mode = event.altKey ? 'swap' : 'move';
+    const guide = gridAxisDrop(event.currentTarget, gesture.block.axis, mode, gesture.block.count, event.clientX, event.clientY);
+    if (guide) void reorderAxis(gesture.block.axis, guide.target, mode, gesture.block);
+  }
+
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || composing.current || editor.busy) return;
+    if (event.button !== 0 || composing.current || editor.busy || (event.target as HTMLElement).closest('button')) return;
+    const header = gridHeaderPosition(event.target as HTMLElement);
+    if (header) {
+      pressHeader(event, header);
+      return;
+    }
     const position = gridPointerPosition(event);
     if (!position) return;
     event.preventDefault();
@@ -219,6 +309,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    const trackGesture = headerDrag.current;
+    if (trackGesture?.pointer === event.pointerId) {
+      moveHeader(event, trackGesture);
+      return;
+    }
     const gesture = drag.current;
     if (!gesture || gesture.pointer !== event.pointerId) return;
     const position = gridPointerPosition(event, true);
@@ -230,6 +325,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   function onPointerEnd(event: PointerEvent<HTMLDivElement>) {
+    const trackGesture = headerDrag.current;
+    if (trackGesture?.pointer === event.pointerId) {
+      endHeader(event, trackGesture);
+      return;
+    }
     const gesture = drag.current;
     if (gesture?.pointer !== event.pointerId) return;
     drag.current = null;
@@ -260,6 +360,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   function doubleClick(target: HTMLElement) {
+    if (target.closest('button')) return;
     const header = gridHeaderPosition(target);
     if (header) {
       void autoFit(header.axis, [header.index]);
@@ -502,6 +603,20 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       }
       return;
     }
+    if (event.key === 'Escape' && headerDrag.current) {
+      event.preventDefault();
+      const gesture = headerDrag.current;
+      headerDrag.current = null;
+      if (gesture.capture.hasPointerCapture(gesture.pointer)) gesture.capture.releasePointerCapture(gesture.pointer);
+      setAxisGuide(null);
+      return;
+    }
+    if (event.key === ' ' && !event.altKey && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      const block = selectedAxisBlock(range, event.shiftKey ? 'row' : 'column');
+      setAxisBlock({ ...block, anchor: block.start });
+      return;
+    }
     if (event.key === 'Escape' && clip?.cutting) {
       event.preventDefault();
       completedCut.current = clip.id;
@@ -569,6 +684,34 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return true;
   }
 
+  async function reorderAxis(axis: ExcelAxis, target: number, mode: ExcelAxisMode, block = view.axis?.axis === axis
+    ? view.axis : selectedAxisBlock(range, axis)) {
+    if (!sheetWritable || editor.busy || composing.current) return false;
+    const limit = axis === 'row' ? EXCEL_PREVIEW_ROWS : EXCEL_PREVIEW_COLUMNS;
+    const destination = axisDestination(block, target, mode, limit);
+    if (destination === null) {
+      if (mode === 'swap' && target !== block.start) setNotice('交换需要两个分开的等长区域，且都在当前视图内。');
+      else if (mode === 'move' && (target < 1 || target > limit + 1)) setNotice('移动目标超出当前视图。');
+      return false;
+    }
+    if (!await commitDraft()) return false;
+    const result = await editor.action('reorderAxis', sheet.id, { axis, start: block.start, count: block.count, target, mode });
+    if (!result) return false;
+    const updated = result.content.sheets.find(item => item.id === sheet.id);
+    setAxisBlock({ ...block, start: destination, anchor: destination }, updated);
+    setNotice('');
+    focusGrid();
+    return true;
+  }
+
+  async function sortFromHeader(column: number) {
+    if (!sortableLabel || editor.busy || composing.current || !await commitDraft()) return;
+    const descending = currentSort?.column === column && !currentSort.descending;
+    if (!await editor.action('sort', sheet.id, { range: sortableLabel, keyColumn: column, descending, header: true })) return;
+    setLastSort({ sheet: sheet.id, range: sortableLabel, column, descending });
+    focusGrid();
+  }
+
   async function freezeFirstRow() {
     if (!sheetWritable || editor.busy || composing.current || !await commitDraft()) return;
     const rows = sheet.freeze?.rows === 1 ? 0 : 1;
@@ -606,7 +749,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       <ExcelDailyCommands key={sheet.id} sheet={sheet} sheets={document.sheets} range={range} merge={gridMerge(model, active)}
         cell={currentCell} structureEditable={document.structureEditable === true}
         disabled={editor.busy || composing.current} execute={command} startFormula={startFormula}
-        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit} insertTracks={insertTracks}/>
+        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit} insertTracks={insertTracks} axisSelection={view.axis} reorderAxis={reorderAxis}/>
       {confirmDiscard ? <span className="excel-daily-confirm">
         <button type="button" disabled={editor.busy} onClick={() => void command('discard')}>确认放弃未保存修改</button>
         <button type="button" onClick={() => setConfirmDiscard(false)}>取消</button>
@@ -644,7 +787,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       </>}
     </div>
     {notice && <p className="excel-daily-notice" role="status">{notice}</p>}
-    <ExcelDailyGrid sheet={sheet} model={model} selection={range}
+    <ExcelDailyGrid sheet={sheet} model={model} selection={range} axisSelection={view.axis} axisGuide={axisGuide}
+      quickSort={sortableRange && sortableLabel && !editor.busy && !composing.current ? {
+        range: sortableRange, label: sortableLabel, column: currentSort?.column, descending: currentSort?.descending, run: column => void sortFromHeader(column),
+      } : undefined}
       cut={clip?.cutting && clip.sheetId === sheet.id && clip.generation === editor.generation ? clip.range : undefined}
       active={active} id={gridId} root={scroll}
       events={{ onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd,

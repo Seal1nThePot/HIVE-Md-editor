@@ -1,6 +1,6 @@
 import { memo, useMemo, type CSSProperties, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { formulaTooltip } from './ExcelPreview';
-import type { ExcelAxis, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
+import type { ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, visibleTracks, type ExcelPosition, type ExcelRange } from './excelSelection';
 
 export const EXCEL_PREVIEW_ROWS = 300;
@@ -66,12 +66,15 @@ function stickyCell(top?: number, left?: number): CSSProperties | undefined {
 }
 
 type GridRow = {
+  headingSelected: boolean;
   model: ExcelGridModel; sheet: ExcelDailySheet; row: number; selection?: ExcelRange; cut?: ExcelRange; active?: ExcelPosition; id: string;
 };
-const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id }: GridRow) {
+const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id, headingSelected }: GridRow) {
   const top = model.frozenRows.get(row);
   return <tr role="row" aria-rowindex={row} style={{ height: sheet.heights[row] ?? 23 }}>
-    <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row} title="双击自动调整行高" style={top !== undefined ? { top, zIndex: 5 } : undefined}>{row}</th>
+    <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row}
+      data-excel-axis-selected={headingSelected || undefined}
+      title="双击自动行高，拖动移动，Alt+拖动交换" style={top !== undefined ? { top, zIndex: 5 } : undefined}>{row}</th>
     {model.columns.map(column => {
       const cellKey = key(row, column);
       const merge = model.merged.get(cellKey);
@@ -101,13 +104,18 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
     })}
   </tr>;
 }, (previous, next) => previous.id === next.id && previous.sheet === next.sheet && previous.model === next.model &&
-  previous.row === next.row && previous.active?.row === next.active?.row && previous.active?.column === next.active?.column &&
+  previous.row === next.row && previous.headingSelected === next.headingSelected && previous.active?.row === next.active?.row && previous.active?.column === next.active?.column &&
   previous.selection?.left === next.selection?.left && previous.selection?.right === next.selection?.right &&
   previous.selection?.top === next.selection?.top && previous.selection?.bottom === next.selection?.bottom &&
   previous.cut?.left === next.cut?.left && previous.cut?.right === next.cut?.right &&
   previous.cut?.top === next.cut?.top && previous.cut?.bottom === next.cut?.bottom);
 
+export type ExcelAxisGuide = { axis: ExcelAxis; mode: ExcelAxisMode; target: number; style: CSSProperties };
+
 type ExcelGridProps = {
+  axisSelection?: ExcelAxisBlock;
+  axisGuide?: ExcelAxisGuide | null;
+  quickSort?: { range: ExcelRange; label: string; column?: number; descending?: boolean; run: (column: number) => void };
   sheet: ExcelDailySheet;
   model: ExcelGridModel;
   selection: ExcelRange;
@@ -119,22 +127,36 @@ type ExcelGridProps = {
   children: ReactNode;
 };
 
-export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children }: ExcelGridProps) {
+export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort }: ExcelGridProps) {
   const width = useMemo(() => ROW_HEADER + model.columns.reduce((total, column) => total + (sheet.widths[column] ?? 84), 0),
     [model, sheet.widths]);
+  const axisSelected = (axis: ExcelAxis, index: number) => axisSelection?.axis === axis &&
+    index >= axisSelection.start && index < axisSelection.start + axisSelection.count;
   return <div className="excel-preview-scroll excel-daily-grid" ref={root} {...events}>
     <table id={id} className="excel-preview-grid" role="grid" aria-label={sheet.name + ' 工作表'}
       aria-rowcount={model.rows.at(-1) ?? 0} aria-colcount={model.columns.at(-1) ?? 0} aria-multiselectable="true" style={{ width }}>
       <colgroup><col style={{ width: ROW_HEADER }}/>{model.columns.map(column =>
         <col key={column} style={{ width: sheet.widths[column] ?? 84 }}/>)}</colgroup>
       <thead><tr role="row"><th className="excel-preview-corner" aria-label="行列标题"/>{model.columns.map(column =>
-        <th key={column} scope="col" role="columnheader" data-excel-axis="column" data-excel-index={column} title="双击自动调整列宽" style={model.frozenColumns.has(column)
-          ? { left: model.frozenColumns.get(column), zIndex: 6 } : undefined}>{excelColumnName(column)}</th>)}</tr></thead>
-      <tbody>{model.rows.map(row => <ExcelGridRow key={row} id={id} row={row} model={model} sheet={sheet}
+        <th key={column} scope="col" role="columnheader" data-excel-axis="column" data-excel-index={column}
+          data-excel-axis-selected={axisSelected('column', column) || undefined}
+          title="双击自动列宽，拖动移动，Alt+拖动交换" style={model.frozenColumns.has(column)
+            ? { left: model.frozenColumns.get(column), zIndex: 6 } : undefined}>
+          {excelColumnName(column)}
+          {quickSort && column >= quickSort.range.left && column <= quickSort.range.right &&
+            <button type="button" className="excel-header-sort"
+              data-sort-range={quickSort.label}
+              title={'按 ' + excelColumnName(column) + ' 列排序 ' + quickSort.label + '，保留首行标题'}
+              aria-label={'按 ' + excelColumnName(column) + ' 列' + (quickSort.column === column && !quickSort.descending ? '降序' : '升序') + '排序选区'}
+              onClick={() => quickSort.run(column)}>{quickSort.column === column ? quickSort.descending ? '↓' : '↑' : '⇅'}</button>}
+        </th>)}</tr></thead>
+      <tbody>{model.rows.map(row => <ExcelGridRow key={row} id={id} row={row} model={model} sheet={sheet} headingSelected={axisSelected('row', row)}
         selection={row >= selection.top && row <= selection.bottom ? selection : undefined}
         cut={cut && row >= cut.top && row <= cut.bottom ? cut : undefined}
         active={row === (gridMerge(model, active)?.displayed.row ?? active.row) ? active : undefined}/>)}</tbody>
     </table>
+    {axisGuide && <div className="excel-axis-guide" data-axis={axisGuide.axis} data-mode={axisGuide.mode}
+      data-target={axisGuide.target} aria-hidden="true" style={axisGuide.style}/>}
     {children}
   </div>;
 }
@@ -149,4 +171,33 @@ export function gridHeaderPosition(element: Element | null) {
   const header = element?.closest<HTMLElement>('th[data-excel-axis][data-excel-index]');
   if (!header) return null;
   return { axis: header.dataset.excelAxis as ExcelAxis, index: Number(header.dataset.excelIndex), element: header };
+}
+export function gridAxisDrop(viewport: HTMLDivElement, axis: ExcelAxis, mode: ExcelAxisMode, count: number,
+  clientX: number, clientY: number): ExcelAxisGuide | null {
+  const frame = viewport.getBoundingClientRect();
+  if (clientX < frame.left || clientX >= frame.right || clientY < frame.top || clientY >= frame.bottom) return null;
+  const row = axis === 'row';
+  const coordinate = row ? clientY : clientX;
+  const low = (rect: DOMRect) => row ? rect.top : rect.left;
+  const high = (rect: DOMRect) => row ? rect.bottom : rect.right;
+  const headers = [...viewport.querySelectorAll<HTMLElement>('th[data-excel-axis=' + axis + ']')].map(element => ({
+    index: Number(element.dataset.excelIndex), rect: element.getBoundingClientRect(), element,
+  }));
+  if (!headers.length) return null;
+  const hits = viewport.ownerDocument.elementsFromPoint(clientX, clientY);
+  const directHeader = hits.find(element => element.matches('th[data-excel-axis=' + axis + ']'));
+  const header = headers.find(item => item.element === directHeader) ??
+    headers.find(item => coordinate >= low(item.rect) && coordinate < high(item.rect));
+  const last = headers.at(-1)!;
+  const first = headers[0];
+  const nearest = header ?? (coordinate < low(first.rect) ? first : last);
+  const after = mode === 'move' && coordinate >= (low(nearest.rect) + high(nearest.rect)) / 2;
+  if (mode === 'swap' && !header) return null;
+  const target = nearest.index + Number(after);
+  const edge = (after ? high(nearest.rect) : low(nearest.rect)) - low(frame);
+  const spanEnd = mode === 'swap' ? headers.filter(item => item.index >= target && item.index < target + count).at(-1) : null;
+  const extent = spanEnd ? Math.max(3, high(spanEnd.rect) - low(nearest.rect)) : 3;
+  const style = row ? { left: viewport.scrollLeft, top: viewport.scrollTop + edge, width: viewport.clientWidth, height: extent }
+    : { top: viewport.scrollTop, left: viewport.scrollLeft + edge, height: viewport.clientHeight, width: extent };
+  return { axis, mode, target, style };
 }

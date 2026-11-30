@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { ExcelActionKind, ExcelAxis, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
+import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
 import { excelColumnName, excelRangeAddress, parseExcelAddress, rangeCellCount, type ExcelRange } from './excelSelection';
 
 type Menu = 'formula' | 'format' | 'dimension' | 'data' | 'sheet';
@@ -18,6 +18,8 @@ type Commands = {
   selectSheet: (sheetId: string) => void;
   autoFit: (axis: ExcelAxis) => Promise<boolean>;
   insertTracks: (axis: ExcelAxis, after: boolean, single?: boolean) => Promise<boolean>;
+  axisSelection?: ExcelAxisBlock;
+  reorderAxis: (axis: ExcelAxis, target: number, mode: ExcelAxisMode) => Promise<boolean>;
 };
 
 const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '数据', sheet: '工作表' };
@@ -30,7 +32,7 @@ const formData = (event: FormEvent<HTMLFormElement>) => new FormData(event.curre
 const buttonValue = (event: FormEvent<HTMLFormElement>) => ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
 
 export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structureEditable, disabled,
-  execute, startFormula, locate, notice, selectSheet, autoFit, insertTracks }: Commands) {
+  execute, startFormula, locate, notice, selectSheet, autoFit, insertTracks, axisSelection, reorderAxis }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [matches, setMatches] = useState<string[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
@@ -180,6 +182,28 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
         <button type="button" disabled={readOnly} onClick={() => void autoFit('row').then(ok => { if (ok) setOpen(null); })}>自动行高</button>
         <button type="button" disabled={readOnly} onClick={() => void autoFit('column').then(ok => { if (ok) setOpen(null); })}>自动列宽</button>
       </div>
+      <form key={axisSelection?.axis ?? ''} onSubmit={event => {
+        event.preventDefault();
+        const data = formData(event);
+        const axis = field(data, 'axis') === 'column' ? 'column' : 'row';
+        const address = field(data, 'target').trim();
+        const target = /^\d+$/.test(address) ? Number(address) :
+          axis === 'column' ? parseExcelAddress(address + '1')?.column : undefined;
+        if (target === undefined || !Number.isSafeInteger(target) || target < 1) {
+          notice('请输入目标行号或列字母。');
+          return;
+        }
+        void reorderAxis(axis, target, buttonValue(event) === 'swap' ? 'swap' : 'move').then(ok => { if (ok) setOpen(null); });
+      }}>
+        <label>移动或交换<select name="axis" defaultValue={axisSelection?.axis ?? 'row'}>
+          <option value="row">行</option><option value="column">列</option>
+        </select></label>
+        <label>目标行号或列字母<input name="target" required/></label>
+        <div className="excel-daily-command-row">
+          <button value="move" type="submit" disabled={readOnly}>移到目标前</button>
+          <button value="swap" type="submit" disabled={readOnly}>等长交换</button>
+        </div>
+      </form>
       <form onSubmit={event => { event.preventDefault(); void update('resizeRows', {
         start: range.top, end: range.bottom, size: Number(field(formData(event), 'size')),
       }); }}>
