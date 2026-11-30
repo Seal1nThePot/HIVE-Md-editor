@@ -320,7 +320,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
     }
 
     static double ColumnWidth(double value) => Math.Clamp(Math.Floor(value * 7 + 5), 18, 600);
-    static double RowHeight(double value) => Math.Clamp(value * 4 / 3, 12, 240);
+    static double RowHeight(double value) => Math.Clamp(value * 4 / 3, 12, 409 * 4d / 3);
 
     string Format(string value, int id)
     {
