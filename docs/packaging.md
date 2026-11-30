@@ -6,7 +6,7 @@
 
 Electron 主进程直接启动 `resources/backend/Hive.Backend.exe`。Kestrel 绑定 IPv4 环回随机端口，并向标准输出发送包含端口与 PID 的 `hive-ready`。偏好、仓库外文稿和更新通过私有 JSON 管道调用。文件夹选择与系统资源管理器仍由 Electron 提供。开发模式另由 Vite 托管前端，`/api` 代理给相同的 C# 服务。
 
-界面偏好由 `preload.cjs` 收集和恢复，`NativeData.cs` 验证与原子写入。退出时先等渲染端保存和偏好写入，再通知 C# 服务关闭。服务收到关闭消息或管道 EOF 时停止。桌面资料默认沿用 `%APPDATA%\HIVE`，隔离运行可设 `HIVE_DESKTOP_USER_DATA`。
+界面偏好由 `preload.cjs` 收集和恢复，`backend/Desktop/NativeData.cs` 验证与原子写入。退出时先等渲染端保存和偏好写入，再通知 C# 服务关闭。服务收到关闭消息或管道 EOF 时停止。桌面资料默认沿用 `%APPDATA%\HIVE`，隔离运行可设 `HIVE_DESKTOP_USER_DATA`。
 
 0.1.9 更新包包含 `app.asar` 和完整后端资源。首次由 0.1.8 切换时使用完整目录包。后续更新细节见 [构建记录与更新](build-info.md)。
 

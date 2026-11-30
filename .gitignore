@@ -45,6 +45,7 @@ __pycache__/
 !/docs/help.md
 !/docs/CHANGELOG.md
 !/docs/backend-contract.md
+!/docs/backend-structure.md
 !/docs/panel-lifecycle.md
 !/docs/architecture.md
 !/docs/current-features.md

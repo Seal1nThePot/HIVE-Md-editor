@@ -42,8 +42,8 @@ flowchart TB
   subgraph S["Hive.Backend.exe · C# / ASP.NET Core"]
     GUARD["Host/Origin 校验 · Cache-Control: no-store"]
     QUEUE["每写作空间 POST 串行队列"]
-    DOCROUTES["Program.cs · 正文 / 草稿 / 目录 / 同步"]
-    SPACE["Workspaces.cs · 空间上下文 / 仓库管理"]
+    DOCROUTES["Host/WorkspaceRoutes.cs · 正文 / 草稿 / 目录 / 同步"]
+    SPACE["Workspaces/Workspaces.cs · 空间上下文 / 仓库管理"]
     FILES["Files.cs · Markdown 读写 / 改名 / 事务"]
     FIDX["Files.cs · 目录快照 / treeVersion / 监听 / 60 秒兜底"]
     FPROBE["Files.cs · 外部修改检查（≤100 项 / 30 秒）"]
@@ -55,14 +55,14 @@ flowchart TB
     ANN["Metadata.cs · 标注"]
     NODES["Metadata.cs · 写作大纲"]
     OUTL["Metadata.cs · 大纲描述"]
-    TPL["CatalogService.cs · 模板、图标、配色与插件"]
-    MODEL["Models.cs · 服务与模型配置"]
-    MCAP["Models.cs · 上游能力映射"]
-    MPROBE["Generation.cs · 模型目录探测与测试生成"]
-    GENOPT["Generation.cs · 推理档位与请求预算"]
+    TPL["Catalog/CatalogService.cs · 模板、图标、配色与插件"]
+    MODEL["Ai/Models.cs · 服务与模型配置"]
+    MCAP["Ai/Models.cs · 上游能力映射"]
+    MPROBE["Ai/Generation.cs · 模型目录探测与测试生成"]
+    GENOPT["Ai/Generation.cs · 推理档位与请求预算"]
     TRASH["Explorer.cs · 回收站预览与清理"]
-    TIMES["FileSystemIdentity.cs · 创建时间身份校验"]
-    DESK["ShellBridge.cs · 私有进程管道"]
+    TIMES["Platform/FileSystemIdentity.cs · 创建时间身份校验"]
+    DESK["Platform/ShellBridge.cs · 私有进程管道"]
     GENR["/api/generate · SSE 代理"]
     GUARD --> QUEUE --> SPACE
     QUEUE --> DOCROUTES
@@ -93,12 +93,12 @@ flowchart TB
   subgraph D["Electron 外壳（desktop/main.mjs，363 行；desktop 共 19 个非测试文件）"]
     MAIN["主进程 · 起服务子进程 / 无边框主窗 / 关闭与退出协议 / 放行面板窗"]
     PRE["preload.cjs · window.hiveDesktop（关闭、窗口命令、面板回搬、偏好）"]
-    PREF["preload → NativeData.cs · 界面偏好"]
+    PREF["preload → Desktop/NativeData.cs · 界面偏好"]
     WPOL["windowPolicy.cjs · 精确入口首次导航放行 + 窗口命令白名单 + 子窗禁最大化"]
     GEOM["panelGeometry.cjs · 子窗坐标换算与夹取"]
     PREADY["panelReady.cjs · 子窗就绪登记"]
     REPICK["repositoryPicker.cjs · 仓库目录选择对话框"]
-    TSRC["DesktopPaths.cs · 源模板目录定位"]
+    TSRC["Platform/DesktopPaths.cs · 源模板目录定位"]
 
     DOCK["dock-overlay.cjs · 面板拖拽停靠预览"]
     FREV["fileReveal.cjs · 在资源管理器定位文件"]
@@ -149,7 +149,7 @@ flowchart TB
 | 编辑器视图层 | `features/editor/Editor.tsx` | CodeMirror 实例、扩展装配（`makeState`）、上下文菜单与插入对话框的挂载点 | 不决定保存策略 |
 | 功能层 | `features/{files,chat,outline,scratch,annotations,settings,ribbon,theme,typography}` | 每个面板的交互与本地状态 | 不直接拼 URL（统一走 `useFileWorkspace().request`） |
 | 传输层 | `features/files/WorkspaceContext.tsx` | `request(path, init)` 前缀 `/api` 并注入 `X-Hive-Workspace`，`register()` 登记切换前拦截 | 不解释业务错误 |
-| 服务层 | `backend/Program.cs`、`ShellBridge.cs` | HTTP 装配、工作区请求队列、流式路由接入、错误映射与私有进程通信 | 业务落盘由对应 C# 模块处理 |
+| 服务层 | `backend/Program.cs`、`backend/Host/`、`backend/Platform/ShellBridge.cs` | HTTP 装配、工作区请求队列、流式路由接入、错误映射与私有进程通信 | 业务落盘由对应 C# 模块处理 |
 | 存储层 | `server/{files,workspace,explorer,images,imports,references,annotations,writing-nodes,outlines,model-config,model-capabilities,model-probe,templates,file-index,file-probe,generation-options,metadata-paths,trash-retention,file-times}.mjs` | 原子写、锁、revision/hash 冲突检测、路径重映射、保留期清理 | 不做 HTTP 语义 |
 
 ## 3. 面板清单
@@ -201,7 +201,7 @@ Windows 桌面把顶栏聊天入口和设置的模型入口交给本机 Hive-age
 | --- | --- | --- |
 | `editor/tableWidget.ts` `cellContent` | 取单元格文本用 `doc.sliceString(from,to)`，`doc` 传 `EditorState.doc`（`Text`），不传 `doc.toString()` | 每个单元格展开一遍全文，大文档内存峰值翻倍 |
 | `annotations/annotationCache.ts` `pruneAnnotationCache` | 只淘汰 `!==active && !busy && !loading && !error && seq===savedSeq` 的记录，上限 12 条 / 4 MiB | 放宽过滤会丢用户标注；完全不裁剪则切文档越切越涨 |
-| `backend/Program.cs` `/api/workspace/sync` | 请求可带 `baselines` 与 `treeVersion`。hash 相同回 `unchanged` 并省略正文。服务返回当前目录快照，前端只在版本变化后替换已显示的目录。最多 4 并发读 | 每次轮询重复处理全文和目录 |
+| `backend/Host/WorkspaceRoutes.cs` `/api/workspace/sync` | 请求可带 `baselines` 与 `treeVersion`。hash 相同回 `unchanged` 并省略正文。服务返回当前目录快照，前端只在版本变化后替换已显示的目录。最多 4 并发读 | 每次轮询重复处理全文和目录 |
 | `server/file-index.mjs` | 每仓库 ≤1 个在途扫描、每批 ≤16 任务；缓存 ≤25000 条 / 路径字符 ≤4M；监听只标记失效，60s 兜底才重扫 | 目录扫描堆积或缓存无界，大仓库越用越慢 |
 | `server/file-probe.mjs` | 在途外部修改检查 ≤100 份、30s 重验、文档关闭即移除 | 每次轮询全量 stat，句柄与内存随文档数增长 |
 | `server/file-times.mjs` | 磁盘状态文件 ≤16MiB；整体签名不变直接复用 | 大仓库每次保存都全量解析 JSON |

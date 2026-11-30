@@ -12,9 +12,9 @@ Excel 工作簿编辑使用 `POST /api/office-preview/{id}/excel`。请求字段
 
 ## 0.1.9 服务入口与兼容格式
 
-`backend/Program.cs` 装配 Kestrel、本机来源校验、写作空间上下文和请求队列。`Workspaces.cs` 管理仓库注册、切换和外置仓库清单。`Files.cs` 负责正文、草稿、目录快照和同步，`Explorer.cs` 负责结构操作和回收站。`Metadata.cs` 使用现有标注、写作大纲和创建时间 JSON 文件。历史记录、图片和参考附件分别由 `History.cs`、`Media.cs` 和 `References.cs` 管理。
+`backend/Program.cs` 装配 Kestrel 和服务，`backend/Host/` 负责本机来源校验、请求读取和写作空间路由。`backend/Workspaces/Workspaces.cs` 管理仓库注册、切换和外置仓库清单。`Files.cs` 负责正文、草稿、目录快照和同步，`Explorer.cs` 负责结构操作和回收站。`Metadata.cs` 使用现有标注、写作大纲和创建时间 JSON 文件。历史记录、图片和参考附件分别由 `History.cs`、`Media.cs` 和 `References.cs` 管理。 [后端结构](backend-structure.md)
 
-`Models.cs`、`Generation.cs` 和 `AiTools.cs` 处理模型配置、生成和工具请求。模型配置与密钥沿用原状态目录及文件格式。主题和插件由 `CatalogService.cs` 及其存储模块实现。桌面主进程通过私有进程管道调用外部文稿、偏好和更新，保留现有渲染端 IPC 名称。桌面文件打开与保存需通过主窗口主 frame，仓库外保存还需有本次进程内打开记录和有效磁盘基线。
+`backend/Ai/` 处理模型配置、生成和工具请求。模型配置与密钥沿用原状态目录及文件格式。主题和插件由 `backend/Catalog/` 实现。桌面主进程通过私有进程管道调用外部文稿、偏好和更新，保留现有渲染端 IPC 名称。桌面文件打开与保存需通过主窗口主 frame，仓库外保存还需有本次进程内打开记录和有效磁盘基线。
 
 ## 文档保存与同步
 
