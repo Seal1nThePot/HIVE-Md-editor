@@ -39,6 +39,12 @@ internal static partial class ExcelDailyEdit
         };
     }
 
+    static Scalar ReadKey(XElement? cell, IReadOnlyList<string>? sharedStrings)
+    {
+        Require(cell is null || Element(cell, "f") is null,
+            "排序和筛选暂时只支持直接输入的数据列。公式结果可能还未重算。", 409);
+        return ReadScalar(cell, sharedStrings);
+    }
     static Scalar ReadShared(string indexText, IReadOnlyList<string>? sharedStrings)
     {
         var index = indexText.Integer(-1);
@@ -61,7 +67,7 @@ internal static partial class ExcelDailyEdit
         RequireSortStructure(sheet, range);
 
         var ordered = Enumerable.Range(firstDataRow, range.End.Row - firstDataRow + 1)
-            .Select(row => (Row: row, SortValue: ReadScalar(grid.Get(new(row, key)), sharedStrings)))
+            .Select(row => (Row: row, SortValue: ReadKey(grid.Get(new(row, key)), sharedStrings)))
             .OrderBy(item => item.SortValue.Kind == ScalarKind.Blank)
             .ThenBy(item => item.SortValue, Comparer<Scalar>.Create((left, right) =>
                 descending ? CompareScalars(right, left) : CompareScalars(left, right)))
@@ -161,7 +167,7 @@ internal static partial class ExcelDailyEdit
     static bool IsHidden(XElement row) => row.Attribute("hidden")?.Value is "1" or "true";
 
     static bool Passes(Grid grid, int row, IEnumerable<FilterSelection> filters, IReadOnlyList<string>? sharedStrings) =>
-        filters.All(filter => filter.Values.Contains(ReadScalar(grid.Get(new(row, filter.Column)), sharedStrings).Text));
+        filters.All(filter => filter.Values.Contains(ReadKey(grid.Get(new(row, filter.Column)), sharedStrings).Text));
 
     static void Filter(XElement sheet, JsonElement args, IReadOnlyList<string>? sharedStrings)
     {
