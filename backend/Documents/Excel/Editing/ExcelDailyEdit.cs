@@ -374,6 +374,8 @@ internal static partial class ExcelDailyEdit
         var input = Property(args, "cells");
         Require(input.ValueKind == JsonValueKind.Array && input.GetArrayLength() is > 0 and <= MaxCellsPerOperation,
             "Excel 单元格列表为空或过大。");
+        var formulaOrigin = OptionalString(args, "formulaOrigin") is { } source ? Address(source) : (Point?)null;
+        var foundOrigin = false;
         var grid = new Grid(sheet);
         var merges = Merges(sheet);
         var special = SpecialFormulaRanges(grid);
@@ -387,8 +389,16 @@ internal static partial class ExcelDailyEdit
                 !special.Any(range => range.Contains(point)), UnsafeCell, 409);
             var previous = grid.Get(point);
             RequireEditableCell(previous);
-            changes.Add(point, WithValue(sheet.Name.Namespace, previous, ReadString(item, "type"), OptionalString(item, "value")));
+            var type = ReadString(item, "type");
+            var value = OptionalString(item, "value");
+            if (formulaOrigin is { } origin && type == "formula")
+            {
+                if (point == origin) foundOrigin = true;
+                else if (value != null) value = MoveRelativeFormula(ValidXmlText(value, 8_193), origin, point);
+            }
+            changes.Add(point, WithValue(sheet.Name.Namespace, previous, type, value));
         }
+        Require(formulaOrigin == null || foundOrigin, "批量公式的起始单元格必须是本次编辑的公式。");
         return WriteCells(grid, changes);
     }
 

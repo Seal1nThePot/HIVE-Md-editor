@@ -67,10 +67,10 @@ sealed class ExcelDailyWorkbook
                     QueueWorkbook();
                 }
             }
-            else if (kind is "renameSheet" or "deleteSheet" or "insertRows" or "deleteRows" or "insertColumns" or "deleteColumns" or "moveCells")
+            else if (kind is "renameSheet" or "deleteSheet" or "insertRows" or "deleteRows" or "insertColumns" or "deleteColumns" or "moveCells" or "reorderAxis")
             {
-                ChangeStructure(kind, declaration, args);
-                calculation = ExcelFormulaEdit.Recalculate(package, workbookRoot, [], changes, full: true);
+                if (ChangeStructure(kind, declaration, args))
+                    calculation = ExcelFormulaEdit.Recalculate(package, workbookRoot, [], changes, full: true);
             }
             else
             {
@@ -277,7 +277,7 @@ sealed class ExcelDailyWorkbook
         if (chain != null) RemovePart(relations, chain);
     }
 
-    void ChangeStructure(string kind, XElement declaration, JsonElement args)
+    bool ChangeStructure(string kind, XElement declaration, JsonElement args)
     {
         var before = new XDocument(workbook);
         var deleting = kind == "deleteSheet";
@@ -299,6 +299,7 @@ sealed class ExcelDailyWorkbook
         var documents = sheets.ToDictionary(item => item.Key, item => item.Value.Document, StringComparer.OrdinalIgnoreCase);
         if (kind is "deleteSheet" or "renameSheet") ExcelDailyEdit.RequireSafeSheetOrdering(workbook, documents.Values);
         if (kind == "moveCells") ExcelDailyEdit.MoveCells(workbook, documents, current.Name, args);
+        else if (kind == "reorderAxis") ExcelDailyEdit.ReorderAxis(workbook, documents, current.Name, args);
         else ExcelDailyEdit.ApplyStructure(workbook, documents, current.Name, kind, args);
         if (kind == "renameSheet") declaration.SetAttributeValue("name", args.GetProperty("name").GetString());
         if (deleting)
@@ -320,7 +321,9 @@ sealed class ExcelDailyWorkbook
             if (!removed.Contains(sheet.Path) && !XNode.DeepEquals(sheet.Document, package.DocumentForEdit(sheet.Path, "worksheet")))
                 changes[sheet.Path] = sheet.Document;
         }
+        if (changes.Count == 0 && removed.Count == 0) return false;
         RemoveCalculationChain();
+        return true;
     }
 
     void RemapSheetIndices(XElement[] previous, bool remapLocalNames)
