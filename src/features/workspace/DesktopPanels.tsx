@@ -1,6 +1,6 @@
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent} from 'react';
 import {createPortal} from 'react-dom';
-import type {OfficeSaveAs, OfficeSession} from '../office/officeSession';
+import type {OfficeSession} from '../office/officeSession';
 import {EditorView} from '@codemirror/view';
 import {PanelDocumentContext} from '../../shared/panelDocument';
 import {measureDockTree,type Rect,type Divider} from './panelLayout';
@@ -30,7 +30,6 @@ declare global {
     chooseLocalFile?:()=>Promise<string|null>;
     openHiveAgent?:(page:'chat'|'models')=>Promise<{opened:boolean}>;
     openOffice?:(path?:string,workspaceId?:string)=>Promise<OfficeSession|null>;
-    saveOfficeAs?:(document:OfficeSaveAs)=>Promise<OfficeSession|null>;
     getUpdateMode?:()=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     setUpdateSource?:(source:'local'|'internet')=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     getUpdateProgress?:()=>Promise<UpdateProgress>;

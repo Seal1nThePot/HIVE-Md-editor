@@ -1,5 +1,5 @@
 <Project>
   <PropertyGroup>
-    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\.work\024-office-local-edit\dotnet</ArtifactsPath>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\.work\025-excel-recalculation\dotnet</ArtifactsPath>
   </PropertyGroup>
 </Project>

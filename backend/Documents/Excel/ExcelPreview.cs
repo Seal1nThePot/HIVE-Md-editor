@@ -1,19 +1,21 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Hive.Documents.Excel.Formula;
 using Hive.Documents.Preview;
 using static Hive.J;
 
 namespace Hive.Documents.Excel;
 
-sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IEnumerable<string> Warnings);
+sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IEnumerable<string> Warnings, ExcelFormulaSummary? FormulaCalculation);
+sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
     Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns);
 sealed record ExcelCell(int Row, int Column, string Text, string? Formula, string? Cache, bool Numeric, CellStyle? Style,
-    string? EditType, string? EditValue);
+    string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
 sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, string? Align, bool Wrap);
 
-sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
+sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
     const int MaxRows = 300;
     const int MaxColumns = 60;
@@ -30,6 +32,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
     string[] strings = [];
     bool[] plainStrings = [];
     bool date1904;
+    bool manualCalculation;
     int totalCells;
     long totalCharacters;
 
@@ -37,6 +40,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
     {
         var workbook = package.RequiredXml(package.MainPart, "workbook");
         date1904 = workbook.Child("workbookPr").Attr("date1904") is "1" or "true";
+        manualCalculation = workbook.Child("calcPr").Attr("calcMode") == "manual";
         if (workbook.Child("externalReferences") != null) package.Warnings.Add("外部工作簿未加载。");
         var shared = ReadRelated("sharedStrings");
         var entries = shared.Children("si").Take(100001).ToArray();
@@ -75,7 +79,10 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
             sheets.Add(ReadSheet(name ?? "工作表", xml, editAllowed && name is { Length: > 0 and <= 31 }));
         }
         Require(sheets.Count > 0, "Excel 工作簿没有可预览的工作表。", 422);
-        return new("cell", sheets, active, package.Warnings);
+        var (recalculated, skipped) = calculation?.Counts ?? (0, 0);
+        var summary = calculation?.Limited == true || recalculated != 0 || skipped != 0
+            ? new ExcelFormulaSummary(recalculated, skipped, calculation?.Limited == true) : null;
+        return new("cell", sheets, active, package.Warnings, summary);
     }
 
     XElement? ReadRelated(string type)
@@ -175,8 +182,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
                 }
                 Require(occupied.Add((rowNumber, column)), "Excel 工作表含有重复单元格。", 422);
                 Require(++totalCells <= 50000, "Excel 单元格数量超过当前预览上限。", 413);
-                if (formulas != null) MarkFormulaRange(formulas, cell.Child("f").Attr("ref"));
-                cells.Add(ReadCell(cell, rowNumber, column, editAllowed && !hidden && !hiddenColumns.Contains(column)));
+                cells.Add(ReadCell(name, cell, rowNumber, column, editAllowed && !hidden && !hiddenColumns.Contains(column)));
                 rowCount = Math.Max(rowCount, rowNumber);
                 columnCount = Math.Max(columnCount, column);
             }
@@ -202,6 +208,8 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
             package.Warnings.Add("图表与条件格式暂未显示。");
         if (formulas != null)
         {
+            foreach (var formula in sheet.Child("sheetData").Children("row").SelectMany(row => row.Children("c")).Select(cell => cell.Child("f")))
+                MarkFormulaRange(formulas, formula.Attr("ref"));
             for (var r = 1; r <= MaxRows; r++)
                 for (var c = 1; c <= MaxColumns; c++)
                     formulas[r, c] += formulas[r - 1, c] + formulas[r, c - 1] - formulas[r - 1, c - 1];
@@ -217,9 +225,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
 
     static void MarkFormulaRange(int[,] ranges, string? reference)
     {
-        var ends = reference?.Split(':');
-        if (ends is not [var start, var end] || !Position(start, out var top, out var left) ||
-            !Position(end, out var bottom, out var right) || top > MaxRows || left > MaxColumns || bottom < top || right < left) return;
+        if (!ExcelFormulaEdit.TryRange(reference, out var top, out var left, out var bottom, out var right) || top > MaxRows || left > MaxColumns) return;
         bottom = Math.Min(bottom, MaxRows) + 1;
         right = Math.Min(right, MaxColumns) + 1;
         ranges[top, left]++;
@@ -228,7 +234,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
         ranges[bottom, right]++;
     }
 
-    ExcelCell ReadCell(XElement cell, int row, int column, bool editable)
+    ExcelCell ReadCell(string sheet, XElement cell, int row, int column, bool editable)
     {
         var value = cell.Child("v")?.Value;
         var formula = cell.Child("f");
@@ -242,16 +248,25 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits)
             "inlineStr" => RichText(cell.Child("is")),
             "s" => At(strings, value.Integer(-1)) ?? throw new ApiException("Excel 共享文本索引无效。", 422),
             "b" => value == "1" ? "TRUE" : value == "0" ? "FALSE" : value ?? "",
+            "str" => ExcelLocalEdit.DecodeText(value ?? ""),
             _ => numeric ? Format(value!, format) : value ?? "",
         };
         var expression = formula?.Value;
         Require((totalCharacters += text.Length + (expression?.Length ?? 0)) <= 2_000_000, "Excel 文本超过当前预览上限。", 413);
         var shared = type == "s" ? value.Integer(-1) : -1;
         var editType = editable ? ExcelLocalEdit.InputType(cell, shared >= 0 && shared < plainStrings.Length && plainStrings[shared]) : null;
-        return new(row, column, text, expression, cache, numeric, style, editType, editType == "number" ? value : editType == "text" ? text : null);
+        var (status, reason) = formula == null ? (null, null) : calculation?.Status(sheet, row, column) ?? (null, null);
+        if (formula != null && status == null &&
+            (ExcelFormulaEdit.UnsupportedKind(cell, formula) ?? (manualCalculation ? FormulaSkipReason.ManualCalculation : null)) is { } unsupported)
+        {
+            status = "unverified";
+            reason = ExcelFormulaEdit.Reason(unsupported);
+        }
+        return new(row, column, text, expression, cache, numeric, style, editType, editType == "number" ? value : editType == "text" ? text : null,
+            status, reason);
     }
 
-    static string RichText(XElement? node) =>
+    internal static string RichText(XElement? node) =>
         string.Concat(node?.Elements().Select(part => part.Name.LocalName == "t" ? part.Value : part.Name.LocalName == "r" ? part.Child("t")?.Value : null)
             .Select(text => text == null ? null : ExcelLocalEdit.DecodeText(text)) ?? []);
 

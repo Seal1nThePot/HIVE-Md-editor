@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, screen, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, screen, Menu, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBackend } from './backendProcess.mjs';
@@ -10,19 +10,13 @@ import {createFileRevealHandler} from './fileReveal.cjs';
 import { createUpdateBridge } from './updateBridge.cjs';
 import {dockIconPayload} from '../shared/iconPack.mjs';
 import {createExternalHttpLinkHandler} from './externalLinks.mjs';
-import { installOfficeProtocol, registerOfficeScheme } from './officeProtocol.mjs';
 import { officeDialogs } from './officeDialog.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appIcon = path.join(root, 'assets', 'brand', 'hive.png');
 const appName = 'HIVE markdown editor';
 const externalAgent = process.platform === 'win32';
-const officeRuntime = process.env.HIVE_OFFICE_RUNTIME ? path.resolve(process.env.HIVE_OFFICE_RUNTIME) : null;
 const offscreen = process.env.HIVE_DESKTOP_OFFSCREEN === '1' && !!process.env.HIVE_DESKTOP_USER_DATA;
-if (officeRuntime) {
-  registerOfficeScheme(protocol);
-  void app.whenReady().then(() => installOfficeProtocol(protocol, officeRuntime));
-}
 app.setName(appName);
 // Keep existing documents, preferences and the single-instance identity after renaming.
 // Explicit isolation for acceptance runs still takes precedence.
@@ -203,7 +197,7 @@ function requestDocument(event, operation, input) {
 }
 ipcMain.handle('hive:open-local-markdown', (event, path, root) => requestDocument(event, 'open-local-markdown', { path, root }));
 ipcMain.handle('hive:save-local-markdown', (event, input) => requestDocument(event, 'save-local-markdown', input));
-const office = officeDialogs({ dialog, allowed: isMainFrame, parent: () => mainWindow, service: () => service, runtime: officeRuntime });
+const office = officeDialogs({ dialog, allowed: isMainFrame, parent: () => mainWindow, service: () => service });
 ipcMain.on('hive:agent-supported', event => { event.returnValue = externalAgent && isMainFrame(event); });
 ipcMain.handle('hive:agent-open', (event, page) => {
   if (!externalAgent || !['chat', 'models'].includes(page)) throw new Error('Hive-agent 接入未启用。');
@@ -211,7 +205,6 @@ ipcMain.handle('hive:agent-open', (event, page) => {
 });
 ipcMain.handle('hive:choose-local-file', office.pick);
 ipcMain.handle('hive:office-open', office.open);
-ipcMain.handle('hive:office-save-as', office.saveAs);
 ipcMain.handle('hive:open-app-data-directory', async event => {
   if (!isMainFrame(event)) throw new Error('无权执行此操作');
   try {

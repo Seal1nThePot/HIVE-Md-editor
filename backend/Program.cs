@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Hive;
-using Hive.Documents.Office;
 using Hive.Documents.Preview;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.FileProviders;
@@ -41,10 +40,8 @@ var externalAgent = OperatingSystem.IsWindows() && Env("HIVE_CONTEXT_EXTERNAL_AG
 var models = new ModelService(local, spaces, externalAgent);
 var native = new NativeData(appData, spaces);
 var updates = new Updates(appData, shell);
-var officeRuntime = Environment.GetEnvironmentVariable("HIVE_OFFICE_RUNTIME");
 var officeScratch = Path.GetFullPath(Env("HIVE_OFFICE_SESSIONS", Path.Combine(appData, "office-sessions")));
 using var preview = new OfficePreview(Path.Combine(officeScratch, "local-edit"));
-using var office = new OfficeSessions(string.IsNullOrWhiteSpace(officeRuntime) ? null : Path.GetFullPath(officeRuntime), officeScratch);
 var development = Env("HIVE_DESKTOP_DEV", "") == "1" && Env("HIVE_DESKTOP_PACKAGED", "") != "1";
 var developmentBuild = new Lazy<Task<JsonNode>>(() => Updates.DesktopBuildInfo(project, dist, true));
 var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = project });
@@ -253,12 +250,6 @@ app.Map("/api", (IApplicationBuilder branch) => branch.Run(async context =>
         var route = (request.Path.Value ?? "").TrimEnd('/');
         if (await preview.Http(context, route, (c, limit) => ReadJsonLimited(c, limit, allowDuplicateProperties: false),
             app.Lifetime.ApplicationStopping)) return;
-        if (route == "/office" || route.StartsWith("/office/", StringComparison.Ordinal))
-        {
-            if (await office.Http(context, route, ReadJson, app.Lifetime.ApplicationStopping) is { } result)
-                await WriteJson(context, result);
-            return;
-        }
         var method = HttpMethods.IsHead(request.Method) ? "GET" : request.Method;
         var binary = method == "POST" && route is "/images" or "/import" or "/references/attachments";
         var body = !binary && method == "POST" ? await ReadJson(context) : new JsonObject();
@@ -348,8 +339,7 @@ async Task Run()
         "agent-integration.open" when externalAgent is not null => externalAgent.OpenAsync(body.S("page"), app.Lifetime.ApplicationStopping),
         "about-info" => development ? developmentBuild.Value : Updates.DesktopBuildInfo(project, dist, false),
         "office.open-repository" => OpenRepositoryOffice(body),
-        "office.open" when string.IsNullOrWhiteSpace(officeRuntime) => preview.Open(body.S("path"), app.Lifetime.ApplicationStopping),
-        _ when method.StartsWith("office.", StringComparison.Ordinal) => office.Native(method, body, app.Lifetime.ApplicationStopping),
+        "office.open" => preview.Open(body.S("path"), app.Lifetime.ApplicationStopping),
         _ when method.StartsWith("update-", StringComparison.Ordinal) => updates.Handle(method, body),
         _ => native.Handle(method, body),
     });
@@ -362,9 +352,7 @@ Task<JsonNode> OpenRepositoryOffice(JsonNode body)
     var id = body.S("workspaceId");
     Require(id.Length > 0, "Office 文件缺少写作空间。");
     var workspace = spaces.Capture(id);
-    return string.IsNullOrWhiteSpace(officeRuntime)
-        ? preview.OpenRepository(workspace.Root, body.S("path"), app.Lifetime.ApplicationStopping)
-        : office.OpenRepository(workspace.Root, body.S("path"), app.Lifetime.ApplicationStopping);
+    return preview.OpenRepository(workspace.Root, body.S("path"), app.Lifetime.ApplicationStopping);
 }
 int Fail(Exception error)
 {

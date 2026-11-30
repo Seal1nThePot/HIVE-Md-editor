@@ -130,6 +130,7 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
 .excel-preview-grid td > div { overflow: hidden; white-space: pre; text-overflow: ellipsis; }
 .excel-preview-grid td > .excel-preview-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .excel-preview-grid td[data-formula-cache=missing] { color: var(--office-preview-missing-cache); font-style: italic; }
+.excel-preview-grid td:is([data-formula-status=skipped], [data-formula-status=unverified]) { color: var(--office-preview-missing-cache); font-style: italic; }
 
 .excel-preview-tabs {
   flex: none;

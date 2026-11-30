@@ -57,6 +57,7 @@ sealed class OfficePreview(string scratch) : IDisposable
         public DateTimeOffset Expires { get; } = DateTimeOffset.UtcNow.AddMinutes(2);
         public int Revision { get; set; }
         public OfficeEditRequest? LastEdit { get; set; }
+        public ExcelFormulaEdit? LastCalculation { get; set; }
     }
 
     public async Task<JsonNode> Open(string path, CancellationToken cancellation)
@@ -116,8 +117,8 @@ sealed class OfficePreview(string scratch) : IDisposable
         catch (Exception error) when (error is ApiException or IOException or UnauthorizedAccessException) { return false; }
     }
 
-    static object Read(OpenXmlPackage package, string type, bool offerEdits) => type == WordContentType
-        ? new WordPreview(package, offerEdits).Read() : new ExcelPreview(package, offerEdits).Read();
+    static object Read(OpenXmlPackage package, string type, bool offerEdits, ExcelFormulaEdit? calculation = null) => type == WordContentType
+        ? new WordPreview(package, offerEdits).Read() : new ExcelPreview(package, offerEdits, calculation).Read();
 
     static byte[] Serialize(object content, int limit)
     {
@@ -166,13 +167,20 @@ sealed class OfficePreview(string scratch) : IDisposable
             if (await Snapshot(target, candidate, cancel) != session.Baseline) throw DiskConflict();
 
             var revision = replay ? session.Revision : checked(session.Revision + 1);
+            var calculation = replay ? session.LastCalculation : null;
             if (!replay)
             {
                 OfficePartEdit[] changes;
                 using (var package = new OpenXmlPackage(candidate, session.ContentType))
                 {
                     Require(!package.Signed, "已签名的 Office 文档只能预览。", 409);
-                    changes = session.ContentType == WordContentType ? [WordLocalEdit.Apply(package, edit)] : ExcelLocalEdit.Apply(package, edit).ToArray();
+                    if (session.ContentType == WordContentType) changes = [WordLocalEdit.Apply(package, edit)];
+                    else
+                    {
+                        var mutation = ExcelLocalEdit.Apply(package, edit);
+                        changes = mutation.Parts;
+                        calculation = mutation.Calculation;
+                    }
                 }
                 OfficePartEdit.Write(candidate, changes);
             }
@@ -182,7 +190,8 @@ sealed class OfficePreview(string scratch) : IDisposable
             EditableTargets targets;
             using (var package = new OpenXmlPackage(candidate, session.ContentType))
             {
-                var content = Read(package, session.ContentType, offerEdits: true);
+                if (!replay) calculation?.Validate(package);
+                var content = Read(package, session.ContentType, offerEdits: true, calculation);
                 targets = EditableTargets.From(content);
                 Require(targets.Allows(edit) && SavedValueMatches(content, edit), "无法验证保存后的 Office 修改，已保留原文件。", 422);
                 response = Serialize(new { revision, content }, ContentLimit + 128);
@@ -194,6 +203,7 @@ sealed class OfficePreview(string scratch) : IDisposable
             session.Targets = targets;
             session.Revision = revision;
             session.LastEdit = edit;
+            session.LastCalculation = calculation;
             return response;
         }
         catch (Exception error) when (error is InvalidDataException or XmlException or EndOfStreamException)

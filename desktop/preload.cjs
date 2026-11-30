@@ -43,7 +43,6 @@ contextBridge.exposeInMainWorld('hiveDesktop', Object.freeze({
   } : {}),
   chooseLocalFile: () => ipcRenderer.invoke('hive:choose-local-file'),
   openOffice: (path, workspaceId) => ipcRenderer.invoke('hive:office-open', path, workspaceId),
-  saveOfficeAs: document => ipcRenderer.invoke('hive:office-save-as', document),
   getUpdateMode: () => ipcRenderer.invoke('hive:update-available'),
   setUpdateSource: source => ipcRenderer.invoke('hive:update-source', source),
   getUpdateProgress: () => ipcRenderer.invoke('hive:update-progress'),

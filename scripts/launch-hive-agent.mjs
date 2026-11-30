@@ -34,7 +34,6 @@ const contextEnv = {
   HIVE_UPDATE_PACKAGED: '0',
 };
 delete contextEnv.ELECTRON_RUN_AS_NODE;
-delete contextEnv.HIVE_OFFICE_RUNTIME;
 
 function run(executable, args, env, cwd = root) {
   return new Promise((resolve, reject) => {

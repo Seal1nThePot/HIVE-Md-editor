@@ -1,5 +1,27 @@
 import { memo, useMemo, useState } from 'react';
-import type { BeginOfficeEdit, ExcelCell, ExcelDocument, ExcelSheet } from './previewTypes';
+import type { BeginOfficeEdit, ExcelCell, ExcelDocument, ExcelFormulaReason, ExcelSheet } from './previewTypes';
+
+const formulaReasons: Record<ExcelFormulaReason, string> = {
+  unsupportedSyntax: '公式语法或函数暂未支持',
+  unsupportedFormulaKind: '此类公式暂未支持',
+  externalReference: '包含外部工作簿引用',
+  unsupportedDependency: '依赖的单元格或计算结果无法核验',
+  cycle: '存在循环引用',
+  resourceLimit: '超过当前重算容量',
+  manualCalculation: '工作簿设为手动计算',
+  unsupportedInput: '输入或计算设置暂未支持',
+};
+
+function formulaTooltip(cell: ExcelCell) {
+  const formula = cell.formula ? '=' + cell.formula : '公式';
+  const status = cell.formulaStatus;
+  const reason = cell.formulaReason && formulaReasons[cell.formulaReason];
+  const value = cell.cache === 'missing' ? '文件没有保存计算结果' : '文件缓存 ' + cell.text;
+  if (status === 'recalculated') return `${formula} · 已重算并保存 ${cell.text}`;
+  if (status === 'skipped') return [formula, '本次未重算', reason, value].filter(Boolean).join(' · ');
+  if (status === 'unverified') return [formula, '计算结果未核验', reason, value].filter(Boolean).join(' · ');
+  return `${formula} · ${value}`;
+}
 
 function columnName(index: number) {
   let label = '';
@@ -51,15 +73,16 @@ function ExcelGrid({ sheet, onEdit, editing }: { sheet: ExcelSheet; onEdit?: Beg
           const cell = span ? span.cell : cells.get(key);
           const style = cell?.style;
           const missing = cell?.cache === 'missing';
-          const text = missing ? '无缓存' : cell?.text;
-          const formula = cell?.cache && (cell.formula ? '=' + cell.formula : '公式');
+          const unchecked = cell?.formulaStatus === 'skipped' || cell?.formulaStatus === 'unverified';
+          const text = unchecked ? (cell.formulaStatus === 'skipped' ? '未重算' : '未核验') : missing ? '无缓存' : cell?.text;
           const address = columnName(column) + row;
           const type = cell?.editType;
           const value = cell?.editValue;
           const begin = onEdit && type && value !== undefined ? (element: HTMLElement) =>
             onEdit({ sheet: sheet.name, address, type }, value, element) : undefined;
-          const tooltip = formula ? formula + ' · ' + (missing ? '文件未保存计算结果' : '文件已保存的计算结果，修改后可能过时') : text;
+          const tooltip = cell?.cache ? formulaTooltip(cell) : text;
           return <td key={column} data-cell={address} data-formula-cache={cell?.cache} data-edit-cell={begin ? type : undefined}
+            data-formula-status={cell?.formulaStatus} data-formula-reason={cell?.formulaReason}
             data-office-editing={begin && editing === address || undefined} tabIndex={begin ? 0 : undefined}
             aria-keyshortcuts={begin ? 'Enter' : undefined} colSpan={span?.columns} rowSpan={span?.rows}
             title={begin ? (tooltip ? tooltip + ' · ' : '') + '双击或按 Enter 编辑单元格' : tooltip}

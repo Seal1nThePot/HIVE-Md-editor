@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
+using Hive.Documents.Excel.Formula;
 using Hive.Documents.Preview;
 using static Hive.J;
 
@@ -21,7 +24,20 @@ static class ExcelLocalEdit
     public static string DecodeText(string text) => EncodedCharacter.Replace(text, match =>
         ((char)int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
 
-    static string EncodeText(string text) => LiteralEscapeStart.Replace(text, "_x005F_").Replace("\r", "_x000D_");
+    internal static string EncodeText(string text)
+    {
+        text = LiteralEscapeStart.Replace(text, "_x005F_");
+        var encoded = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            var character = text[i];
+            if (char.IsHighSurrogate(character) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                encoded.Append(character).Append(text[++i]);
+            else if (character != '\r' && XmlConvert.IsXmlChar(character)) encoded.Append(character);
+            else encoded.Append("_x").Append(((int)character).ToString("X4", CultureInfo.InvariantCulture)).Append('_');
+        }
+        return encoded.ToString();
+    }
 
     public static XElement? SimpleText(XElement? richText)
     {
@@ -44,7 +60,7 @@ static class ExcelLocalEdit
         };
     }
 
-    public static IEnumerable<OfficePartEdit> Apply(OpenXmlPackage package, OfficeEditRequest edit)
+    public static ExcelLocalMutation Apply(OpenXmlPackage package, OfficeEditRequest edit)
     {
         Require(edit.Paragraph == null && edit.Sheet is { Length: > 0 and <= 31 } &&
             edit.Address != null, "Excel 单元格编辑目标无效。");
@@ -62,6 +78,7 @@ static class ExcelLocalEdit
         var cell = cells.FirstOrDefault(item => item.Attr("r") is { } address && ExcelPreview.Position(address, out var r, out var c) && r == row && c == column);
         Require(cell != null, "目前可编辑已有的文本或数字单元格。", 409);
 
+        var changes = new Dictionary<string, XDocument>(StringComparer.Ordinal) { [file] = document };
         var value = cell.Child("v");
         string? sharedPath = null;
         XDocument? sharedDocument = null;
@@ -98,7 +115,7 @@ static class ExcelLocalEdit
                 if (sharedTable.Element(ns + "extLst") is { } extensions) extensions.AddBeforeSelf(added);
                 else sharedTable.Add(added);
                 if (sharedTable.Attribute("uniqueCount") != null) sharedTable.SetAttributeValue("uniqueCount", newIndex + 1);
-                yield return new(sharedPath!, sharedDocument);
+                changes.Add(sharedPath!, sharedDocument);
             }
             OfficePartEdit.ReplaceText(value!, newIndex.ToString(CultureInfo.InvariantCulture));
         }
@@ -108,6 +125,9 @@ static class ExcelLocalEdit
             OfficePartEdit.ReplaceText(text, EncodeText(edit.Value));
             text.SetAttributeValue(XNamespace.Xml + "space", "preserve");
         }
-        yield return new(file, document);
+        var calculation = ExcelFormulaEdit.Recalculate(package, workbook, new FormulaCellAddress(edit.Sheet, row, column), changes);
+        return new(changes.Select(change => new OfficePartEdit(change.Key, change.Value)).ToArray(), calculation);
     }
 }
+
+sealed record ExcelLocalMutation(OfficePartEdit[] Parts, ExcelFormulaEdit Calculation);

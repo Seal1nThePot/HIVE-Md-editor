@@ -52,10 +52,13 @@ function DraftEditor({ editing, draft }: { editing: PreviewEditing; draft: Offic
 export function OfficePreview({ content, editing }: { content: PreviewContent; editing?: PreviewEditing }) {
   const draft = editing?.draft;
   const target = draft?.target;
+  const calculation = content.kind === 'cell' ? content.formulaCalculation : undefined;
   return <>
     {editing && <p className="office-preview-notice">
-      {content.kind === 'word' ? '双击可编辑的段落，或选中后按 Enter。' : '双击可编辑的文本或数值单元格，或选中后按 Enter。公式显示文件中的缓存结果，编辑后可能过时。'}
+      {content.kind === 'word' ? '双击可编辑的段落，或选中后按 Enter。' : '双击或按 Enter 编辑单元格。保存时重算受影响且受支持的公式。'}
     </p>}
+    {calculation && <p className="office-preview-notice" role="status">{calculation.limited ? '工作簿超过当前重算容量，已保存输入。' :
+      `本次重算 ${calculation.recalculated} 个公式，${calculation.skipped} 个公式未重算。`}</p>}
     {content.warnings.length > 0 && <ul className="office-preview-notice" aria-label="Office 预览提示">
       {content.warnings.map(warning => <li key={warning}>{warning}</li>)}
     </ul>}
