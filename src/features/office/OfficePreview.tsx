@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent } from 'react';
+import { ExcelDailyEditor } from './ExcelDailyEditor';
 import { ExcelPreview } from './ExcelPreview';
+import { isExcelDailyDocument, type ExcelEditorModel } from './excelDailyTypes';
 import { WordPreview } from './WordPreview';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import './office-preview.css';
@@ -49,7 +51,9 @@ function DraftEditor({ editing, draft }: { editing: PreviewEditing; draft: Offic
   </div>;
 }
 
-export function OfficePreview({ content, editing }: { content: PreviewContent; editing?: PreviewEditing }) {
+export function OfficePreview({ content, editing, excel }: {
+  content: PreviewContent; editing?: PreviewEditing; excel?: ExcelEditorModel;
+}) {
   const draft = editing?.draft;
   const target = draft?.target;
   const calculation = content.kind === 'cell' ? content.formulaCalculation : undefined;
@@ -64,7 +68,8 @@ export function OfficePreview({ content, editing }: { content: PreviewContent; e
     </ul>}
     {editing && draft && <DraftEditor editing={editing} draft={draft}/>}
     {content.kind === 'word' ? <WordPreview document={content} onEdit={editing?.begin}
-      editing={target && 'paragraph' in target ? target.paragraph : undefined}/> : <ExcelPreview document={content}
+      editing={target && 'paragraph' in target ? target.paragraph : undefined}/> :
+      excel && isExcelDailyDocument(content) ? <ExcelDailyEditor document={content} editor={excel}/> : <ExcelPreview document={content}
       onEdit={editing?.begin} editing={target && 'sheet' in target ? target.address : undefined}/>}
   </>;
 }

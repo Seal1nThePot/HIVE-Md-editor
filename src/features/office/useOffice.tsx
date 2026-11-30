@@ -2,15 +2,26 @@ import { useCallback, useRef, useState } from 'react';
 import { localDocumentError } from '../files/writeDocument';
 import { officePreviewPath, requireOfficeResponse, type OfficeSession } from './officeSession';
 import { OfficePreview } from './OfficePreview';
+import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import './office.css';
 
 const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
 
 type PreviewSave = { revision: number; content: PreviewContent };
+type ExcelOfficeState = {
+  generation: number;
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  draftDirty: boolean;
+  commitDraft?: () => Promise<boolean>;
+  pending?: { payload: string; id: string };
+};
 type ActiveOffice = {
   session: OfficeSession;
   preview: PreviewContent;
+  excel?: ExcelOfficeState;
   draft?: OfficeEditDraft;
   editElement?: HTMLElement;
   dirty: boolean;
@@ -43,7 +54,12 @@ export function useOffice(onFocus?: () => void) {
         await fetch(source, { method: 'DELETE' }).catch(() => {});
         throw failure;
       }
-      active.current = { session, preview: content, dirty: false, composing: false };
+      active.current = {
+        session, preview: content, dirty: false, composing: false,
+        excel: session.editable && isExcelDailyDocument(content)
+          ? { generation: 0, dirty: false, draftDirty: false, canUndo: false, canRedo: false }
+          : undefined,
+      };
       setStatus('');
       publish();
       return true;
@@ -143,6 +159,7 @@ export function useOffice(onFocus?: () => void) {
 
   function requireCleanPreview(owner: ActiveOffice) {
     if (owner.composing) throw new Error('请先完成当前 Office 输入。');
+    if (owner.excel?.pending) throw new Error('请先重试上一次 Excel 操作，确认它是否已应用。');
     if (owner.dirty) throw new Error('Office 文档有未保存的修改。请保存或放弃修改后重试。');
     return true;
   }
@@ -154,9 +171,77 @@ export function useOffice(onFocus?: () => void) {
     publish();
   }
 
+  const setExcelDraftState = useCallback((draft: ExcelDraftState) => {
+    const owner = active.current;
+    const excel = owner?.excel;
+    if (!owner || !excel || excel.draftDirty === draft.dirty && owner.composing === draft.composing) return;
+    excel.draftDirty = draft.dirty;
+    owner.dirty = excel.dirty || draft.dirty;
+    owner.composing = draft.composing;
+    if (draft.dirty) setStatus('');
+    publish();
+  }, [publish]);
+
+  const registerExcelDraftCommit = useCallback((commit: () => Promise<boolean>) => {
+    const excel = active.current?.excel;
+    if (excel) excel.commitDraft = commit;
+    return () => { if (excel?.commitDraft === commit) excel.commitDraft = undefined; };
+  }, []);
+
+  async function excelAction(kind: ExcelActionKind, sheetId?: string, args?: object) {
+    const owner = active.current;
+    const excel = owner?.excel;
+    if (!owner || !excel || owner.composing || operation.current) return null;
+    let result: ExcelEditorResult | null = null;
+    await run(async () => {
+      const payload = JSON.stringify({ generation: excel.generation, kind, sheetId, args });
+      if (excel.pending && excel.pending.payload !== payload)
+        throw new Error('上一次 Excel 操作的结果仍待确认，请重试该操作。');
+      const pending = excel.pending ?? { payload, id: crypto.randomUUID() };
+      excel.pending = pending;
+      const request = {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...JSON.parse(payload), actionId: pending.id }),
+      };
+      async function attempt(): Promise<ExcelEditorResult | null> {
+        const response = await fetch(officePreviewPath(owner!.session) + '/excel', request).catch(() => null);
+        if (!response || response.status >= 500) return null;
+        if (!response.ok) excel!.pending = undefined;
+        await requireOfficeResponse(response);
+        const responseBody = await response.json().catch(() => null) as ExcelEditorResult | null;
+        return responseBody && Number.isSafeInteger(responseBody.generation) && isExcelDailyDocument(responseBody.content)
+          ? responseBody : null;
+      }
+      result = await attempt() ?? await attempt();
+      if (!result) throw new Error('无法确认 Excel 操作结果，请用相同内容重试。');
+      excel.pending = undefined;
+      excel.generation = result.generation;
+      excel.dirty = result.dirty;
+      excel.canUndo = result.canUndo;
+      excel.canRedo = result.canRedo;
+      owner.session = { ...owner.session, revision: result.revision, dirty: result.dirty };
+      owner.preview = result.content;
+      owner.dirty = result.dirty || excel.draftDirty;
+      setStatus(kind === 'save' ? '已保存' : '');
+      publish();
+      return true;
+    });
+    return result;
+  }
+
+  async function saveExcel(owner: ActiveOffice) {
+    const excel = owner.excel!;
+    if (owner.composing || operation.current) return false;
+    if (excel.commitDraft && !await excel.commitDraft()) return false;
+    if (active.current !== owner || owner.composing || operation.current) return false;
+    if (!excel.dirty && !excel.pending) return true;
+    return !!await excelAction('save');
+  }
+
   function save() {
     const owner = active.current;
     if (!owner) return Promise.resolve(true);
+    if (owner.excel) return saveExcel(owner);
     return owner.session.editable ? run(() => savePreview(owner)) : Promise.resolve(false);
   }
 
@@ -177,10 +262,15 @@ export function useOffice(onFocus?: () => void) {
   }
 
   const editable = !!document?.session.editable;
-  const surface = document && <section className="office-panel" aria-label={editable ? 'Office 局部编辑' : 'Office 只读预览'}
+  const excel: ExcelEditorModel | undefined = document?.excel ? {
+    busy, generation: document.excel.generation, dirty: document.dirty, canUndo: document.excel.canUndo, canRedo: document.excel.canRedo,
+    currentGeneration: () => active.current?.excel?.generation ?? -1,
+    action: excelAction, setDraftState: setExcelDraftState, registerDraftCommit: registerExcelDraftCommit,
+  } : undefined;
+  const surface = document && <section className="office-panel" aria-label={excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
     onFocusCapture={onFocus}>
     {error && <p className="office-error" role="alert">{error}</p>}
-    <OfficePreview key={document.session.sessionId} content={document.preview} editing={editable ? {
+    <OfficePreview key={document.session.sessionId} content={document.preview} excel={excel} editing={editable && !excel ? {
       draft: document.draft, busy, composing: document.composing, begin: beginPreviewEdit,
       change: updatePreviewEdit, compose: composePreviewEdit, cancel: cancelPreviewEdit,
     } : undefined}/>

@@ -1,0 +1,550 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { ExcelDailyCommands } from './ExcelDailyCommands';
+import { ExcelDailyGrid, EXCEL_PREVIEW_COLUMNS, EXCEL_PREVIEW_ROWS, gridCell, gridMerge, gridPointerPosition, makeExcelGrid } from './ExcelDailyGrid';
+import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
+import { excelAddress, excelRangeAddress, moveExcelPosition, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
+  selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
+import type { ExcelActionKind, ExcelChange, ExcelDailyDocument, ExcelEditorModel } from './excelDailyTypes';
+import './excel-daily.css';
+
+type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
+type SheetView = { selection: ExcelSelection; rows: number; columns: number };
+type Direction = Parameters<typeof moveExcelPosition>[1];
+type SelectedClipboard = {
+  id: string; sheetId: string; range: ExcelRange; generation: number; cutting: boolean;
+  text: string; hasFormula: boolean; localOnly?: boolean;
+};
+const selectionMime = 'application/x-hive-excel-selection';
+const webSelectionMime = 'web ' + selectionMime;
+const directions: Record<string, Direction> = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end',
+};
+
+const selectionAt = (position: ExcelPosition): ExcelSelection => ({ anchor: position, focus: position });
+const defaultView = (): SheetView => ({ selection: selectionAt({ row: 1, column: 1 }), rows: 0, columns: 0 });
+const isComposingKey = (event: KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
+
+export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDocument; editor: ExcelEditorModel }) {
+  const gridId = useId();
+  const [sheetId, setSheetId] = useState(document.sheets[document.active]?.id ?? document.sheets[0].id);
+  const [views, setViews] = useState<Record<string, SheetView>>({});
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [clip, setClip] = useState<SelectedClipboard | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  const composing = useRef(false);
+  const published = useRef({ composing: false, dirty: false });
+  const scroll = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const formulaBar = useRef<HTMLTextAreaElement>(null);
+  const drag = useRef<{ pointer: number; anchor: ExcelPosition; capture: HTMLElement } | null>(null);
+  const preventReveal = useRef(false);
+
+  const sheet = document.sheets.find(candidate => candidate.id === sheetId) ?? document.sheets[document.active] ?? document.sheets[0];
+  const view = views[sheet.id] ?? defaultView();
+  const model = useMemo(() => makeExcelGrid(sheet, view.rows, view.columns), [sheet, view.rows, view.columns]);
+  const fallback = { row: model.rows[0] ?? 1, column: model.columns[0] ?? 1 };
+  function visiblePosition(position: ExcelPosition) {
+    const merge = gridMerge(model, position);
+    if (merge) return merge.original;
+    if (model.rows.includes(position.row) && model.columns.includes(position.column)) return position;
+    return fallback;
+  }
+  const selection = { anchor: visiblePosition(view.selection.anchor), focus: visiblePosition(view.selection.focus) };
+  const active = selection.anchor;
+  const range = selectionRange(selection);
+  const address = excelAddress(active);
+  const rangeLabel = excelRangeAddress(range);
+  const currentCell = gridCell(model, active);
+  const currentValue = excelCellInput(currentCell);
+  const hasVisibleCells = model.rows.length > 0 && model.columns.length > 0;
+  const sheetWritable = sheet.editable && hasVisibleCells;
+  function canWrite(position: ExcelPosition) {
+    const merge = gridMerge(model, position);
+    return sheetWritable && (!merge || sameExcelPosition(merge.original, position)) &&
+      gridCell(model, position)?.editable !== false && !sheet.hiddenRows.includes(position.row) && !sheet.hiddenColumns.includes(position.column);
+  }
+
+  function updateDraft(next: Draft | null) {
+    draftRef.current = next;
+    setDraft(next);
+    const dirty = !!next && next.original !== next.value;
+    if (dirty !== published.current.dirty || composing.current !== published.current.composing) {
+      published.current = { dirty, composing: composing.current };
+      editor.setDraftState(published.current);
+    }
+  }
+
+  function focusGrid() {
+    input.current?.focus({ preventScroll: true });
+  }
+
+  function beginDraft(position: ExcelPosition, source: Draft['source'], replacement?: string) {
+    if (!canWrite(position) || editor.busy) return false;
+    const previous = draftRef.current;
+    const original = excelCellInput(gridCell(model, position));
+    const value = replacement ?? (previous && sameExcelPosition(previous.cell, position) ? previous.value : original);
+    updateDraft({ cell: position, original, value, source });
+    setNotice('');
+    return true;
+  }
+
+  async function commitDraft() {
+    const current = draftRef.current;
+    if (!current) return true;
+    if (composing.current || editor.busy) return false;
+    if (current.value !== current.original) {
+      const changes = [{ address: excelAddress(current.cell), ...excelScalar(current.value) }];
+      if (!await editor.action('setCells', sheet.id, { cells: changes })) return false;
+    }
+    updateDraft(null);
+    return true;
+  }
+
+  const commitRef = useRef(commitDraft);
+  commitRef.current = commitDraft;
+  useEffect(() => editor.registerDraftCommit(() => commitRef.current()), [editor.registerDraftCommit]);
+
+  function reveal(position: ExcelPosition) {
+    const scrollElement = scroll.current;
+    const cell = scrollElement?.ownerDocument.getElementById(gridId + '-' + excelAddress(position));
+    cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function placeComposer() {
+    const position = draftRef.current?.cell ?? active;
+    const target = input.current;
+    const viewport = scroll.current;
+    const cell = viewport?.ownerDocument.getElementById(gridId + '-' + excelAddress(position));
+    if (!viewport || !target || !cell) return;
+    const frame = viewport.getBoundingClientRect();
+    const bounds = cell.getBoundingClientRect();
+    target.style.left = (bounds.left - frame.left + viewport.scrollLeft) + 'px';
+    target.style.top = (bounds.top - frame.top + viewport.scrollTop) + 'px';
+    target.style.width = Math.max(1, bounds.width) + 'px';
+    target.style.height = Math.max(1, bounds.height) + 'px';
+  }
+
+  useLayoutEffect(() => {
+    if (!preventReveal.current) reveal(selection.focus);
+    preventReveal.current = false;
+    placeComposer();
+  }, [gridId, sheet.id, selection.focus.row, selection.focus.column, active.row, active.column, draft?.source,
+    draft?.cell.row, draft?.cell.column, model]);
+
+  function setSelection(next: ExcelSelection, expand?: ExcelRange) {
+    setViews(previous => {
+      const current = previous[sheet.id] ?? defaultView();
+      return { ...previous, [sheet.id]: {
+        selection: next,
+        rows: Math.max(current.rows, expand?.bottom ?? 0),
+        columns: Math.max(current.columns, expand?.right ?? 0),
+      } };
+    });
+    setAddressDraft(null);
+  }
+
+  function applyAddress(next: string) {
+    const parsed = parseExcelRange(next);
+    if (!parsed || parsed.bottom > EXCEL_PREVIEW_ROWS || parsed.right > EXCEL_PREVIEW_COLUMNS) {
+      setNotice('请输入当前可编辑范围内的单元格地址（前 300 行、60 列）。');
+      return false;
+    }
+    if (sheet.hiddenRows.includes(parsed.top) || sheet.hiddenRows.includes(parsed.bottom) ||
+      sheet.hiddenColumns.includes(parsed.left) || sheet.hiddenColumns.includes(parsed.right)) {
+      setNotice('无法定位到隐藏的行或列。');
+      return false;
+    }
+    setSelection({ anchor: { row: parsed.top, column: parsed.left }, focus: { row: parsed.bottom, column: parsed.right } }, parsed);
+    setNotice('');
+    return true;
+  }
+
+  function move(direction: Direction, extend: boolean) {
+    const focus = selection.focus;
+    const merged = gridMerge(model, focus);
+    const start = { row: direction === 'down' && merged ? merged.bottom : focus.row,
+      column: direction === 'right' && merged ? merged.right : focus.column };
+    const next = moveExcelPosition(start, direction, model.rows, model.columns);
+    setSelection(selectPosition(selection, visiblePosition(next), extend));
+  }
+
+  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || composing.current || editor.busy) return;
+    const position = gridPointerPosition(event);
+    if (!position) return;
+    event.preventDefault();
+    const picked = visiblePosition(position);
+    const previousDraft = draftRef.current;
+    const anchor = event.shiftKey ? selection.anchor : picked;
+    const select = () => {
+      setNotice('');
+      focusGrid();
+      preventReveal.current = true;
+      setSelection({ anchor, focus: picked });
+    };
+    if (previousDraft) {
+      if (previousDraft.source === 'grid' && sameExcelPosition(previousDraft.cell, picked)) return;
+      void commitDraft().then(ok => { if (ok) select(); });
+      return;
+    }
+    const capture = (event.target as HTMLElement).closest<HTMLElement>('td[data-cell]') ?? event.currentTarget;
+    drag.current = { pointer: event.pointerId, anchor, capture };
+    capture.setPointerCapture(event.pointerId);
+    select();
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointer !== event.pointerId) return;
+    const position = gridPointerPosition(event, true);
+    if (!position) return;
+    const picked = visiblePosition(position);
+    if (sameExcelPosition(selection.focus, picked)) return;
+    preventReveal.current = true;
+    setSelection({ anchor: gesture.anchor, focus: picked });
+  }
+
+  function onPointerEnd(event: PointerEvent<HTMLDivElement>) {
+    const gesture = drag.current;
+    if (gesture?.pointer !== event.pointerId) return;
+    drag.current = null;
+    if (gesture.capture.hasPointerCapture(event.pointerId)) gesture.capture.releasePointerCapture(event.pointerId);
+  }
+
+  function doubleClick(target: HTMLElement) {
+    const cell = target.closest<HTMLElement>('td[data-row][data-column]');
+    if (!cell) return;
+    const position = { row: Number(cell.dataset.row), column: Number(cell.dataset.column) };
+    if (beginDraft(position, 'grid')) {
+      setSelection(selectionAt(position));
+      focusGrid();
+    }
+  }
+
+  function validateChanges(changes: ExcelChange[]) {
+    for (const change of changes) {
+      const position = parseExcelAddress(change.address);
+      if (!position || position.row > EXCEL_PREVIEW_ROWS || position.column > EXCEL_PREVIEW_COLUMNS || !canWrite(position)) {
+        setNotice(change.address + ' 不在可编辑区域内，未提交本次操作。');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function pasteText(text: string) {
+    if (!text || !sheetWritable || editor.busy || !await commitDraft()) return;
+    try {
+      const changes = excelPasteChanges(text, { row: range.top, column: range.left });
+      if (!validateChanges(changes)) return;
+      const result = await editor.action('setCells', sheet.id, { cells: changes });
+      if (!result) return;
+      const last = parseExcelAddress(changes.at(-1)!.address)!;
+      const anchor = { row: range.top, column: range.left };
+      const next = { anchor, focus: last };
+      setSelection(next, selectionRange(next));
+      setNotice('');
+      focusGrid();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function copyText() {
+    if (rangeCellCount(range) > MAX_EXCEL_ACTION_CELLS) {
+      setNotice('选区超出单次复制上限。');
+      return null;
+    }
+    const rows: string[][] = [];
+    for (let row = range.top; row <= range.bottom; row++) {
+      const values: string[] = [];
+      for (let column = range.left; column <= range.right; column++)
+        values.push(excelCellInput(gridCell(model, { row, column })));
+      rows.push(values);
+    }
+    setNotice('');
+    return encodeExcelTsv(rows);
+  }
+
+  function makeClip(cutting: boolean): SelectedClipboard | null {
+    if (cutting && !sheetWritable) return null;
+    const text = copyText();
+    if (text === null) return null;
+    let hasFormula = false;
+    for (let row = range.top; row <= range.bottom && !hasFormula; row++) {
+      for (let column = range.left; column <= range.right; column++) {
+        if (gridCell(model, { row, column })?.formula != null) { hasFormula = true; break; }
+      }
+    }
+    return { id: crypto.randomUUID(), sheetId: sheet.id, range, generation: editor.currentGeneration(), cutting, text, hasFormula };
+  }
+
+  function onClipboardWrite(event: ClipboardEvent<HTMLTextAreaElement>, cutting: boolean) {
+    if (draftRef.current) return;
+    event.preventDefault();
+    if (editor.busy || composing.current) return;
+    const selectedClip = makeClip(cutting);
+    if (!selectedClip) return;
+    event.clipboardData.setData('text/plain', selectedClip.text);
+    event.clipboardData.setData(selectionMime, selectedClip.id);
+    setClip(selectedClip);
+  }
+
+  async function menuCopy(cutting: boolean) {
+    if (!await commitDraft()) return;
+    const selectedClip = makeClip(cutting);
+    if (!selectedClip) return;
+    try {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([selectedClip.text], { type: 'text/plain' }),
+          [webSelectionMime]: new Blob([selectedClip.id], { type: selectionMime }),
+        })]);
+        setClip(selectedClip);
+      } catch {
+        await navigator.clipboard.writeText(selectedClip.text);
+        setClip({ ...selectedClip, localOnly: true });
+      }
+      focusGrid();
+    } catch {
+      setNotice('无法写入系统剪贴板，可以在网格中使用复制或剪切快捷键。');
+    }
+  }
+
+  async function pasteSelection(selectedClip: SelectedClipboard) {
+    if (editor.busy || !sheetWritable || !await commitDraft()) return;
+    if (selectedClip.generation !== editor.currentGeneration()) {
+      setNotice('工作簿已修改，请重新复制或剪切选区。');
+      return;
+    }
+    if (selectedClip.sheetId !== sheet.id) {
+      if (selectedClip.cutting) setNotice('请在原工作表内粘贴剪切后的选区。');
+      else if (selectedClip.hasFormula) setNotice('含公式的选区需在同一工作表内粘贴。');
+      else await pasteText(selectedClip.text);
+      return;
+    }
+    const anchor = { row: range.top, column: range.left };
+    const focus = {
+      row: anchor.row + selectedClip.range.bottom - selectedClip.range.top,
+      column: anchor.column + selectedClip.range.right - selectedClip.range.left,
+    };
+    if (focus.row > EXCEL_PREVIEW_ROWS || focus.column > EXCEL_PREVIEW_COLUMNS) {
+      setNotice('粘贴选区超出当前可编辑范围。');
+      return;
+    }
+    const result = await editor.action(selectedClip.cutting ? 'moveCells' : 'copyCells', sheet.id, {
+      source: excelRangeAddress(selectedClip.range), target: excelAddress(anchor),
+    });
+    if (!result) return;
+    setClip(null);
+    const next = { anchor, focus };
+    setSelection(next, selectionRange(next));
+    setNotice('');
+    focusGrid();
+  }
+
+  function pasteClipboard(text: string, id = '') {
+    if (id && clip?.id === id && clip.text === text) return pasteSelection(clip);
+    return pasteText(text);
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (draftRef.current) return;
+    event.preventDefault();
+    const id = event.clipboardData.getData(selectionMime) || event.clipboardData.getData(webSelectionMime);
+    void pasteClipboard(event.clipboardData.getData('text/plain'), id);
+  }
+
+  async function menuPaste() {
+    try {
+      const items = await navigator.clipboard.read().catch(() => []);
+      for (const item of items) {
+        if (!item.types.includes('text/plain')) continue;
+        const mime = item.types.find(type => type === selectionMime || type === webSelectionMime);
+        const id = mime ? await item.getType(mime).then(blob => blob.text()) : '';
+        await pasteClipboard(await item.getType('text/plain').then(blob => blob.text()), id);
+        return;
+      }
+      await pasteClipboard(await navigator.clipboard.readText());
+    } catch {
+      setNotice('无法读取系统剪贴板，可以在网格中使用粘贴快捷键。');
+    }
+  }
+
+  async function clearSelection() {
+    if (!sheetWritable || editor.busy || !await commitDraft()) return;
+    if (rangeCellCount(range) > MAX_EXCEL_ACTION_CELLS) {
+      setNotice('选区超出单次清除上限。');
+      return;
+    }
+    const changes: ExcelChange[] = [];
+    for (let row = range.top; row <= range.bottom; row++)
+      for (let column = range.left; column <= range.right; column++)
+        changes.push({ address: excelAddress({ row, column }), type: 'blank', value: '' });
+    if (validateChanges(changes)) {
+      await editor.action('setCells', sheet.id, { cells: changes });
+      focusGrid();
+    }
+  }
+
+  async function command(kind: ExcelActionKind, target?: string, args?: object) {
+    if (kind === 'discard') {
+      if (composing.current || editor.busy) return null;
+      const result = await editor.action(kind);
+      if (result) {
+        updateDraft(null);
+        setConfirmDiscard(false);
+        setNotice('');
+      }
+      return result;
+    }
+    if (!await commitDraft()) return null;
+    return editor.action(kind, target, args);
+  }
+
+  function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (isComposingKey(event) || composing.current || editor.busy) return;
+    if (draftRef.current) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        updateDraft(null);
+        focusGrid();
+      } else if ((event.key === 'Enter' && !event.altKey) || event.key === 'Tab') {
+        event.preventDefault();
+        const next = event.key === 'Tab' ? event.shiftKey ? 'left' : 'right' : event.shiftKey ? 'up' : 'down';
+        void commitDraft().then(ok => {
+          if (ok) {
+            move(next, false);
+            focusGrid();
+          }
+        });
+      }
+      return;
+    }
+    if (event.key === 'Escape' && clip?.cutting) {
+      event.preventDefault();
+      setClip(null);
+      return;
+    }
+    const direction = directions[event.key];
+    if (direction && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      move(direction, event.shiftKey);
+    } else if (event.key === 'Enter' || event.key === 'F2') {
+      event.preventDefault();
+      beginDraft(active, 'grid');
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      void clearSelection();
+    } else if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === 'z' || key === 'y') {
+        event.preventDefault();
+        const redo = key === 'y' || event.shiftKey;
+        if (redo ? editor.canRedo : editor.canUndo) void command(redo ? 'redo' : 'undo');
+      }
+    }
+  }
+
+  function onInput(value: string, source: Draft['source']) {
+    const current = draftRef.current;
+    if (current) updateDraft({ ...current, value, source });
+    else beginDraft(active, source, value);
+  }
+
+  const inputEvents = (source: Draft['source']) => ({
+    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onInput(event.currentTarget.value, source),
+    onCompositionStart: () => {
+      composing.current = true;
+      if (!draftRef.current) beginDraft(active, source, source === 'grid' ? '' : undefined);
+      else updateDraft(draftRef.current);
+    },
+    onCompositionEnd: (event: React.CompositionEvent<HTMLTextAreaElement>) => {
+      composing.current = false;
+      onInput(event.currentTarget.value, source);
+    },
+    onKeyDown: onEditorKey,
+  });
+
+  async function switchSheet(next: string) {
+    if (next === sheet.id || !await commitDraft()) return;
+    setSheetId(next);
+    setAddressDraft(null);
+    setNotice('');
+  }
+
+  function startFormula(text: string) {
+    if (!beginDraft(active, 'bar', text)) return;
+    const formula = formulaBar.current;
+    formula?.focus({ preventScroll: true });
+    requestAnimationFrame(() => formula?.setSelectionRange(text.length - 1, text.length - 1));
+  }
+
+  return <>
+    <div className="excel-daily-actions" role="toolbar" aria-label="Excel 编辑操作">
+      <button type="button" disabled={editor.busy || !editor.canUndo} onClick={() => void command('undo')}>撤销</button>
+      <button type="button" disabled={editor.busy || !editor.canRedo} onClick={() => void command('redo')}>重做</button>
+      <button type="button" disabled={editor.busy || !hasVisibleCells} onClick={() => void menuCopy(false)}>复制</button>
+      <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void menuCopy(true)}>剪切</button>
+      <button type="button" disabled={editor.busy || !sheetWritable}
+        onClick={() => void menuPaste()}>粘贴</button>
+      {clip?.localOnly && <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void pasteSelection(clip)}>粘贴内部选区</button>}
+      <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void clearSelection()}>清除内容</button>
+      <ExcelDailyCommands key={sheet.id} sheet={sheet} sheets={document.sheets} range={range} merge={gridMerge(model, active)}
+        cell={currentCell} structureEditable={document.structureEditable === true}
+        disabled={editor.busy || composing.current} execute={command} startFormula={startFormula}
+        locate={applyAddress} notice={setNotice} selectSheet={setSheetId}/>
+      {confirmDiscard ? <span className="excel-daily-confirm">
+        <button type="button" disabled={editor.busy} onClick={() => void command('discard')}>确认放弃未保存修改</button>
+        <button type="button" onClick={() => setConfirmDiscard(false)}>取消</button>
+      </span> : <button type="button" disabled={editor.busy || !editor.dirty}
+        onClick={() => setConfirmDiscard(true)}>放弃修改</button>}
+    </div>
+    <div className="excel-daily-formula" role="group" aria-label="编辑栏">
+      <input className="excel-daily-address" aria-label="单元格地址" value={addressDraft ?? rangeLabel}
+        onFocus={event => { setAddressDraft(rangeLabel); event.currentTarget.select(); }}
+        onChange={event => setAddressDraft(event.currentTarget.value)} onBlur={() => setAddressDraft(null)}
+        onKeyDown={event => {
+          if (isComposingKey(event)) return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            const value = event.currentTarget.value;
+            void commitDraft().then(ok => { if (ok && applyAddress(value)) focusGrid(); });
+          }
+          if (event.key === 'Escape') {
+            setAddressDraft(null);
+            focusGrid();
+          }
+        }}/>
+      <label htmlFor={gridId + '-formula'} title="公式与单元格内容">ƒx</label>
+      <textarea ref={formulaBar} id={gridId + '-formula'} aria-label="公式与单元格内容" rows={1}
+        value={draft?.value ?? currentValue} readOnly={!canWrite(active) || editor.busy}
+        {...inputEvents('bar')} onFocus={() => beginDraft(active, 'bar')}/>
+      {draft && <>
+        <button type="button" title="应用输入" disabled={editor.busy} onClick={() => void commitDraft().then(ok => { if (ok) focusGrid(); })}>应用</button>
+        <button type="button" title="取消输入" disabled={editor.busy} onClick={() => {
+          if (!composing.current) { updateDraft(null); focusGrid(); }
+        }}>取消</button>
+      </>}
+    </div>
+    {notice && <p className="excel-daily-notice" role="status">{notice}</p>}
+    <ExcelDailyGrid sheet={sheet} model={model} selection={range}
+      cut={clip?.cutting && clip.sheetId === sheet.id && clip.generation === editor.generation ? clip.range : undefined}
+      active={active} id={gridId} root={scroll}
+      events={{ onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd,
+        onDoubleClick: event => doubleClick(event.target as HTMLElement), onScroll: placeComposer }}>
+      <textarea className="excel-daily-composer" data-editing={draft?.source === 'grid' || undefined}
+        aria-label={sheet.name + ' ' + address + ' 单元格输入'} aria-controls={gridId} rows={1}
+        ref={input} value={draft?.source === 'grid' ? draft.value : ''} readOnly={!canWrite(active) || editor.busy}
+        {...inputEvents('grid')} onCopy={event => onClipboardWrite(event, false)}
+        onCut={event => onClipboardWrite(event, true)} onPaste={onPaste}/>
+    </ExcelDailyGrid>
+    <div className="excel-preview-tabs excel-daily-tabs" role="group" aria-label="切换工作表">
+      {document.sheets.map(item => <button type="button" key={item.id} aria-pressed={item.id === sheet.id}
+        disabled={editor.busy} onClick={() => void switchSheet(item.id)}>{item.name}</button>)}
+    </div>
+  </>;
+}

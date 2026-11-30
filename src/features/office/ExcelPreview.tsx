@@ -12,12 +12,12 @@ const formulaReasons: Record<ExcelFormulaReason, string> = {
   unsupportedInput: '输入或计算设置暂未支持',
 };
 
-function formulaTooltip(cell: ExcelCell) {
+export function formulaTooltip(cell: ExcelCell, saved = true) {
   const formula = cell.formula ? '=' + cell.formula : '公式';
   const status = cell.formulaStatus;
   const reason = cell.formulaReason && formulaReasons[cell.formulaReason];
   const value = cell.cache === 'missing' ? '文件没有保存计算结果' : '文件缓存 ' + cell.text;
-  if (status === 'recalculated') return `${formula} · 已重算并保存 ${cell.text}`;
+  if (status === 'recalculated') return `${formula} · 已重算${saved ? '并保存' : ''} ${cell.text}`;
   if (status === 'skipped') return [formula, '本次未重算', reason, value].filter(Boolean).join(' · ');
   if (status === 'unverified') return [formula, '计算结果未核验', reason, value].filter(Boolean).join(' · ');
   return `${formula} · ${value}`;

@@ -1,0 +1,122 @@
+.excel-daily-actions,
+.excel-daily-formula {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-ribbon-title-bg, #282c33);
+  color: var(--hive-ribbon-title-text, #f3f4f6);
+  font-size: .8rem;
+}
+
+.excel-daily-actions { flex-wrap: wrap; }
+.excel-daily-formula { min-height: 32px; }
+.excel-daily-formula .excel-daily-address { flex: 0 0 7rem; width: 7rem; }
+.excel-daily-formula label { padding: 0 .25rem; font: italic 1rem Georgia, serif; }
+.excel-daily-formula textarea { flex: 1; resize: vertical; min-height: 1.5rem; max-height: 10rem; }
+.excel-daily-confirm { display: flex; gap: 4px; }
+
+.excel-daily-actions button,
+.excel-daily-formula button,
+.excel-daily-formula input,
+.excel-daily-formula textarea {
+  min-width: 0;
+  padding: .23rem .4rem;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 4px;
+  background: var(--hive-popup-bg, #25272a);
+  color: inherit;
+  font: inherit;
+}
+
+.excel-daily-actions button:disabled,
+.excel-daily-formula button:disabled { opacity: .5; }
+.excel-daily-actions :is(button, select, input):focus-visible,
+.excel-daily-formula :is(button, input, textarea):focus-visible { outline: 2px solid var(--hive-accent, #4369ee); outline-offset: -2px; }
+
+.excel-daily-notice {
+  flex: none;
+  margin: 0;
+  padding: .3rem .7rem;
+  color: var(--hive-titlebar-text, #eee);
+  background: var(--hive-titlebar-bg, #202020);
+  font-size: .8rem;
+}
+
+.excel-daily-grid .excel-preview-grid { user-select: none; }
+.excel-daily-grid td { position: relative; }
+.excel-daily-grid td[data-excel-frozen] { background-color: var(--office-preview-paper); }
+.excel-daily-grid td[aria-selected=true]::after {
+  position: absolute;
+  inset: 0;
+  background-color: color-mix(in srgb, var(--hive-accent, #4369ee) 17%, transparent);
+  pointer-events: none;
+  content: "";
+}
+
+.excel-daily-grid td[data-excel-active] { outline: 2px solid var(--hive-accent, #4369ee); outline-offset: -2px; }
+.excel-daily-grid td[data-excel-active]::after { display: none; }
+.excel-daily-grid td[data-edit-cell]:hover { outline: none; }
+.excel-daily-grid td[data-excel-active]:hover { outline: 2px solid var(--hive-accent, #4369ee); }
+
+.excel-daily-composer {
+  position: absolute;
+  z-index: 8;
+  box-sizing: border-box;
+  border: 2px solid var(--hive-accent, #4369ee);
+  padding: 0 3px;
+  overflow: hidden;
+  resize: none;
+  font: 13px/1.35 "Microsoft YaHei", sans-serif;
+  color: var(--office-preview-ink);
+  background: var(--office-preview-paper);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.excel-daily-composer[data-editing] { opacity: 1; pointer-events: auto; outline: 0; }
+
+.excel-daily-command-groups { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.excel-daily-menu { position: relative; }
+.excel-daily-popover {
+  position: absolute;
+  z-index: 12;
+  inset: calc(100% + 5px) auto auto 0;
+  display: grid;
+  gap: 8px;
+  width: min(20rem, 75vw);
+  max-height: min(50vh, 32rem);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 5px;
+  background: var(--hive-popup-bg, #25272a);
+  box-shadow: 0 5px 16px #0004;
+}
+.excel-daily-popover form {
+  display: grid;
+  gap: 5px;
+  align-items: center;
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hive-ribbon-border);
+}
+.excel-daily-popover label { display: flex; align-items: center; gap: 6px; }
+.excel-daily-popover label :is(input:not([type=checkbox], [type=color]), select, textarea) { min-width: 0; flex: 1; }
+.excel-daily-command-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.excel-daily-popover :is(select, textarea) {
+  background: var(--hive-popup-bg, #25272a);
+  color: inherit;
+  font: inherit;
+  padding: .23rem .4rem;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 4px;
+}
+.excel-daily-popover button[aria-pressed=true] { border-color: var(--hive-accent, #4369ee); }
+.excel-daily-grid td[data-excel-cut] { outline: 2px dashed var(--hive-accent, #4369ee); outline-offset: -2px; }
+.excel-daily-grid td:is([data-formula-status=skipped], [data-formula-status=unverified]) {
+  color: var(--office-preview-missing-cache);
+  font-style: italic;
+}
