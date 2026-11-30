@@ -1,0 +1,158 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Xml;
+using System.Xml.Linq;
+using static Hive.J;
+
+namespace Hive.Documents.Preview;
+
+sealed class OpenXmlPackage : IDisposable
+{
+    const long MiB = 1024 * 1024;
+    readonly FileStream stream;
+    readonly ZipArchive archive;
+    readonly Dictionary<string, ZipArchiveEntry> parts = new(StringComparer.Ordinal);
+    readonly Dictionary<string, IReadOnlyDictionary<string, string>> relations = new(StringComparer.Ordinal);
+    public HashSet<string> Warnings { get; } = [];
+    public string MainPart { get; }
+
+    public OpenXmlPackage(string path, string contentType)
+    {
+        stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            Require(stream.Length <= 48 * MiB, "Office 文件超过当前预览的 48 MB 上限。", 413);
+            archive = new(stream, ZipArchiveMode.Read);
+            long expanded = 0;
+            Require(archive.Entries.Count <= 10000, "Office 文件包含过多文件部件。", 413);
+            foreach (var entry in archive.Entries)
+            {
+                if (entry.FullName.EndsWith('/')) continue;
+                Require(entry.Length <= 32 * MiB && (expanded += entry.Length) <= 128 * MiB,
+                    "Office 文件解压后超过预览上限。", 413);
+                Require(parts.TryAdd(entry.FullName, entry), "Office 文件包含重复的包内路径。", 422);
+            }
+            var rootRels = Xml("_rels/.rels");
+            var main = rootRels?.Elements().FirstOrDefault(rel => rel.Attribute("Type")?.Value.EndsWith("/officeDocument", StringComparison.Ordinal) == true);
+            var target = ResolveTarget("", main);
+            Require(target != null, "Office 文件缺少主文档关系。", 422);
+            MainPart = target;
+            var types = Xml("[Content_Types].xml");
+            Require(types?.Elements().Any(e => e.Attribute("PartName")?.Value == "/" + target &&
+                e.Attribute("ContentType")?.Value == contentType) == true, "文件内容与所选 Office 格式不匹配。", 422);
+        }
+        catch
+        {
+            archive?.Dispose();
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    public XElement? Xml(string path)
+    {
+        if (!parts.TryGetValue(path, out var entry)) return null;
+        using var input = entry.Open();
+        using var reader = XmlReader.Create(input, new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16 * MiB, IgnoreComments = true, IgnoreProcessingInstructions = true });
+        return XDocument.Load(reader, LoadOptions.PreserveWhitespace).Root;
+    }
+
+    public XElement RequiredXml(string path, string rootName)
+    {
+        var root = Xml(path);
+        Require(root?.Name.LocalName == rootName, "Office 文件的主部件缺失或格式无效。", 422);
+        return root;
+    }
+
+    public string? LinkedPart(string part, string? id) =>
+        id != null && Relations(part).TryGetValue(id, out var target) ? target : null;
+
+    public string? PartOfType(string part, string type)
+    {
+        var xml = Xml(RelationPath(part));
+        return ResolveTarget(part, xml?.Elements().FirstOrDefault(e => e.Attribute("Type")?.Value.EndsWith("/" + type, StringComparison.Ordinal) == true));
+    }
+
+    IReadOnlyDictionary<string, string> Relations(string part)
+    {
+        if (relations.TryGetValue(part, out var current)) return current;
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var rel in Xml(RelationPath(part))?.Elements() ?? [])
+        {
+            var target = ResolveTarget(part, rel);
+            if (target != null && rel.Attribute("Id") is { } id) map.TryAdd(id.Value, target);
+        }
+        return relations[part] = map;
+    }
+
+    static string RelationPath(string part)
+    {
+        var split = part.LastIndexOf('/') + 1;
+        return part[..split] + "_rels/" + part[split..] + ".rels";
+    }
+
+    static string? ResolveTarget(string source, XElement? relation)
+    {
+        if (relation?.Attribute("TargetMode")?.Value == "External" || relation?.Attribute("Target") is not { } attribute)
+            return null;
+        var target = Uri.UnescapeDataString(attribute.Value);
+        if (target.IndexOfAny(['\\', ':', '?', '#', '\0']) >= 0) return null;
+        var full = target.StartsWith('/') ? target : source[..(source.LastIndexOf('/') + 1)] + target;
+        var names = new List<string>();
+        foreach (var name in full.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (name == ".") continue;
+            if (name != "..") { names.Add(name); continue; }
+            if (names.Count == 0) return null;
+            names.RemoveAt(names.Count - 1);
+        }
+        return names.Count == 0 ? null : string.Join('/', names);
+    }
+
+    public string? Image(string path, long remaining, out int bytes)
+    {
+        bytes = 0;
+        if (!parts.TryGetValue(path, out var entry) || entry.Length is < 8 or > 5 * MiB || entry.Length > remaining) return null;
+        using var input = entry.Open();
+        var content = new byte[(int)entry.Length];
+        input.ReadExactly(content);
+        var mime = content.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ? "png" :
+            content[0] == 0xff && content[1] == 0xd8 && content[2] == 0xff ? "jpeg" :
+            content.AsSpan().StartsWith("GIF87a"u8) || content.AsSpan().StartsWith("GIF89a"u8) ? "gif" : null;
+        if (mime == null || !SafeImageSize(mime, content)) return null;
+        bytes = content.Length;
+        return "data:image/" + mime + ";base64," + Convert.ToBase64String(content);
+    }
+
+    static bool SafeImageSize(string mime, ReadOnlySpan<byte> data)
+    {
+        if (mime == "png")
+            return data.Length >= 24 && Fits(BinaryPrimitives.ReadUInt32BigEndian(data[16..]), BinaryPrimitives.ReadUInt32BigEndian(data[20..]));
+        if (mime == "gif")
+            return data.Length >= 10 && Fits(BinaryPrimitives.ReadUInt16LittleEndian(data[6..]), BinaryPrimitives.ReadUInt16LittleEndian(data[8..]));
+        for (var index = 2; index + 3 < data.Length;)
+        {
+            if (data[index++] != 0xff) return false;
+            while (index < data.Length && data[index] == 0xff) index++;
+            if (index + 2 >= data.Length) return false;
+            var marker = data[index++];
+            if (marker is 0xd9 or 0xda) return false;
+            var length = BinaryPrimitives.ReadUInt16BigEndian(data[index..]);
+            if (length < 2 || index + length > data.Length) return false;
+            if (marker is >= 0xc0 and <= 0xcf and not (0xc4 or 0xc8 or 0xcc))
+                return length >= 8 && Fits(BinaryPrimitives.ReadUInt16BigEndian(data[(index + 5)..]),
+                    BinaryPrimitives.ReadUInt16BigEndian(data[(index + 3)..]));
+            index += length;
+        }
+        return false;
+    }
+
+    static bool Fits(uint width, uint height) =>
+        width is > 0 and <= 8192 && height is > 0 and <= 8192 && width * height <= 16_000_000;
+
+    public void Dispose()
+    {
+        archive.Dispose();
+        stream.Dispose();
+    }
+}

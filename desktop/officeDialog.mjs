@@ -1,19 +1,19 @@
 import path from 'node:path';
 
-const extensions = ['docx', 'xlsx', 'doc', 'xls'];
-const formats = [
-  { name: 'Word 和 Excel', extensions: ['docx', 'xlsx', 'doc', 'xls'] },
-  { name: 'Word', extensions: ['docx', 'doc'] },
-  { name: 'Excel', extensions: ['xlsx', 'xls'] },
-];
-
 export function officeDialogs({ dialog, allowed, parent, service, runtime }) {
+  const word = runtime ? ['docx', 'doc'] : ['docx'];
+  const excel = runtime ? ['xlsx', 'xls'] : ['xlsx'];
+  const supported = [...word, ...excel];
+  const formats = [
+    { name: 'Word 和 Excel', extensions: supported },
+    { name: 'Word', extensions: word },
+    { name: 'Excel', extensions: excel },
+  ];
   let selecting = false;
   let selectedOffice;
 
-  async function select(event, run, requiresOffice = true) {
+  async function select(event, run) {
     if (!allowed(event)) throw new Error('此窗口不能访问本地文件。');
-    if (requiresOffice && !runtime) throw new Error('请使用 Office 实验启动脚本加载本机 ONLYOFFICE 运行时。');
     const owner = parent();
     if (selecting || !owner || owner.isDestroyed()) return null;
     selecting = true;
@@ -25,19 +25,23 @@ export function officeDialogs({ dialog, allowed, parent, service, runtime }) {
     pick: event => select(event, async owner => {
       selectedOffice = undefined;
       const filters = [
-        { name: '本地文档', extensions: runtime ? ['md', ...extensions] : ['md'] },
+        { name: '本地文档', extensions: ['md', ...supported] },
         { name: 'Markdown', extensions: ['md'] },
-        ...(runtime ? formats : []),
+        ...formats,
+        { name: '所有文件', extensions: ['*'] },
       ];
       const selection = await dialog.showOpenDialog(owner, { title: '打开本地文件', properties: ['openFile'], filters });
       const target = selection.filePaths[0];
       if (selection.canceled || !target || !allowed(event)) return null;
       const suffix = path.extname(target).slice(1).toLowerCase();
       if (suffix === 'md') return target;
-      if (!runtime || !extensions.includes(suffix)) throw new Error('此演示支持 Markdown、Word 和 Excel 文档。');
+      if (!runtime && (suffix === 'doc' || suffix === 'xls')) {
+        throw new Error('只读预览支持 .docx 和 .xlsx。旧格式请先转换。');
+      }
+      if (!supported.includes(suffix)) throw new Error('支持 Markdown（.md）、Word（.docx）和 Excel（.xlsx）文档。');
       selectedOffice = { path: target, frame: event.senderFrame, validUntil: Date.now() + 120000 };
       return target;
-    }, false),
+    }),
     open: (event, requestedPath, workspaceId) => select(event, async owner => {
       const approved = selectedOffice;
       selectedOffice = undefined;
@@ -55,6 +59,7 @@ export function officeDialogs({ dialog, allowed, parent, service, runtime }) {
       return service().request('office.open', { path: selection.filePaths[0] });
     }),
     saveAs: (event, input) => select(event, async owner => {
+      if (!runtime) throw new Error('当前 Office 文档为只读预览。');
       const { sessionId, revision, name, kind } = input;
       if (typeof sessionId !== 'string' || !Number.isInteger(revision) || typeof name !== 'string' ||
           !['word', 'cell'].includes(kind)) throw new Error('文档会话参数无效。');

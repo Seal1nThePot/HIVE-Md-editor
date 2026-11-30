@@ -3,6 +3,7 @@ export type OfficeSession = {
   name: string;
   kind: 'word' | 'cell';
   format: 'docx' | 'xlsx' | 'doc' | 'xls';
+  preview?: true;
   revision: number;
   dirty: boolean;
 };
@@ -13,6 +14,10 @@ export const officeChannel = 'hive-office';
 
 export function officeSessionPath(session: OfficeSession) {
   return '/api/office/sessions/' + encodeURIComponent(session.sessionId);
+}
+
+export function officePreviewPath(session: OfficeSession) {
+  return '/api/office-preview/' + encodeURIComponent(session.sessionId);
 }
 
 export async function requireOfficeResponse(response: Response) {

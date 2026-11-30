@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { localDocumentError } from '../files/writeDocument';
 import {
-  officeChannel, officeOrigin, officeSessionPath, requireOfficeResponse, requiresModernFormat, type OfficeSession,
+  officeChannel, officeOrigin, officePreviewPath, officeSessionPath, requireOfficeResponse, requiresModernFormat, type OfficeSession,
 } from './officeSession';
 import { readOfficeTheme, type OfficeTheme, type OfficeViewMode } from './officeTheme';
+import { OfficePreview } from './OfficePreview';
+import type { PreviewContent } from './previewTypes';
 import './office.css';
 
 const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
@@ -18,6 +20,7 @@ type Pending<T> = {
 type Appearance = { mode: OfficeViewMode; palette: OfficeTheme };
 type ActiveOffice = {
   session: OfficeSession;
+  preview?: PreviewContent;
   bridgeId: string;
   generation: number;
   dirty: boolean;
@@ -58,18 +61,23 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
         if (prior && !await prepareOwner(prior)) return false;
         const session = await window.hiveDesktop!.openOffice!(path, workspaceId);
         if (!session) return false;
-        if (prior) {
-          try { await releaseOwner(prior); }
-          catch (failure) {
-            await fetch(officeSessionPath(session) + '?revision=0', { method: 'DELETE' }).catch(() => {});
-            throw failure;
+        const source = session.preview ? officePreviewPath(session) : officeSessionPath(session) + '?revision=0';
+        let content: PreviewContent | undefined;
+        try {
+          if (session.preview) {
+            const response = await requireOfficeResponse(await fetch(source));
+            content = await response.json() as PreviewContent;
           }
+          if (prior) await releaseOwner(prior);
+        } catch (failure) {
+          await fetch(source, { method: 'DELETE' }).catch(() => {});
+          throw failure;
         }
         active.current = {
-          session, bridgeId: crypto.randomUUID(), generation: 0, dirty: false, ready: false, composing: false,
+          session, preview: content, bridgeId: crypto.randomUUID(), generation: 0, dirty: false, ready: !!content, composing: false,
           loading: new AbortController(), appearance: null, pendingAppearance: null, appearanceRevision: 0,
         };
-        setStatus('正在载入编辑器…');
+        setStatus(content ? '' : '正在载入编辑器…');
         publish();
         return true;
       } finally {
@@ -129,7 +137,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
   }
 
   async function refreshState(owner: ActiveOffice) {
-    if (!owner.ready) return;
+    if (!owner.ready || owner.preview) return;
     const requestId = crypto.randomUUID();
     const current = await new Promise<State>((resolve, reject) => {
       const timer = window.setTimeout(() => {
@@ -201,7 +209,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
 
   function save(saveAs = false, fromEditor = false) {
     const owner = active.current;
-    return owner ? run(() => write(owner, saveAs, fromEditor)) : Promise.resolve(true);
+    return owner?.preview ? Promise.resolve(false) : owner ? run(() => write(owner, saveAs, fromEditor)) : Promise.resolve(true);
   }
 
   async function prepareOwner(owner: ActiveOffice) {
@@ -212,7 +220,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
 
   async function releaseOwner(owner: ActiveOffice) {
     if (owner.dirty) throw new Error('当前 Office 文档仍有未保存的修改。');
-    await requireOfficeResponse(await fetch(officeSessionPath(owner.session) + '?revision=' + owner.session.revision, { method: 'DELETE' }));
+    if (!owner.preview) await requireOfficeResponse(await fetch(officeSessionPath(owner.session) + '?revision=' + owner.session.revision, { method: 'DELETE' }));
     owner.loading.abort();
     if (owner.pendingAppearance) window.clearTimeout(owner.pendingAppearance.timer);
     active.current = null;
@@ -248,7 +256,7 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
   }
 
   function applyAppearance(owner: ActiveOffice, mode?: OfficeViewMode) {
-    if (!owner.ready) return;
+    if (!owner.ready || owner.preview) return;
     const prior = owner.pendingAppearance ?? owner.appearance;
     const palette = readOfficeTheme(window.document.documentElement);
     if (!palette) return;
@@ -331,11 +339,11 @@ export function useOffice(onFocus?: () => void, onSavedAs?: () => void) {
     return () => observer.disconnect();
   }, []);
 
-  const surface = document && <section className="office-panel" aria-label="Office 编辑器">
+  const surface = document && <section className="office-panel" aria-label={document.preview ? "Office 只读预览" : "Office 编辑器"} onFocusCapture={document.preview ? () => onFocus?.() : undefined}>
     {!document.ready && !error && <span className="office-loading" role="status">{status}</span>}
     {error && <p className="office-error" role="alert">{error}</p>}
-    <iframe key={document.session.sessionId} ref={frame} title="ONLYOFFICE" sandbox="allow-scripts allow-same-origin"
-      src={officeOrigin + '/app/frame.html?' + new URLSearchParams({ parent: window.location.origin, session: document.bridgeId })} />
+    {document.preview ? <OfficePreview key={document.session.sessionId} content={document.preview}/> : <iframe key={document.session.sessionId} ref={frame} title="ONLYOFFICE" sandbox="allow-scripts allow-same-origin"
+      src={officeOrigin + '/app/frame.html?' + new URLSearchParams({ parent: window.location.origin, session: document.bridgeId })} />}
   </section>;
 
   return {

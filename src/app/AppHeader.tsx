@@ -21,6 +21,7 @@ type AppHeaderProps = {
     officeActive?: boolean;
     officeBusy?: boolean;
     officeCanSave?: boolean;
+    officePreview?: boolean;
     scratchActive?: boolean;
     fileWorkspace: ReturnType<typeof useFileWorkspace>;
     file: string;
@@ -32,7 +33,7 @@ type AppHeaderProps = {
 };
 
 /** 顶栏：写作空间、保存/自动保存、帮助、模型、面板切换器、锁定/设置。 */
-export function AppHeader({ workspace, openSettings, openHistory, switchRepository, save, fileWorkspace, file, fileBusy, openingFile, leftOpen, setError, setHelp, openLocalFile, openHiveAgent, annotationTool, toggleAnnotationTool, officeActive, officeBusy, officeCanSave, scratchActive }: AppHeaderProps) {
+export function AppHeader({ workspace, openSettings, openHistory, switchRepository, save, fileWorkspace, file, fileBusy, openingFile, leftOpen, setError, setHelp, openLocalFile, openHiveAgent, annotationTool, toggleAnnotationTool, officeActive, officeBusy, officeCanSave, officePreview, scratchActive }: AppHeaderProps) {
     const desktop=useDesktopPanels(),{bindings}=useShortcutPreferences();
     return (
         <header className="app-header" onPointerDown={event=>{if(desktop.enabled)desktop.beginDrag('$main',event);}}
@@ -42,7 +43,7 @@ export function AppHeader({ workspace, openSettings, openHistory, switchReposito
         <RecentRepositoryMenu info={fileWorkspace.info} onSwitch={switchRepository} onManage={()=>workspace.reveal('repositories')} onError={setError}/>
         <div className="quick-file-actions" aria-label="文档保存与帮助操作">
           <div className="save-with-autosave">
-            <button type="button" className="header-save-button" aria-label={officeActive?'保存 Office 文档':scratchActive?'保存自由草稿':'保存正文'} title={`保存 · ${shortcutLabel(bindings,'save')}`} disabled={officeActive?!officeCanSave:!file||fileBusy} data-opening-file={!officeActive&&!scratchActive&&file&&openingFile||undefined} onClick={()=>void save()}><Save size={16}/></button>
+            {!(officeActive&&officePreview)&&<button type="button" className="header-save-button" aria-label={officeActive?'保存 Office 文档':scratchActive?'保存自由草稿':'保存正文'} title={`保存 · ${shortcutLabel(bindings,'save')}`} disabled={officeActive?!officeCanSave:!file||fileBusy} data-opening-file={!officeActive&&!scratchActive&&file&&openingFile||undefined} onClick={()=>void save()}><Save size={16}/></button>}
             {!officeActive&&!scratchActive&&<label className="auto-save-toggle" data-no-drag title={fileWorkspace.info.autoSave?'自动保存已开启 · 点击关闭':'自动保存已关闭 · 点击开启'}><input type="checkbox" role="switch" aria-label="自动保存正文" checked={fileWorkspace.info.autoSave} onChange={event=>void fileWorkspace.update({autoSave:event.target.checked}).catch(error=>setError(error.message))}/></label>}
           </div>
           {openLocalFile&&<button className="header-office" type="button" disabled={officeBusy||fileBusy} onClick={openLocalFile}>打开本地文件</button>}

@@ -947,7 +947,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
         return;
       }
       if(officeActive&&activeTextSource.current!=='scratch'){
-        if(matches('save')){event.preventDefault();event.stopPropagation();void office.save();}
+        if(matches('save')){event.preventDefault();event.stopPropagation();if(!office.session?.preview)void office.save();}
         else if(matches('openFiles')&&!dialogOpen&&!event.repeat){event.preventDefault();event.stopPropagation();openDocumentList();}
         return;
       }
@@ -1057,7 +1057,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
       <AppHeader
         workspace={workspace} openHiveAgent={openHiveAgent} openSettings={openSettings} annotationTool={annotationTool} toggleAnnotationTool={()=>setAnnotationTool(active=>!active)} openHistory={showHistory} switchRepository={switchWorkspace}
         save={officeActive?async()=>{await office.save();}:scratchActiveWithOffice?async()=>{await sessionCallbacks.current.prepareScratch?.();}:save} fileWorkspace={fileWorkspace}
-        openLocalFile={openLocalDocument} officeActive={officeActive} officeBusy={office.busy} officeCanSave={office.canSave}
+        openLocalFile={openLocalDocument} officeActive={officeActive} officeBusy={office.busy} officeCanSave={office.canSave} officePreview={office.session?.preview}
         scratchActive={scratchActiveWithOffice} file={scratchActiveWithOffice?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
       <Ribbon visible={!officeActive&&appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
         onCommand={ribbonCommand} editorReady={activeTextSource.current==='scratch'?workspace.isOpen('scratch')&&!!scratchView.current:!!view.current}
@@ -1146,7 +1146,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
             {documentPanel.positionLocked&&<Icon name="panel.positionLocked" className="panel-position-lock-icon" size={11}/>}
           </div>
           {documentPath&&fileConflicts[documentPath]&&<div className="file-conflict" role="alert"><span>{fileConflicts[documentPath]}</span><button type="button" onClick={()=>reloadFromDisk(id)}>重新读取磁盘</button>{!external&&<button type="button" onClick={()=>{activateEditor(id);openSaveAs(documentPath);}}>另存本地副本</button>}</div>}
-          {id===OFFICE_EDITOR?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty} canSave={office.canSave}
+          {id===OFFICE_EDITOR?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} preview={office.session.preview} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty} canSave={office.canSave}
               viewMode={office.viewMode} setViewMode={office.setViewMode} save={()=>void office.save()} saveAs={()=>void office.saveAs()} close={()=>void closeOfficeTab()}/>}{office.surface}</>:external?<><div className="external-document-bar">
             <span title={external.disk.path}>{external.editable?'仓库外文稿':'仓库外 · 只读预览'} · {external.disk.path}</span>
             {external.editable?<button type="button" disabled={!session.dirty||fileBusy} onClick={()=>void saveSession(id)}>保存到原文件</button>:

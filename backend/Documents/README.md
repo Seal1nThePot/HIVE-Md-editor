@@ -1,5 +1,9 @@
 # 文档后端管线
 
+## 0.2.3 自研只读预览
+
+默认启动的 Office 路径见 [Office 只读预览](../../docs/office-preview.md)。`Preview/` 负责 OOXML 包读取和一次性预览数据。Word 及 Excel 的只读模型由各自目录维护。下文记录配置 ONLYOFFICE 运行时后的编辑实验。
+
 | 格式 | 维护位置 | 负责的行为 |
 | --- | --- | --- |
 | Markdown `.md` | [`Markdown/`](Markdown/) | 仓库和仓库外的文本读写、BOM 和换行、2,000,000 字节上限、Markdown 历史、标注、参考和图片。 |
