@@ -49,7 +49,7 @@ sealed record ExcelFitSourceRequest(string SheetId, string Axis, int[] Indices, 
 }
 
 sealed record ExcelFitTrack(int Index, double Pixels);
-sealed record ExcelFitEntry(int Index, string Text, bool Wrap, bool Bold, bool Italic, double? ColumnWidth);
+sealed record ExcelFitEntry(int Index, string Text, bool Wrap, bool Bold, bool Italic, double? ColumnWidth, string? FontFamily, double? FontSize);
 sealed record ExcelFitSource(string SheetId, string Axis, int Generation, int Revision, double DefaultPixels,
     ExcelFitTrack[] Tracks, List<ExcelFitEntry> Entries);
 
@@ -104,7 +104,8 @@ sealed partial class ExcelPreview
             var cell = ReadCell(declaration.Attr("name") ?? "工作表", element, point.Row, point.Column, editable: false);
             if (cell.Text.Length == 0 || cell.FormulaStatus is "skipped" or "unverified") continue;
             entries.Add(new(rows ? point.Row : point.Column, cell.Text, wrap != null || cell.Style?.Wrap == true, cell.Style?.Bold == true,
-                cell.Style?.Italic == true, rows ? mergedWidths.GetValueOrDefault(point, widths[point.Column]) : null));
+                cell.Style?.Italic == true, rows ? mergedWidths.GetValueOrDefault(point, widths[point.Column]) : null,
+                cell.Style?.FontFamily, cell.Style?.FontSize));
         }
         return new(request.SheetId, request.Axis, generation, revision, defaultPixels,
             tracks.OrderBy(track => track.Key).Select(track => new ExcelFitTrack(track.Key, track.Value)).ToArray(), entries);

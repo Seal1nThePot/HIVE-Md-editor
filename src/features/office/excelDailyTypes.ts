@@ -46,7 +46,7 @@ export type ExcelFitSourceRequest = { sheetId: string; axis: ExcelAxis; indices:
 export class ExcelFitLimitError extends Error {}
 export type ExcelFitTrack = { index: number; pixels: number };
 export type ExcelFitEntry = {
-  index: number; text: string; wrap: boolean; bold: boolean; italic: boolean; columnWidth?: number;
+  index: number; text: string; wrap: boolean; bold: boolean; italic: boolean; columnWidth?: number; fontFamily?: string; fontSize?: number;
 };
 export type ExcelFitSource = { sheetId: string; axis: ExcelAxis; generation: number; revision: number; defaultPixels: number;
   tracks: ExcelFitTrack[]; entries: ExcelFitEntry[] };

@@ -20,7 +20,8 @@ sealed record ExcelCell(int Row, int Column, string Text, string? Formula, strin
     ExcelConditionalStyle? ConditionalStyle = null);
 sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
-sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap);
+sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap,
+    string? FontFamily = null, double? FontSize = null);
 
 sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
@@ -118,21 +119,37 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         var fonts = root.Child("fonts").Children("font").ToArray();
         var fills = root.Child("fills").Children("fill").ToArray();
         var bases = root.Child("cellStyleXfs").Children("xf").ToArray();
-        foreach (var format in root.Child("cellXfs").Children("xf").Take(65000))
+        var formats = root.Child("cellXfs").Children("xf").Take(65000);
+        var defaultFormat = formats.FirstOrDefault();
+        var defaultBasis = At(bases, defaultFormat.Attr("xfId").Integer(-1));
+        var defaultFont = defaultFormat == null ? At(fonts, 0) : At(fonts, FormatAttribute(defaultFormat, defaultBasis, "fontId", "applyFont"));
+        var defaultFamily = FontFamily(defaultFont);
+        var defaultPixels = FontPixels(defaultFont);
+        foreach (var format in formats)
         {
             var basis = At(bases, format.Attr("xfId").Integer(-1));
             var font = At(fonts, FormatAttribute(format, basis, "fontId", "applyFont"));
+            var family = FontFamily(font);
+            var pixels = FontPixels(font);
+            // Keep the grid's current normal font for equivalent cell formats, including bold-only changes.
+            var distinctFont = !string.Equals(family, defaultFamily, StringComparison.OrdinalIgnoreCase) || pixels != defaultPixels;
             var fill = At(fills, FormatAttribute(format, basis, "fillId", "applyFill")).Child("patternFill");
             var alignment = (format.Attr("applyAlignment") is "0" or "false" ? null : format.Child("alignment")) ?? basis.Child("alignment");
             var style = new CellStyle(fill.Attr("patternType") == "solid" ? XmlValues.Hex(fill.Child("fgColor").Attr("rgb")) : null,
                 XmlValues.Hex(font.Child("color").Attr("rgb")), font.Child("b")?.Enabled() == true, font.Child("i")?.Enabled() == true,
                 font.Child("u") is { } underline && underline.Attr("val") != "none" && underline.Enabled(),
                 alignment.Attr("horizontal") switch { "left" => "left", "center" => "center", "right" => "right", _ => null },
-                alignment.Attr("wrapText") is "1" or "true");
+                alignment.Attr("wrapText") is "1" or "true", distinctFont ? family : null, distinctFont ? pixels : null);
             styles.Add((FormatAttribute(format, basis, "numFmtId", "applyNumberFormat"),
                 style == new CellStyle(null, null, false, false, false, null, false) ? null : style));
         }
     }
+
+    static string? FontFamily(XElement? font) => font.Child("name").Attr("val") is { Length: > 0 and <= 64 } family &&
+        family.All(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '_') ? family : null;
+
+    static double? FontPixels(XElement? font) => font.Child("sz").Attr("val").Number() is double points && points is >= 1 and <= 409 ?
+        points * 4 / 3 : null;
 
     static T? At<T>(T[] items, int index) where T : class => index >= 0 && index < items.Length ? items[index] : null;
 

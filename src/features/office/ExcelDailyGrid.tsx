@@ -2,6 +2,7 @@ import { memo, type CSSProperties, type HTMLAttributes, type PointerEvent, type 
 import { formulaTooltip } from './ExcelPreview';
 import type { ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, type ExcelPosition, type ExcelRange } from './excelSelection';
+import { excelFontFamily } from './excelTypography';
 import { EXCEL_COLUMNS, EXCEL_ROWS, type ExcelTrack, type excelAxisView } from './excelVirtualGeometry';
 import { useExcelTrackSizing, type ExcelTrackSizing } from './useExcelTrackSizing';
 import './excel-sizing.css';
@@ -125,6 +126,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
           height: rowTrack.frozen ? Math.min(height, vertical.bodyOrigin - rowTrack.start) : height,
           zIndex: frozen ? (rowTrack.frozen && columnTrack.frozen ? 4 : 3) : 1,
           clipPath: clip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
+          fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize,
           fontStyle: style?.italic ? 'italic' : undefined, textDecoration: style?.underline ? 'underline' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) }}>
         <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{fragment ? undefined : labels.text}</div>
         {canFilter && !fragment && <button type="button" className="excel-grid-cell-action excel-grid-filter" aria-haspopup="dialog"

@@ -111,4 +111,15 @@ describe('Excel track sizing', () => {
       .rejects.toBeInstanceOf(ExcelFitLimitError);
     expect(fitSource).not.toHaveBeenCalled();
   });
+
+  it('accounts for a larger supplied cell font in row measurement', async () => {
+    const { owner } = measurementDocument();
+    const fitSource = async () => ({
+      sheetId: '1', axis: 'row', generation: 5, revision: 0, defaultPixels: 20,
+      tracks: [{ index: 15, pixels: 20 }],
+      entries: [{ index: 15, text: 'Title', wrap: false, bold: false, italic: false, fontFamily: 'Microsoft YaHei', fontSize: 35 }],
+    });
+    const editor = { fitSource, currentGeneration: () => 5 } as unknown as ExcelEditorModel;
+    expect(await fitWorksheetTracks(owner, sheet, editor, 'row', [15])).toEqual({ axis: 'row', sizes: [{ index: 15, size: 38.25 }] });
+  });
 });
