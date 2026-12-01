@@ -1,4 +1,4 @@
-# HIVE Excel 工作表试用运行手册
+# HIVE 文档与 Office 试用运行手册
 
 窗口归属见 [窗口契约](panel-lifecycle.md)。运行包结构与退出协议见 [桌面封装](packaging.md)。
 
@@ -11,6 +11,8 @@ Excel 实时编辑试用入口为 `D:\HIVE context\.work\027-excel-live\integrat
 Excel 功能区试用入口为 `D:\HIVE context\.work\027-excel-ribbon\integration\Start HIVE Excel Ribbon Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-excel-ribbon`，应用包版本沿用 `0.2.6`。
 
 文档标签试用入口为 `D:\HIVE context\.work\027-document-tabs\integration\Start HIVE Document Tabs Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-document-tabs`，应用包版本沿用 `0.2.6`。
+
+Word、Excel、Markdown 和 TXT 合并试用入口为 `D:\HIVE context\.work\027-office-preview\integration\Start HIVE Office Preview Trial.cmd`。试用工作树为 `0.2.7-office-preview`，使用独立资料目录。应用包版本沿用 `0.2.6`。
 
 ### Hive-agent 配对
 
@@ -70,6 +72,12 @@ npm run verify:package  # 校验 ASAR、C# 运行时和资源文件
 - Markdown 标签到自己的编辑栏执行保存、撤销、格式、插入、查找和替换。草稿本有自己的编辑栏。外部 Markdown 先以只读打开，点击「切换到编辑」后可修改，并通过「保存到原文件」写回。
 - TXT 标签内显示保存、另存副本、编码和状态。编码默认自动识别，也可手动选用 GB18030。若磁盘存在新的内容，编辑栏会显示冲突，并提供保留草稿时另存副本或重读的操作。
 - 顶部「工作区视图」用于管理面板和已保存的工作区布置。Excel 保留工作簿标签内的功能区和保存操作。
+
+### Word 局部编辑
+
+- 从左侧打开 `.docx` 后，双击可编辑段落或聚焦后按 Enter。可在同一段内替换正文或普通表格单元格的文字。按 Enter 或点「应用段落」更新工作副本并重排页面，按 Esc 或点「取消段落编辑」可放弃当前段的输入。
+- 使用文档内「撤销」「重做」或 Ctrl+Z、Ctrl+Y 恢复已应用的修改。点击「保存文档」或按 Ctrl+S 写回原文件。保存冲突时，外部文件和当前草稿都会保留。确认放弃草稿后，关闭再重开可读取磁盘上的版本。
+- 支持 50% 至 200% 的页面缩放。受保护文档以及包含字段、链接、修订或其他不支持结构的段落以只读预览显示。跨段编辑和页面结构编辑留待后续版本。
 
 ## 3. 环境变量
 
