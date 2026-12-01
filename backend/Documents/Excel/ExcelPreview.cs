@@ -343,8 +343,8 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         return col > 0 && int.TryParse(value.AsSpan(offset), NumberStyles.None, CultureInfo.InvariantCulture, out row) && row is >= 1 and <= 1048576;
     }
 
-    static double ColumnWidth(double value) => Math.Clamp(Math.Floor(value * 7 + 5), 18, 600);
-    static double RowHeight(double value) => Math.Clamp(value * 4 / 3, 12, 409 * 4d / 3);
+    static double ColumnWidth(double value) => Math.Clamp(Math.Floor(value * 7 + 5), 18, ExcelDailyEdit.MaxColumnWidth * 7 + 5);
+    static double RowHeight(double value) => Math.Clamp(value * 4 / 3, 12, ExcelDailyEdit.MaxRowHeight * 4d / 3);
 
     string Format(string value, int id)
     {

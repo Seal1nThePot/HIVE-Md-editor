@@ -17,10 +17,10 @@ const sheet = {
 
 describe('Excel track sizing', () => {
   it('round trips the guide width through the viewport width conversion', () => {
-    for (const pixels of [18, 26, 84, 97, 230, 599, 600])
+    for (const pixels of [18, 26, 84, 97, 230, 599, 600, 1055, 1534, 1789, 1790])
       expect(Math.floor(trackDimensions('column', pixels).size * 7 + 5)).toBe(pixels);
     expect(trackDimensions('column', -42).pixels).toBe(18);
-    expect(trackDimensions('column', 9_000).pixels).toBe(600);
+    expect(trackDimensions('column', 9_000)).toEqual({ size: 255, pixels: 1790 });
     expect(trackDimensions('row', 44)).toEqual({ size: 33, pixels: 44 });
     expect(trackDimensions('row', 9_000).size).toBe(409);
   });

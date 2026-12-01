@@ -12,6 +12,8 @@ internal static partial class ExcelDailyEdit
 {
     internal const int MaxRows = 1_048_576;
     internal const int MaxColumns = 16_384;
+    internal const int MaxColumnWidth = 255;
+    internal const int MaxRowHeight = 409;
     const int MaxCellsPerOperation = 100_000;
     const string UnsafeCell = "这个操作会改动合并、共享公式、数组公式或其他特殊单元格。";
     static readonly Regex EncodedText = new("_(?=[xX][0-9a-fA-F]{4}_)", RegexOptions.CultureInvariant);

@@ -15,14 +15,18 @@ export type ExcelTrackSizing = {
 };
 
 export const MAX_DRAG_RESIZE_TRACKS = 100_000;
+const MAX_COLUMN_WIDTH = 255;
+const MAX_ROW_HEIGHT = 409;
+const COLUMN_DIGIT_PIXELS = 7;
+const COLUMN_PADDING = 5;
 
 export function trackDimensions(axis: ExcelAxis, requestedPixels: number) {
   if (axis === 'row') {
-    const size = Math.max(9, Math.min(409, Math.round(requestedPixels * 75) / 100));
+    const size = Math.max(9, Math.min(MAX_ROW_HEIGHT, Math.round(requestedPixels * 75) / 100));
     return { size, pixels: size * 4 / 3 };
   }
-  const pixels = Math.max(18, Math.min(600, Math.round(requestedPixels)));
-  const size = Math.ceil((pixels - 5) * 100 / 7) / 100;
+  const pixels = Math.max(18, Math.min(MAX_COLUMN_WIDTH * COLUMN_DIGIT_PIXELS + COLUMN_PADDING, Math.round(requestedPixels)));
+  const size = Math.ceil((pixels - COLUMN_PADDING) * 100 / COLUMN_DIGIT_PIXELS) / 100;
   return { size, pixels };
 }
 

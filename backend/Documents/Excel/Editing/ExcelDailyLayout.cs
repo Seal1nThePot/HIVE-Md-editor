@@ -12,7 +12,7 @@ internal static partial class ExcelDailyEdit
     {
         var start = ReadInt(args, "start", 1, MaxRows);
         var end = ReadInt(args, "end", start, MaxRows);
-        var size = ReadDouble(args, "size", 0.1, 409);
+        var size = ReadDouble(args, "size", 0.1, MaxRowHeight);
         Require(end - start < MaxCellsPerOperation, "Excel 操作范围过大。", 413);
         var grid = new Grid(sheet);
         for (var rowNumber = start; rowNumber <= end; rowNumber++)
@@ -58,7 +58,7 @@ internal static partial class ExcelDailyEdit
     {
         var start = ReadInt(args, "start", 1, MaxColumns);
         var end = ReadInt(args, "end", start, MaxColumns);
-        var size = ReadDouble(args, "size", 0.1, 255);
+        var size = ReadDouble(args, "size", 0.1, MaxColumnWidth);
         var columns = WorksheetColumns(sheet) ?? AddToWorksheet(sheet, "cols");
         SetColumnWidth(columns, start, end, size);
     }
@@ -108,7 +108,7 @@ internal static partial class ExcelDailyEdit
         {
             Object(item);
             var index = ReadInt(item, "index", 1, bounds);
-            var size = ReadDouble(item, "size", rows ? 0.75 : 0.1, rows ? 409 : 255);
+            var size = ReadDouble(item, "size", rows ? 0.75 : 0.1, rows ? MaxRowHeight : MaxColumnWidth);
             Require(sizes.TryAdd(index, size), "Excel 自动适应包含重复行列。");
         }
         if (rows)
