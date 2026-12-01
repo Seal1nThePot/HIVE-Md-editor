@@ -161,6 +161,7 @@ internal static partial class ExcelDailyEdit
                 Require(!ReadRangeList(attribute.Value).Any(permutation.Touches),
                     "移动范围会改变条件格式、数据验证或其他区域设置。", 409);
         }
+        Require(!ValidationSourceRanges(sheet).Any(permutation.Touches), "移动会改变数据验证的下拉来源，请先调整该规则。", 409);
 
         foreach (var geometry in new[] { "rowBreaks", "colBreaks" })
         {

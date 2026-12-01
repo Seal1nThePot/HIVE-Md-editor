@@ -111,6 +111,7 @@ internal static partial class ExcelDailyEdit
         var ns = sheet.Name.Namespace;
         if (Element(sheet, "autoFilter") is { } filter)
             Require(!IsMoved(Range(filter.Attribute("ref")?.Value ?? "")), "剪切范围包含正在筛选的单元格，请先清除筛选。", 409);
+        Require(!ValidationSourceRanges(sheet).Any(IsMoved), "剪切会改变数据验证的下拉来源，请先调整该规则。", 409);
         foreach (var reference in sheet.Descendants().Where(node => node.Name.Namespace == ns &&
             node.Name.LocalName is "dataValidation" or "conditionalFormatting" or "ignoredError" or "hyperlink")
             .SelectMany(node => node.Attributes().Where(attribute => attribute.Name.LocalName is "sqref" or "ref")))

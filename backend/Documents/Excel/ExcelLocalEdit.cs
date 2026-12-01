@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Hive.Documents.Excel.Editing;
 using Hive.Documents.Excel.Formula;
 using Hive.Documents.Preview;
 using static Hive.J;
@@ -126,6 +127,17 @@ static class ExcelLocalEdit
             text.SetAttributeValue(XNamespace.Xml + "space", "preserve");
         }
         var calculation = ExcelFormulaEdit.Recalculate(package, workbook, new FormulaCellAddress(edit.Sheet, row, column), changes);
+        string[]? strings = null;
+        string[] SharedStrings()
+        {
+            if (strings != null) return strings;
+            var path = package.PartOfType(package.MainPart, "sharedStrings");
+            return strings = path == null ? [] : (changes.GetValueOrDefault(path)?.Root ?? package.Xml(path)).Children("si")
+                .Select(ExcelPreview.RichText).ToArray();
+        }
+        ExcelDailyEdit.EnforceListValidation(sheet, [edit.Address], SharedStrings, edit.Sheet, calculation);
+        foreach (var changed in changes.Values.Where(item => item.Root?.Name.LocalName == "worksheet"))
+            ExcelDailyEdit.RefreshFilter(changed.Root!, SharedStrings);
         return new(changes.Select(change => new OfficePartEdit(change.Key, change.Value)).ToArray(), calculation);
     }
 }

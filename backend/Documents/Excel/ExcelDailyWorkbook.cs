@@ -44,6 +44,8 @@ sealed class ExcelDailyWorkbook
         if (kind is "moveCells" or "copyCells" && args.TryGetProperty("sourceSheetId", out var source))
             Require(source.ValueKind == JsonValueKind.String && source.GetString() == sheetId, "当前仅支持同一工作表内的单元格复制与移动。", 409);
         ExcelFormulaEdit? calculation = null;
+        string[]? sharedStrings = null;
+        string[] Strings() => sharedStrings ??= SharedStrings();
         if (kind == "addSheet")
         {
             RequireWritableStructure();
@@ -81,8 +83,12 @@ sealed class ExcelDailyWorkbook
                 {
                     ApplyFormatting(sheet.Document, args);
                 }
+                else if (kind == "conditionalFormat")
+                {
+                    ApplyConditionalFormatting(sheet.Document, args);
+                }
                 else affected = ExcelDailyEdit.Apply(sheet.Document, kind, args,
-                    kind is "sort" or "filter" or "replace" ? SharedStrings() : null);
+                    kind is "sort" or "filter" or "replace" ? Strings() : null);
 
                 if (kind == "setCells" && args.TryGetProperty("wrapText", out var wrap))
                 {
@@ -110,11 +116,32 @@ sealed class ExcelDailyWorkbook
                         calculation = ExcelFormulaEdit.Recalculate(package, workbookRoot, seeds, changes);
                     }
                 }
+                if (kind is "setCells" or "fill" or "copyCells" or "replace")
+                    ExcelDailyEdit.EnforceListValidation(sheet.Document.Root!, affected, Strings, sheet.Name, calculation);
             }
         }
+        if (calculation != null)
+            foreach (var document in changes.Values.Where(document => document.Root?.Name.LocalName == "worksheet"))
+                ExcelDailyEdit.RefreshFilter(document.Root!, Strings);
         var parts = changes.Select(item => new OfficePartEdit(item.Key, item.Value, added.Contains(item.Key)))
             .Concat(removed.Select(path => new OfficePartEdit(path, null))).ToArray();
         return new(parts, calculation);
+    }
+
+    void ApplyConditionalFormatting(XDocument sheet, JsonElement args)
+    {
+        var clear = args.TryGetProperty("clear", out var flag) && flag.ValueKind == JsonValueKind.True;
+        if (clear)
+        {
+            var existing = package.PartOfType(package.MainPart, "styles");
+            var style = existing == null ? null : Part(existing, "styleSheet", workbookRoot.Name.Namespace).Document;
+            ExcelDailyEdit.ConditionalFormat(sheet, style, args);
+            return;
+        }
+        var part = LoadOrCreateStyles();
+        var previous = new XDocument(part.Document);
+        ExcelDailyEdit.ConditionalFormat(sheet, part.Document, args);
+        if (!XNode.DeepEquals(previous, part.Document)) changes[part.Path] = part.Document;
     }
 
     void ApplyFormatting(XDocument sheet, JsonElement args, IReadOnlyList<string>? edited = null)

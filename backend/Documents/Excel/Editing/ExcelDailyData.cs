@@ -6,6 +6,10 @@ using static Hive.J;
 
 namespace Hive.Documents.Excel.Editing;
 
+sealed record ExcelFilterOption(string Value, string Label);
+sealed record ExcelFilterColumn(int Column, string[]? Selected, ExcelFilterOption[] Options);
+sealed record ExcelFilterView(string Range, bool Editable, bool CanClear, ExcelFilterColumn[] Columns);
+
 internal static partial class ExcelDailyEdit
 {
     static readonly XNamespace EditNamespace = "urn:hive-context:spreadsheet-editing";
@@ -152,10 +156,11 @@ internal static partial class ExcelDailyEdit
             var index = criterion.Attribute("colId")?.Value.Integer(-1) ?? -1;
             Require(criterion.Name == ns + "filterColumn" && index >= 0 && index < range.Width &&
                 settings is [var filters] && filters.Name == ns + "filters" &&
+                filters.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == "blank") &&
                 filters.Elements().All(item => item.Name == ns + "filter" && item.Attribute("val") is not null),
                 "已有筛选使用其他规则，无法安全替换。", 409);
             var list = settings[0];
-            var values = list.Elements(ns + "filter").Select(element => element.Attribute("val")!.Value)
+            var values = list.Elements(ns + "filter").Select(element => ExcelLocalEdit.DecodeText(element.Attribute("val")!.Value))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (list.Attribute("blank")?.Value is "1" or "true") values.Add("");
             Require(!selections.Any(item => item.Column == range.Start.Column + index),
@@ -167,12 +172,66 @@ internal static partial class ExcelDailyEdit
 
     static bool IsHidden(XElement row) => row.Attribute("hidden")?.Value is "1" or "true";
 
+    static string FilterToken(XElement? cell, IReadOnlyList<string>? sharedStrings) => ReadScalar(cell, sharedStrings).Text;
+
     static bool Passes(Grid grid, int row, IEnumerable<FilterSelection> filters, IReadOnlyList<string>? sharedStrings)
     {
-        var visible = true;
-        foreach (var filter in filters)
-            visible &= filter.Values.Contains(ReadKey(grid.Get(new(row, filter.Column)), sharedStrings).Text);
-        return visible;
+        return filters.All(filter => filter.Values.Contains(FilterToken(grid.Get(new(row, filter.Column)), sharedStrings)));
+    }
+
+    static bool CanManageFilter(Grid grid, XElement filter, CellRange range, FilterSelection[] rules,
+        IReadOnlyList<string>? sharedStrings) => filter.Attribute(ManagedFilter)?.Value == "1" || rules.Length == 0 ||
+        !grid.Rows.Any(row => row.Key > range.Start.Row && row.Key <= range.End.Row &&
+            IsHidden(row.Value) && !Passes(grid, row.Key, rules, sharedStrings));
+
+    internal static ExcelFilterView? ReadFilter(XElement sheet, IReadOnlyList<string> sharedStrings,
+        IReadOnlyList<ExcelCell> cells, bool editable)
+    {
+        var filter = Element(sheet, "autoFilter");
+        if (!TryRange(filter?.Attribute("ref")?.Value, out var range)) return null;
+        try
+        {
+            var grid = new Grid(sheet);
+            var rules = ExistingFilters(filter!, range);
+            var manageable = editable && Element(sheet, "tableParts") is null && CanManageFilter(grid, filter!, range, rules, sharedStrings);
+            var canClear = manageable && filter!.Elements().All(child => child.Name.LocalName == "filterColumn");
+            editable = manageable && range.Count <= MaxCellsPerOperation;
+            var labels = cells.ToDictionary(cell => new Point(cell.Row, cell.Column), cell => cell.Text);
+            var data = grid.Existing.Where(item => item.Point.Row > range.Start.Row &&
+                item.Point.Column <= ExcelPreview.MaxColumns && range.Contains(item.Point)).ToLookup(item => item.Point.Column);
+            var budget = 150_000;
+            var columns = new List<ExcelFilterColumn>();
+            for (var column = range.Start.Column; column <= Math.Min(range.End.Column, ExcelPreview.MaxColumns); column++)
+            {
+                var selected = rules.FirstOrDefault(rule => rule.Column == column)?.Values.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                var options = new Dictionary<string, ExcelFilterOption>(StringComparer.OrdinalIgnoreCase);
+                if (selected != null)
+                    foreach (var value in selected)
+                    {
+                        budget -= value.Length * 3 + 25;
+                        if (budget < 0) return new(range.ToString(), false, canClear, []);
+                        options.TryAdd(value, new(value, value));
+                    }
+                var entries = data[column];
+                if (entries.Count() < range.Height - 1 && options.TryAdd("", new("", ""))) budget -= 25;
+                foreach (var (point, cell) in entries)
+                {
+                    if (options.Count >= 10_000 || budget <= 0)
+                    {
+                        editable = false;
+                        break;
+                    }
+                    var value = FilterToken(cell, sharedStrings);
+                    var label = labels.GetValueOrDefault(point, value);
+                    if (options.TryAdd(value, new(value, label))) budget -= value.Length + label.Length + 25;
+                    else if (value != label && options[value].Label == value) options[value] = new(value, label);
+                }
+                if (budget < 0) editable = false;
+                columns.Add(new(column, selected, options.Values.OrderBy(item => item.Label, StringComparer.OrdinalIgnoreCase).ToArray()));
+            }
+            return new(range.ToString(), editable, canClear, columns.ToArray());
+        }
+        catch (ApiException) { return new(range.ToString(), false, false, []); }
     }
 
     static void Filter(XElement sheet, JsonElement args, IReadOnlyList<string>? sharedStrings)
@@ -183,17 +242,15 @@ internal static partial class ExcelDailyEdit
         Require(Element(sheet, "tableParts") is null, "这个工作表包含独立表格筛选，无法安全改动。", 409);
         var oldRange = autoFilter is null ? default : Range(autoFilter.Attribute("ref")?.Value ?? "");
         var oldRules = autoFilter is null ? [] : ExistingFilters(autoFilter, oldRange);
-        if (clear) Require(autoFilter!.Elements().All(child => child.Name.LocalName == "filterColumn"),
+        var columnClear = clear && Property(args, "keyColumn").ValueKind != JsonValueKind.Undefined;
+        var clearAll = clear && !columnClear;
+        if (clearAll) Require(autoFilter!.Elements().All(child => child.Name.LocalName == "filterColumn"),
             "已有筛选包含扩展设置，无法安全清除。", 409);
         var grid = new Grid(sheet);
-        var managed = autoFilter?.Attribute(ManagedFilter)?.Value == "1";
-        if (!managed && oldRules.Length > 0)
-        {
-            Require(!grid.Rows.Any(row => row.Key > oldRange.Start.Row && row.Key <= oldRange.End.Row &&
-                IsHidden(row.Value) && !Passes(grid, row.Key, oldRules, sharedStrings)),
+        if (autoFilter != null)
+            Require(CanManageFilter(grid, autoFilter, oldRange, oldRules, sharedStrings),
                 "已有筛选和隐藏行无法区分，请在原工具中清除筛选后再试。", 409);
-        }
-        if (clear)
+        if (clearAll)
         {
             UnhideFilteredRows(grid);
             autoFilter!.Remove();
@@ -206,48 +263,72 @@ internal static partial class ExcelDailyEdit
             "请选择较小的筛选范围及其标题行。", 413);
         Require(!Merges(sheet).Any(merge => merge.Range.Overlaps(range)),
             "筛选范围包含合并单元格。", 409);
-        var column = ReadInt(args, "keyColumn", range.Start.Column, range.End.Column);
-        var input = Property(args, "values");
-        Require(input.ValueKind == JsonValueKind.Array && input.GetArrayLength() is > 0 and <= 10_000,
-            "请选择要显示的筛选值。");
-        var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in input.EnumerateArray())
-        {
-            Require(item.ValueKind == JsonValueKind.String, "Excel 筛选值无效。");
-            values.Add(ValidXmlText(item.GetString()!, 32_767));
-        }
         Require(autoFilter is null || oldRange == range || oldRules.Length == 0 && !autoFilter.HasElements,
             "请先清除已有筛选，再为其他范围建立筛选。", 409);
 
-        var rules = oldRules.Where(filter => filter.Column != column).Append(new FilterSelection(column, values))
-            .OrderBy(filter => filter.Column).ToArray();
-        var firstDataRow = range.Start.Row + 1;
-        var dataRows = Enumerable.Range(firstDataRow, range.Height - 1);
-        var special = SpecialFormulaRanges(grid);
-        foreach (var rule in rules)
+        int? column = Property(args, "keyColumn").ValueKind == JsonValueKind.Undefined
+            ? null : ReadInt(args, "keyColumn", range.Start.Column, range.End.Column);
+        var rules = oldRules.Where(rule => rule.Column != column).ToList();
+        var input = Property(args, "values");
+        Require(column != null || input.ValueKind == JsonValueKind.Undefined, "请选择要筛选的 Excel 列。");
+        if (column is { } key && !columnClear)
         {
-            var keyRange = new CellRange(new(firstDataRow, rule.Column), new(range.End.Row, rule.Column));
-            Require(!special.Any(keyRange.Overlaps), "筛选列包含数组公式或共享公式的结果。", 409);
-            foreach (var row in dataRows) _ = ReadKey(grid.Get(new(row, rule.Column)), sharedStrings);
+            Require(input.ValueKind == JsonValueKind.Array && input.GetArrayLength() is > 0 and <= 10_000,
+                "请选择要显示的筛选值。");
+            var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in input.EnumerateArray())
+            {
+                Require(item.ValueKind == JsonValueKind.String, "Excel 筛选值无效。");
+                values.Add(ValidXmlText(item.GetString()!, 32_767));
+            }
+            rules.Add(new(key, values));
         }
-        var hide = dataRows.Where(row => !Passes(grid, row, rules, sharedStrings)).ToArray();
-        UnhideFilteredRows(grid);
+
         AllowEditingMetadata(sheet);
         autoFilter ??= AddToWorksheet(sheet, "autoFilter");
         autoFilter.SetAttributeValue("ref", range.ToString());
         autoFilter.SetAttributeValue(ManagedFilter, "1");
         var ns = sheet.Name.Namespace;
-        foreach (var child in autoFilter.Elements(ns + "filterColumn").ToArray()) child.Remove();
-        foreach (var selection in rules)
+        if (column is { } selected)
         {
-            var filters = new XElement(ns + "filters");
-            if (selection.Values.Contains("")) filters.SetAttributeValue("blank", "1");
-            filters.Add(selection.Values.Where(value => value.Length > 0).Order(StringComparer.OrdinalIgnoreCase)
-                .Select(value => new XElement(ns + "filter", new XAttribute("val", value))));
-            var filterColumn = new XElement(ns + "filterColumn", new XAttribute("colId", selection.Column - range.Start.Column), filters);
-            if (Element(autoFilter, "extLst") is { } extension) extension.AddBeforeSelf(filterColumn);
-            else autoFilter.Add(filterColumn);
+            var index = selected - range.Start.Column;
+            var former = autoFilter.Elements(ns + "filterColumn")
+                .FirstOrDefault(child => child.Attribute("colId")?.Value.Integer(-1) == index);
+            if (columnClear) former?.Remove();
+            else
+            {
+                var values = rules[^1].Values;
+                var filters = new XElement(ns + "filters");
+                if (values.Contains("")) filters.SetAttributeValue("blank", "1");
+                filters.Add(values.Where(value => value.Length > 0).Order(StringComparer.OrdinalIgnoreCase)
+                    .Select(value => new XElement(ns + "filter", new XAttribute("val", ExcelLocalEdit.EncodeText(value)))));
+                if (former is not null) Element(former, "filters")!.ReplaceWith(filters);
+                else
+                {
+                    var filterColumn = new XElement(ns + "filterColumn", new XAttribute("colId", index), filters);
+                    if (Element(autoFilter, "extLst") is { } extension) extension.AddBeforeSelf(filterColumn);
+                    else autoFilter.Add(filterColumn);
+                }
+            }
         }
+        ApplyFilterVisibility(sheet, grid, range, rules, sharedStrings);
+    }
+
+    internal static void RefreshFilter(XElement sheet, Func<string[]> sharedStrings)
+    {
+        var filter = Element(sheet, "autoFilter");
+        if (filter?.Attribute(ManagedFilter)?.Value != "1" ||
+            !TryRange(filter.Attribute("ref")?.Value, out var range)) return;
+        var rules = ExistingFilters(filter, range);
+        if (rules.Length > 0) ApplyFilterVisibility(sheet, new Grid(sheet), range, rules, sharedStrings());
+    }
+
+    static void ApplyFilterVisibility(XElement sheet, Grid grid, CellRange range, IReadOnlyList<FilterSelection> rules,
+        IReadOnlyList<string>? sharedStrings)
+    {
+        UnhideFilteredRows(grid);
+        var hide = rules.Count == 0 ? Enumerable.Empty<int>() :
+            Enumerable.Range(range.Start.Row + 1, range.Height - 1).Where(row => !Passes(grid, row, rules, sharedStrings));
         foreach (var number in hide)
         {
             var row = grid.Row(number);
@@ -255,7 +336,8 @@ internal static partial class ExcelDailyEdit
             row.SetAttributeValue("hidden", 1);
             row.SetAttributeValue(FilterHidden, 1);
         }
-        (Element(sheet, "sheetPr") ?? AddToWorksheet(sheet, "sheetPr")).SetAttributeValue("filterMode", 1);
+        if (rules.Count == 0) Element(sheet, "sheetPr")?.Attribute("filterMode")?.Remove();
+        else (Element(sheet, "sheetPr") ?? AddToWorksheet(sheet, "sheetPr")).SetAttributeValue("filterMode", 1);
     }
 
     static void UnhideFilteredRows(Grid grid)

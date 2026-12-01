@@ -143,6 +143,7 @@ internal static partial class ExcelDailyEdit
             "conditionalFormatting" or "dataValidation" or "ignoredError" or "cellWatch")
             .SelectMany(node => node.Attributes().Where(attr => attr.Name.LocalName is "sqref" or "r")))
             Require(!IsOverlappingAxis(axis, reference), "编辑会移动暂不支持的条件格式、数据验证或其他标记。", 409);
+        Require(!ValidationSourceRanges(sheet).Any(axis.Impacts), "编辑会移动数据验证的下拉来源，请先调整该规则。", 409);
         if (Element(sheet, axis.Rows ? "rowBreaks" : "colBreaks") is { } breaks)
             Require(!breaks.Elements(ns + "brk").Any(node => node.Attribute("id")?.Value.Integer(-1) >= axis.Start),
                 "编辑会移动暂不支持的分页符。", 409);

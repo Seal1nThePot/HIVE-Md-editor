@@ -42,6 +42,7 @@ internal static partial class ExcelDailyEdit
             "split" => Layout(() => Split(sheet, Range(ReadString(args, "range")))),
             "sort" => Sort(sheet, args, sharedStrings),
             "filter" => Layout(() => Filter(sheet, args, sharedStrings)),
+            "validation" => Layout(() => ChangeValidation(sheet, args)),
             "replace" => Replace(sheet, args, sharedStrings),
             _ => throw new ApiException("Excel 操作类型无效。", 400),
         };

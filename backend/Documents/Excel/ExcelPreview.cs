@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Hive.Documents.Excel.Editing;
 using Hive.Documents.Excel.Formula;
 using Hive.Documents.Preview;
 using static Hive.J;
@@ -11,10 +12,12 @@ sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IE
 sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
     Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns,
-    string Id, bool Editable, ExcelFreeze? Freeze);
+    string Id, bool Editable, ExcelFreeze? Freeze, ExcelFilterView? Filter, ExcelValidationView[]? Validations,
+    ExcelConditionalView[]? ConditionalFormats);
 sealed record ExcelFreeze(int Rows, int Columns);
 sealed record ExcelCell(int Row, int Column, string Text, string? Formula, string? Cache, bool Numeric, CellStyle? Style,
-    string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason, bool Editable, ExcelRawCell? Raw);
+    string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason, bool Editable, ExcelRawCell? Raw,
+    ExcelConditionalStyle? ConditionalStyle = null);
 sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
 sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap);
@@ -52,7 +55,8 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
         Require(strings.Length <= 100000, "Excel 共享文本超过当前预览上限。", 413);
         if (shared?.Name.LocalName == "sst")
             plainStrings = entries.Select(entry => ExcelLocalEdit.SimpleText(entry) != null).ToArray();
-        ReadStyles(ReadRelated("styles"));
+        var stylesheet = ReadRelated("styles");
+        ReadStyles(stylesheet);
         var editAllowed = offerEdits && !ExcelLocalEdit.IsWorkbookReadOnly(workbook);
         var sheets = new List<ExcelSheet>();
         var sheetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -83,7 +87,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             var sheetId = sheet.Attr("sheetId");
             var stable = uint.TryParse(sheetId, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
             sheets.Add(ReadSheet(name ?? "工作表", xml, stable ? number.ToString(CultureInfo.InvariantCulture) : $"preview-{index}",
-                editAllowed && name is { Length: > 0 and <= 31 }, stable));
+                editAllowed && name is { Length: > 0 and <= 31 }, stable, stylesheet));
         }
         Require(sheets.Count > 0, "Excel 工作簿没有可预览的工作表。", 422);
         var (recalculated, skipped) = calculation?.Counts ?? (0, 0);
@@ -130,7 +134,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
     static int FormatAttribute(XElement format, XElement? basis, string attribute, string apply) =>
         (format.Attr(apply) is "0" or "false" ? basis.Attr(attribute) : format.Attr(attribute) ?? basis.Attr(attribute)).Integer();
 
-    ExcelSheet ReadSheet(string name, XElement sheet, string id, bool editAllowed, bool stable)
+    ExcelSheet ReadSheet(string name, XElement sheet, string id, bool editAllowed, bool stable, XElement? stylesheet)
     {
         var cells = new List<ExcelCell>();
         var merges = new List<ExcelMerge>();
@@ -141,6 +145,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
         var occupied = new HashSet<(int Row, int Column)>();
         var merged = new HashSet<(int Row, int Column)>();
         editAllowed &= !ExcelLocalEdit.IsProtected(sheet);
+        var conditional = new ExcelDailyEdit.ConditionalPreview(sheet, stylesheet);
         var formulas = editAllowed ? new int[MaxRows + 2, MaxColumns + 2] : null;
         var rowCount = 24;
         var columnCount = 10;
@@ -191,7 +196,10 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
                 }
                 Require(occupied.Add((rowNumber, column)), "Excel 工作表含有重复单元格。", 422);
                 Require(++totalCells <= 50000, "Excel 单元格数量超过当前预览上限。", 413);
-                cells.Add(ReadCell(name, cell, rowNumber, column, editAllowed && !hidden && !hiddenColumns.Contains(column)));
+                var read = ReadCell(name, cell, rowNumber, column, editAllowed && !hidden && !hiddenColumns.Contains(column));
+                var overlay = read.FormulaStatus is "skipped" or "unverified" ? null :
+                    conditional.StyleFor(cell, new(rowNumber, column), strings);
+                cells.Add(overlay == null ? read : read with { ConditionalStyle = overlay });
                 rowCount = Math.Max(rowCount, rowNumber);
                 columnCount = Math.Max(columnCount, column);
             }
@@ -213,8 +221,8 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             columnCount = Math.Max(columnCount, endColumn);
         }
         if (clipped) package.Warnings.Add($"每张工作表显示前 {MaxRows} 行、前 {MaxColumns} 列。");
-        if (sheet.Child("drawing") != null || sheet.Child("conditionalFormatting") != null)
-            package.Warnings.Add("图表与条件格式暂未显示。");
+        if (sheet.Child("drawing") != null) package.Warnings.Add("图表暂未显示。");
+        if (conditional.Unsupported) package.Warnings.Add("部分条件格式规则暂未显示。");
         if (formulas != null)
         {
             var anchors = merges.Select(merge => (merge.Row, merge.Column)).ToHashSet();
@@ -236,7 +244,12 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
         var pane = sheet.Child("sheetViews").Child("sheetView").Child("pane");
         var freeze = pane.Attr("state") is "frozen" or "frozenSplit"
             ? new ExcelFreeze(pane.Attr("ySplit").Integer(), pane.Attr("xSplit").Integer()) : null;
-        return new(name, rowCount, columnCount, cells, merges, widths, heights, hiddenRows, hiddenColumns.Order().ToList(), id, editAllowed && stable, freeze);
+        var sheetEditable = editAllowed && stable;
+        var filter = ExcelDailyEdit.ReadFilter(sheet, strings, cells, sheetEditable);
+        var validations = ExcelDailyEdit.ReadValidations(sheet, strings, sheetEditable);
+        var conditions = conditional.Views;
+        return new(name, rowCount, columnCount, cells, merges, widths, heights, hiddenRows, hiddenColumns.Order().ToList(),
+            id, sheetEditable, freeze, filter, validations.Length == 0 ? null : validations, conditions.Length == 0 ? null : conditions);
     }
 
     static void MarkFormulaRange(int[,] ranges, string? reference)
