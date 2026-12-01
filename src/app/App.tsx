@@ -21,6 +21,7 @@ import { PanelFrame, PanelControls, emptyPanelFooter, type PanelChrome } from '.
 import { AppHeader } from './AppHeader';
 import { useOffice } from '../features/office/useOffice';
 import { isOfficePath, isPlainTextPath } from '../features/files/fileKinds';
+import { isDrivePath } from '../features/files/localDocumentPath';
 import { WindowAnnotationProvider, useWindowAnnotations } from '../features/annotations/windowAnnotations';
 import { useAnnotationActions } from '../features/annotations/useAnnotationActions';
 import HistoryPage, { type HistoryPageProps, type HistoryTab } from '../features/history/HistoryPage';
@@ -263,7 +264,6 @@ function WritingApp({initialPlacement,capturePlacement}:{
   });
   const searchEditor=searchInScratch?scratchView.current:view.current;
   const proposal=useRef<Proposal|null>(null),undo=useRef<UndoEdit[]>([]),requestAnchor=useRef<Anchor|null>(null);
-  const importRef=useRef<HTMLInputElement>(null);
   const [entries, setEntries] = useState<Entry[]>([]),
     [tick, setTick] = useState(0);
   const [treeStatus,setTreeStatus]=useState(initialWorkspaceTreeStatus);
@@ -724,7 +724,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     return retained;
   }
 
-  const { refresh, openFile, safeSwitch, openSaveAs, save, openBlankTab, createQuickNote, openExplorerFile, openDocumentPath:openMarkdownPath, manageFile, preflightFileActions, reloadFromDisk, switchWorkspace, removeRepository, submitDialog, importFile } = useFileActions({
+  const { refresh, openFile, safeSwitch, openSaveAs, save, openBlankTab, createQuickNote, openExplorerFile, openDocumentPath:openMarkdownPath, manageFile, preflightFileActions, reloadFromDisk, switchWorkspace, removeRepository, submitDialog } = useFileActions({
     api, appAlive, dialogRef, uid, workspace, sessions, activeSession, activeTextSource,
     beforeWorkspaceCommit:()=>{
       const desktop=latestDesktop.current;
@@ -800,20 +800,27 @@ function WritingApp({initialPlacement,capturePlacement}:{
       redraw();
     }finally{openingOffice.current=false;}
   }
-  async function openDocumentPath(path:string){
+  function repositoryOpenPath(path:string){
+    if(!isDrivePath(path))return path;
+    const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
+    const local=path.replace(/\\/g,'/');
+    return local.toLowerCase().startsWith(root.toLowerCase())?local.slice(root.length):undefined;
+  }
+  async function openDocumentPath(path:string, source?:'picker'){
+    const picked=source==='picker';
     if(isPlainTextPath(path)){
-      if(!/^[a-z]:[\\/]/i.test(path))return openRepositoryPlainText(path);
-      const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
-      const local=path.replace(/\\/g,'/');
-      if(local.toLowerCase().startsWith(root.toLowerCase()))return openRepositoryPlainText(local.slice(root.length));
+      const relative=picked&&!isDrivePath(path)?undefined:repositoryOpenPath(path);
+      if(picked){
+        try{if(appAlive.current)openPlainTextTab(path,relative);}
+        finally{releaseUnusedLocalText(path);}
+        return;
+      }
+      if(relative!==undefined)return openRepositoryPlainText(relative);
       throw new Error('请通过「打开本地文件」选择仓库外的 TXT。');
     }
     if(isOfficePath(path)){
-      if(!/^[a-z]:[\\/]/i.test(path))return openOfficeTab(path,fileWorkspace.info.id);
-      const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
-      const local=path.replace(/\\/g,'/');
-      if(local.toLowerCase().startsWith(root.toLowerCase()))return openOfficeTab(local.slice(root.length),fileWorkspace.info.id);
-      return openOfficeTab(path);
+      const relative=picked&&!isDrivePath(path)?undefined:repositoryOpenPath(path);
+      return relative===undefined?openOfficeTab(path):openOfficeTab(relative,fileWorkspace.info.id);
     }
     return openMarkdownPath(path);
   }
@@ -858,9 +865,16 @@ function WritingApp({initialPlacement,capturePlacement}:{
       throw new Error('请等待当前文件操作完成，再打开 TXT。');
     if(desktopPanels.isComposing())throw new Error('请先完成输入法组词，再打开 TXT。');
     const existing=[...sessions.current.values()].find(session=>session.plainText?.path===path);
+    const remember=()=>{
+      if(repositoryPath){
+        rememberRecentDocument(fileWorkspace.info.id,repositoryPath);
+        quickOpen.visit(parentPath(repositoryPath));
+      }
+    };
     if(existing){
       if(repositoryPath && existing.plainText) existing.plainText.repositoryPath=repositoryPath;
       workspace.open(existing.id);
+      remember();
       redraw();
       return;
     }
@@ -879,14 +893,15 @@ function WritingApp({initialPlacement,capturePlacement}:{
       sessions.current.delete(id);
       throw new Error('无法打开 TXT，请完成当前窗口操作后重试。');
     }
+    remember();
     void text.read('auto');
   }
   async function openRepositoryPlainText(relative: string) {
     const desktop=window.hiveDesktop;
     if(!desktop?.openRepositoryText)throw new Error('请在 HIVE 桌面应用中打开仓库 TXT。');
     const id=fileWorkspace.info.id;
-    const alreadyOpen=[...sessions.current.values()].find(session=>session.plainText?.repositoryPath===relative);
-    if(alreadyOpen){workspace.open(alreadyOpen.id);return;}
+    const alreadyOpen=[...sessions.current.values()].find(session=>session.plainText?.repositoryPath===relative)?.plainText;
+    if(alreadyOpen){openPlainTextTab(alreadyOpen.path,relative);return;}
     const path=await desktop.openRepositoryText(relative,id);
     if(!path)return;
     try{
@@ -899,19 +914,13 @@ function WritingApp({initialPlacement,capturePlacement}:{
     choosingLocalFile.current=true;
     try{
       const path=await window.hiveDesktop?.chooseLocalFile?.();
-      if(!path)return;
-      if(isPlainTextPath(path)){
-        try{if(appAlive.current)openPlainTextTab(path);}
-        finally{releaseUnusedLocalText(path);}
-      }else if(appAlive.current)await (isOfficePath(path)?openOfficeTab(path):openDocumentPath(path));
-    }catch(failure){if(appAlive.current)setError((failure as Error).message);}
+      if(path&&(appAlive.current||isPlainTextPath(path)))await openDocumentPath(path,'picker');
+    }
     finally{choosingLocalFile.current=false;}
   }
-  const openLocalDocument=window.hiveDesktop?.chooseLocalFile?()=>void chooseLocalDocument():undefined;
 
   async function openAndCount(path:string,newTab=false,reuseExisting=false){
-    if(isOfficePath(path))return openOfficeTab(path,fileWorkspace.info.id);
-    if(isPlainTextPath(path))return openRepositoryPlainText(path);
+    if(isOfficePath(path)||isPlainTextPath(path))return openDocumentPath(path);
     const fromOffice=activeSession.current===OFFICE_EDITOR;
     await openExplorerFile(path,newTab||fromOffice,reuseExisting||fromOffice);
     if(appAlive.current&&!switching.current&&[...sessions.current.values()].some(session=>session.disk?.path===path))quickOpen.visit(parentPath(path));
@@ -969,7 +978,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     });
   },[entries,fileWorkspace.info.id,recentOpen]);
   async function openRecentDocument(path:string) {
-    if(isOfficePath(path))return openOfficeTab(path,fileWorkspace.info.id);
+    if(isOfficePath(path))return openDocumentPath(path);
     const existing=[...sessions.current.values()].find(session=>(session.imagePath||session.disk?.path)===path&&workspace.isOpen(session.id));
     if(existing)workspace.open(existing.id);
     else await openAndCount(path,!sessions.current.get(activeSession.current)?.landing);
@@ -1178,7 +1187,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
       <AppHeader
         workspace={workspace} openHiveAgent={openHiveAgent} openSettings={openSettings} annotationTool={annotationTool} toggleAnnotationTool={()=>setAnnotationTool(active=>!active)} openHistory={showHistory} switchRepository={switchWorkspace}
         save={officeActive?async()=>{await office.save();}:scratchActiveWithOtherDocument?async()=>{await sessionCallbacks.current.prepareScratch?.();}:save} fileWorkspace={fileWorkspace}
-        openLocalFile={openLocalDocument} plainTextActive={plainTextActive} officeActive={officeActive} officeBusy={office.busy} officeCanSave={office.canSave} officeReadOnly={!!office.session&&!office.editable}
+        plainTextActive={plainTextActive} officeActive={officeActive} officeCanSave={office.canSave} officeReadOnly={!!office.session&&!office.editable}
         scratchActive={scratchActiveWithOtherDocument} file={scratchActiveWithOtherDocument?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
       <Ribbon visible={!officeActive&&!plainTextActive&&appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
         onCommand={ribbonCommand} editorReady={activeTextSource.current==='scratch'?workspace.isOpen('scratch')&&!!scratchView.current:!!view.current}
@@ -1220,19 +1229,9 @@ function WritingApp({initialPlacement,capturePlacement}:{
               filter={filter} setFilter={setFilter} collapsed={collapsed} setCollapsed={setCollapsed} renameRequest={renameRequest}
               treeStatus={treeStatus} onOpenRepositories={()=>workspace.open('repositories')}
               onOpen={openAndCount} onOpenPath={openDocumentPath} onAction={manageFile} onPreflight={preflightFileActions}
+              onOpenLocalFile={window.hiveDesktop?.chooseLocalFile?chooseLocalDocument:undefined} localFileBusy={office.busy||fileBusy}
               onFolderVisit={path=>quickOpen.visit(path)} onQuickOpenDrop={path=>setQuickOpenError(quickOpen.bind([path]))}/>
           </div>
-          <input
-            ref={importRef}
-            type="file"
-            accept=".md,text/markdown"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void importFile(f);
-            }}
-          />
           <div className="sidebar-trash-footer panel-status-footer" aria-label="文档底栏"><button type="button" aria-label="回收站" title="打开回收站" aria-pressed={workspace.isOpen('trash')} onClick={()=>workspace.open('trash')}><Trash2 size={14}/></button></div>
           {leftPanel.handles}
         </aside></DesktopPanel>

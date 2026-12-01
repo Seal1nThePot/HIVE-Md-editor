@@ -3,7 +3,7 @@ import { REFERENCE_DRAG_TYPE, referenceDragData, readReferenceDrag } from './ref
 import { usePanelDocument } from '../../shared/panelDocument';
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownWideNarrow, Check, ChevronDown, ChevronRight, FileImage, Folder, Icon, MoreHorizontal, Search, Sparkles, Upload, X, type IconName } from "../../shared/icons";
+import { ArrowDownWideNarrow, Check, ChevronDown, ChevronRight, FileImage, Folder, FolderOpen, Icon, MoreHorizontal, Search, Sparkles, Upload, X, type IconName } from "../../shared/icons";
 import { explorerView, flattenEntries, mapEntryPath, parentPath, readOrder, remapOrder, reorderEntry, sortEntries, sortDirection, menuActions, independentEntries, selectRange, describeBatchResults, describePreflightFailure, type BatchItemResult, type Entry, type ExplorerOrder, type SortMode, type SortDirection } from './explorerState';
 import { useShortcutPreferences } from '../settings/ShortcutPreferences';
 import { matchesShortcut, shortcutLabel } from '../settings/shortcuts';
@@ -18,6 +18,7 @@ const usesSystemFileActions=(path:string)=>isOfficePath(path)||isPlainTextPath(p
 export type FileAction={action:string;path?:string;parent?:string;name?:string;type?:'file'|'folder';id?:string};
 export type FileResult={path:string;from?:string;type:'file'|'folder';id?:string;deletedAt?:string;warning?:string};
 type Props={entries:Entry[];workspaceId:string;root:string;file:string;dirty:boolean;filter:string;setFilter:(value:string)=>void;collapsed:Set<string>;setCollapsed:Dispatch<SetStateAction<Set<string>>>;treeStatus:WorkspaceTreeStatus;
+  onOpenLocalFile?:()=>Promise<void>;localFileBusy?:boolean;
   onFolderVisit?:(path:string)=>void;onQuickOpenDrop?:(path:string)=>void;onRefresh?:()=>Promise<void>;onOpen:(path:string,newTab?:boolean)=>Promise<void>;onOpenPath?:(path:string)=>Promise<void>;onAction:(action:FileAction,options?:{quiet?:boolean})=>Promise<FileResult>;onPreflight?:(actions:FileAction[])=>Promise<void>;onOpenRepositories?:()=>void;renameRequest?:{path:string;key:string}};
 type Menu={x:number;y:number;entry?:Entry;sort?:boolean;more?:boolean};
 type Drop={path:string;where:'before'|'after'|'inside'};
@@ -26,7 +27,7 @@ function sortIcon(mode:SortMode,direction:SortDirection):IconName {
   if(mode==='name')return direction==='asc'?'file.sortAToZ':'file.sortZToA';
   return direction==='asc'?'file.sortOldest':'file.sortNewest';
 }
-export default function FileExplorer({entries,workspaceId,root,file,dirty,filter,setFilter,collapsed,setCollapsed,onOpen,onOpenPath,onAction,renameRequest,onRefresh,onPreflight,onOpenRepositories,onFolderVisit,onQuickOpenDrop,treeStatus}:Props){
+export default function FileExplorer({entries,workspaceId,root,file,dirty,filter,setFilter,collapsed,setCollapsed,onOpen,onOpenPath,onOpenLocalFile,localFileBusy,onAction,renameRequest,onRefresh,onPreflight,onOpenRepositories,onFolderVisit,onQuickOpenDrop,treeStatus}:Props){
   const {bindings}=useShortcutPreferences();
   const document=usePanelDocument(),window=document.defaultView!;
   const storage='hive.explorer.v1:'+workspaceId;
@@ -309,6 +310,13 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     }
   }}>
     {externalDrop&&<div className="explorer-external-drop" aria-hidden="true">松开以导入 Markdown、TXT 或图片<br/><small>复制到当前文件库</small></div>}
+    <div className="explorer-file-actions" role="group" aria-label="打开和导入文件">
+      {onOpenLocalFile&&<button type="button" title="直接打开磁盘上的原文件" disabled={busy||localFileBusy}
+        onClick={()=>void run(onOpenLocalFile,'open')}><FolderOpen size={14}/><span>打开本地文件</span></button>}
+      <input ref={importInput} type="file" hidden multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void importDropped(files);}}/>
+      <button type="button" aria-label="导入文件" title="将 Markdown、TXT 或图片复制到当前仓库" disabled={busy}
+        onClick={()=>importInput.current?.click()}><Upload size={14}/><span>导入文件</span></button>
+    </div>
     {searchExpanded?<div className="explorer-search"><Search size={13}/><input ref={search} disabled={busy} aria-label="筛选文件" placeholder={scope?'在文件夹中查找…':'查找文件或粘贴路径…'} value={filter} onChange={event=>setFilter(event.target.value)} onKeyDown={event=>{
       if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();closeSearch();return;}
       if(event.key!=='Enter'||event.nativeEvent.isComposing||event.repeat||!pastedPath||!onOpenPath)return;
@@ -316,8 +324,6 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       void run(async()=>{await onOpenPath(pastedPath);return true;},'open').then(opened=>{if(opened)setFilter('');});
     }}/><button type="button" aria-label="收起文件查找" title="收起并清空查找（Esc）" disabled={busy} onClick={closeSearch}><X size={13}/></button></div>:<button ref={searchButton} type="button" className="explorer-search explorer-search-toggle" aria-label="查找文件" aria-expanded="false" disabled={busy} onClick={openSearch}><Search size={13}/><span>查找文件</span></button>}
     <div className="explorer-tools" data-opening-file={pendingOperation==='open'||undefined}><span className="explorer-heading" title={scope}><span>{scope?scope.split('/').at(-1):'全部文档'}</span>{chosen.length>1&&<small role="status" aria-label={`已选择 ${chosen.length} 项`}>已选 {chosen.length} 项</small>}</span>{scope&&<button type="button" disabled={busy} onClick={()=>{setScope('');setFilter('');}}>全部</button>}<div>
-      <input ref={importInput} type="file" hidden multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void importDropped(files);}}/>
-      <button type="button" aria-label="导入文件" title="导入文件" disabled={busy} onClick={()=>importInput.current?.click()}><Upload size={14}/></button>
       <button type="button" disabled={busy} aria-label="文件排序" title="排序" aria-haspopup="menu" onClick={event=>{const rect=event.currentTarget.getBoundingClientRect();setMenu({x:rect.x,y:rect.bottom,sort:true});}}><ArrowDownWideNarrow size={14}/></button>
       <button type="button" aria-label="新建文件夹" title={`新建文件夹（${shortcutLabel(bindings,'newFolder')}）`} disabled={busy} onClick={()=>void create('folder')}><Icon name="file.newFolder" size={14}/></button>
       <button type="button" aria-label="新建文档" title={`新建文档（${shortcutLabel(bindings,'newNote')}）`} disabled={busy} onClick={()=>void create('file')}><Icon name="file.newNote" size={15}/></button>
