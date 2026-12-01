@@ -68,8 +68,12 @@ function stickyCell(top?: number, left?: number): CSSProperties | undefined {
 type GridRow = {
   headingSelected: boolean;
   model: ExcelGridModel; sheet: ExcelDailySheet; row: number; selection?: ExcelRange; cut?: ExcelRange; active?: ExcelPosition; id: string;
+  filter?: GridFilter;
+  validation?: GridValidation;
 };
-const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id, headingSelected }: GridRow) {
+type GridFilter = { row: number; expanded?: number; run: (column: number, anchor: HTMLButtonElement) => void };
+type GridValidation = { expanded: boolean; run: (anchor: HTMLButtonElement) => void };
+const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id, headingSelected, filter, validation }: GridRow) {
   const top = model.frozenRows.get(row);
   return <tr role="row" aria-rowindex={row} style={{ height: sheet.heights[row] ?? 23 }}>
     <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row}
@@ -84,7 +88,10 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
       const address = excelAddress(position);
       const cell = gridCell(model, position);
       const style = cell?.style;
+      const conditional = cell?.conditionalStyle;
       const isActive = active && sameExcelPosition(active, position);
+      const filterColumn = filter && sheet.filter?.columns.find(candidate => candidate.column === column);
+      const showValidation = isActive && validation;
       const isSelected = selection && (merge
         ? selection.top <= merge.bottom && selection.bottom >= merge.top && selection.left <= merge.right && selection.right >= merge.left
         : containsPosition(selection, position));
@@ -93,17 +100,27 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
       return <td key={column} id={id + '-' + address} role="gridcell" aria-colindex={position.column} aria-selected={!!isSelected}
         data-row={position.row} data-column={position.column} data-cell={address} data-formula-cache={cell?.cache}
         data-excel-active={isActive || undefined} data-excel-frozen={frozen ? '' : undefined}
+        data-excel-filter-header={filterColumn ? '' : undefined}
+        data-excel-has-validation={showValidation ? '' : undefined}
         data-excel-cut={cut && containsPosition(cut, position) || undefined}
         data-formula-status={cell?.formulaStatus} data-formula-reason={cell?.formulaReason}
         data-edit-cell={sheet.editable && cell?.editable !== false ? cell?.raw?.type ?? cell?.editType ?? 'blank' : undefined}
         colSpan={merge?.columnSpan} rowSpan={merge?.rowSpan} title={labels.title}
-        style={{ ...frozen, backgroundColor: style?.fill, color: style?.color, fontWeight: style?.bold ? 700 : undefined,
+        style={{ ...frozen, backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
           fontStyle: style?.italic ? 'italic' : undefined, textDecoration: style?.underline ? 'underline' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) }}>
         <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{labels.text}</div>
+        {filterColumn && <button type="button" className="excel-grid-cell-action excel-grid-filter" aria-haspopup="dialog"
+          aria-expanded={filter.expanded === column} aria-label={excelColumnName(column) + ' 列筛选'}
+          title={filterColumn.selected == null ? '筛选 ' + excelColumnName(column) + ' 列' : excelColumnName(column) + ' 列已筛选'}
+          data-excel-filter-active={filterColumn.selected != null || undefined} onClick={event => filter.run(column, event.currentTarget)}>▾</button>}
+        {showValidation && <button type="button" className="excel-grid-cell-action excel-grid-validation" data-excel-validation
+          aria-haspopup="dialog" aria-expanded={showValidation.expanded} aria-label={address + ' 下拉列表'} title="下拉列表（Alt+↓）"
+          onClick={event => showValidation.run(event.currentTarget)}>▾</button>}
       </td>;
     })}
   </tr>;
 }, (previous, next) => previous.id === next.id && previous.sheet === next.sheet && previous.model === next.model &&
+  previous.filter === next.filter && previous.validation === next.validation &&
   previous.row === next.row && previous.headingSelected === next.headingSelected && previous.active?.row === next.active?.row && previous.active?.column === next.active?.column &&
   previous.selection?.left === next.selection?.left && previous.selection?.right === next.selection?.right &&
   previous.selection?.top === next.selection?.top && previous.selection?.bottom === next.selection?.bottom &&
@@ -116,6 +133,8 @@ type ExcelGridProps = {
   axisSelection?: ExcelAxisBlock;
   axisGuide?: ExcelAxisGuide | null;
   quickSort?: { range: ExcelRange; label: string; column?: number; descending?: boolean; run: (column: number) => void };
+  filter?: GridFilter;
+  validation?: GridValidation;
   sheet: ExcelDailySheet;
   model: ExcelGridModel;
   selection: ExcelRange;
@@ -127,7 +146,7 @@ type ExcelGridProps = {
   children: ReactNode;
 };
 
-export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort }: ExcelGridProps) {
+export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort, filter, validation }: ExcelGridProps) {
   const width = useMemo(() => ROW_HEADER + model.columns.reduce((total, column) => total + (sheet.widths[column] ?? 84), 0),
     [model, sheet.widths]);
   const axisSelected = (axis: ExcelAxis, index: number) => axisSelection?.axis === axis &&
@@ -151,6 +170,7 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
               onClick={() => quickSort.run(column)}>{quickSort.column === column ? quickSort.descending ? '↓' : '↑' : '⇅'}</button>}
         </th>)}</tr></thead>
       <tbody>{model.rows.map(row => <ExcelGridRow key={row} id={id} row={row} model={model} sheet={sheet} headingSelected={axisSelected('row', row)}
+        filter={filter?.row === row ? filter : undefined} validation={row === (gridMerge(model, active)?.displayed.row ?? active.row) ? validation : undefined}
         selection={row >= selection.top && row <= selection.bottom ? selection : undefined}
         cut={cut && row >= cut.top && row <= cut.bottom ? cut : undefined}
         active={row === (gridMerge(model, active)?.displayed.row ?? active.row) ? active : undefined}/>)}</tbody>

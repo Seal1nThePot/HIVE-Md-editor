@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ExcelConditionalRules, ExcelListRules } from './ExcelDailyRules';
 import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
-import { excelColumnName, excelRangeAddress, parseExcelAddress, rangeCellCount, type ExcelRange } from './excelSelection';
+import { excelColumnName, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, type ExcelRange } from './excelSelection';
 
 type Menu = 'formula' | 'format' | 'dimension' | 'data' | 'sheet';
 type Commands = {
   sheet: ExcelDailySheet;
   sheets: ExcelDailySheet[];
   range: ExcelRange;
+  filterDefaultRange?: string;
   merge?: ExcelRange;
   cell?: ExcelDailyCell;
   structureEditable: boolean;
@@ -20,6 +22,7 @@ type Commands = {
   insertTracks: (axis: ExcelAxis, after: boolean, single?: boolean) => Promise<boolean>;
   axisSelection?: ExcelAxisBlock;
   reorderAxis: (axis: ExcelAxis, target: number, mode: ExcelAxisMode) => Promise<boolean>;
+  restoreGridFocus: () => void;
 };
 
 const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '数据', sheet: '工作表' };
@@ -31,8 +34,8 @@ const field = (data: FormData, key: string) => String(data.get(key) ?? '');
 const formData = (event: FormEvent<HTMLFormElement>) => new FormData(event.currentTarget);
 const buttonValue = (event: FormEvent<HTMLFormElement>) => ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
 
-export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structureEditable, disabled,
-  execute, startFormula, locate, notice, selectSheet, autoFit, insertTracks, axisSelection, reorderAxis }: Commands) {
+export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, merge, cell, structureEditable, disabled,
+  execute, startFormula, locate, notice, selectSheet, autoFit, insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [matches, setMatches] = useState<string[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
@@ -46,23 +49,28 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
   useEffect(() => {
     const owner = root.current?.ownerDocument;
     if (!owner || !open) return;
-    function outside(event: PointerEvent) {
+    function outside(event: Event) {
       if (!root.current?.contains(event.target as Node)) setOpen(null);
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) setOpen(null);
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      setOpen(null);
+      root.current?.querySelector<HTMLButtonElement>('button[aria-expanded=true]')?.focus({ preventScroll: true });
+      event.preventDefault();
     }
     owner.addEventListener('pointerdown', outside);
+    owner.addEventListener('focusin', outside);
     owner.addEventListener('keydown', escape);
     return () => {
       owner.removeEventListener('pointerdown', outside);
+      owner.removeEventListener('focusin', outside);
       owner.removeEventListener('keydown', escape);
     };
   }, [open]);
 
   async function update(kind: ExcelActionKind, args?: object, sheetId: string | undefined = sheet.id) {
     const result = await execute(kind, sheetId, args);
-    if (result) { notice(''); setOpen(null); }
+    if (result) { notice(''); setOpen(null); restoreGridFocus(); }
     return result;
   }
 
@@ -70,20 +78,25 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
     return update('format', { range: selectedAddress, ...args });
   }
 
-  function sortOrFilter(event: FormEvent<HTMLFormElement>, kind: 'sort' | 'filter') {
+  function sort(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = formData(event);
     const keyColumn = parseExcelAddress(field(fields, 'column').trim() + '1')?.column;
     if (keyColumn === undefined || keyColumn < range.left || keyColumn > range.right) {
-      notice('排序或筛选的关键列必须位于选区内。');
+      notice('排序列必须位于选区内。');
       return;
     }
-    if (kind === 'sort') {
-      void update(kind, { range: selectedAddress, keyColumn, descending: buttonValue(event) === 'desc', header: fields.has('header') });
+    void update('sort', { range: selectedAddress, keyColumn, descending: buttonValue(event) === 'desc', header: fields.has('header') });
+  }
+
+  function enableFilter(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const target = parseExcelRange(field(formData(event), 'filterRange'));
+    if (!target || target.top === target.bottom) {
+      notice('请选择包含标题和至少一行数据的筛选范围。');
       return;
     }
-    const values = field(fields, 'values').split(/\r\n|\r|\n/);
-    void update(kind, { range: selectedAddress, keyColumn, values });
+    void update('filter', { range: excelRangeAddress(target) });
   }
 
   function find(event: FormEvent<HTMLFormElement>) {
@@ -176,6 +189,7 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
         <button type="button" disabled={readOnly || !merge}
           onClick={() => { if (merge) void update('split', { range: excelRangeAddress(merge) }); }}>拆分单元格</button>
       </div>
+      <ExcelConditionalRules sheet={sheet} selectedAddress={selectedAddress} readOnly={readOnly} update={update} notice={notice}/>
     </>)}
     {panel('dimension', <>
       <div className="excel-daily-command-row">
@@ -240,6 +254,17 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
       </div>
     </>)}
     {panel('data', <>
+      <form aria-label="筛选范围" key={sheet.filter?.range ?? filterDefaultRange} onSubmit={enableFilter}>
+        <label>筛选范围<input name="filterRange" defaultValue={sheet.filter?.range ?? filterDefaultRange ?? selectedAddress}
+          readOnly={!!sheet.filter} required/></label>
+        <div className="excel-daily-command-row">
+          {sheet.filter
+            ? <button type="button" disabled={readOnly || !sheet.filter.editable} onClick={() => void update('filter', { clear: true })}>关闭筛选</button>
+            : <button type="submit" disabled={readOnly}>启用筛选</button>}
+          {sheet.filter && !sheet.filter.editable && <span>该工作表的筛选为只读</span>}
+        </div>
+      </form>
+      <ExcelListRules sheet={sheet} selectedAddress={selectedAddress} readOnly={readOnly} update={update} notice={notice}/>
       <form onSubmit={find}>
         <label>查找<input name="query" required/></label>
         <label>替换为<input name="replacement"/></label>
@@ -259,20 +284,12 @@ export function ExcelDailyCommands({ sheet, sheets, range, merge, cell, structur
           </>}
         </div>
       </form>
-      <form key={'sort-' + leftColumn} onSubmit={event => sortOrFilter(event, 'sort')}>
+      <form key={'sort-' + leftColumn} onSubmit={sort}>
         <label>排序列<input name="column" defaultValue={leftColumn} maxLength={3} required/></label>
         <div className="excel-daily-command-row">
           <label><input name="header" type="checkbox" defaultChecked/>含标题</label>
           <button value="asc" type="submit" disabled={readOnly}>升序</button>
           <button value="desc" type="submit" disabled={readOnly}>降序</button>
-        </div>
-      </form>
-      <form key={'filter-' + leftColumn} onSubmit={event => sortOrFilter(event, 'filter')}>
-        <label>筛选列<input name="column" defaultValue={leftColumn} maxLength={3} required/></label>
-        <label>保留值<textarea name="values" rows={2} placeholder="每行一个值"/></label>
-        <div className="excel-daily-command-row">
-          <button type="submit" disabled={readOnly}>筛选</button>
-          <button type="button" disabled={readOnly} onClick={() => void update('filter', { clear: true })}>清除筛选</button>
         </div>
       </form>
     </>)}

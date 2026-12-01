@@ -3,17 +3,34 @@ import type { ExcelCell, ExcelDocument, ExcelSheet, PreviewContent } from './pre
 export type ExcelScalarType = 'number' | 'text' | 'boolean' | 'blank' | 'formula';
 export type ExcelScalar = { type: ExcelScalarType; value: string };
 export type ExcelChange = ExcelScalar & { address: string };
+export type ExcelFilterColumn = { column: number; selected: string[] | null; options: { value: string; label: string }[] };
+export type ExcelFilter = { range: string; editable: boolean; columns: ExcelFilterColumn[] };
+export type ExcelValidationOption = { type: 'text' | 'number' | 'boolean'; value: string };
+export type ExcelValidation = {
+  ranges: string[]; values?: string[]; sourceRange?: string; allowBlank: boolean; options: ExcelValidationOption[]; editable: boolean;
+  showDropdown?: boolean;
+};
+export const excelConditionalOperators = {
+  greaterThan: '大于', lessThan: '小于', numberEqual: '数值等于', textEqual: '文本等于', textContains: '文本包含',
+};
+export type ExcelConditionalRule = {
+  priority: number; ranges: string[]; operator: keyof typeof excelConditionalOperators; value: string; fill?: string; color?: string;
+};
 
 export type ExcelDailyCell = ExcelCell & {
   readonly style?: ExcelCell['style'] & { underline?: boolean };
   readonly editable?: boolean;
   readonly raw?: { type: ExcelScalarType | 'error'; value: string };
+  readonly conditionalStyle?: { fill?: string; color?: string };
 };
 export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {
   id: string;
   editable: boolean;
   cells: ExcelDailyCell[];
   freeze?: { rows: number; columns: number };
+  filter?: ExcelFilter;
+  validations?: ExcelValidation[];
+  conditionalFormats?: ExcelConditionalRule[];
 };
 export type ExcelDailyDocument = Omit<ExcelDocument, 'sheets'> & { sheets: ExcelDailySheet[]; editable?: boolean; structureEditable?: boolean };
 
@@ -24,7 +41,7 @@ export type ExcelAutoFit = { axis: ExcelAxis; sizes: { index: number; size: numb
 
 export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
   'merge' | 'split' | 'sort' | 'filter' | 'find' | 'replace' | 'insertRows' | 'deleteRows' | 'insertColumns' |
-  'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
+  'validation' | 'conditionalFormat' | 'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
 
 export type ExcelEditorResult = {
   content: ExcelDailyDocument;

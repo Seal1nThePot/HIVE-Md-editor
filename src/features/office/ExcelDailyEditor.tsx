@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { fitTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
+import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands } from './ExcelDailyCommands';
 import { ExcelDailyGrid, EXCEL_PREVIEW_COLUMNS, EXCEL_PREVIEW_ROWS, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
-import { excelAddress, excelRangeAddress, moveExcelPosition, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
+import { containsPosition, excelAddress, excelRangeAddress, moveExcelPosition, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
   selectionRange, selectPosition, visibleTracks, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
-import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelChange, ExcelDailyDocument, ExcelDailySheet, ExcelEditorModel } from './excelDailyTypes';
+import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelChange, ExcelDailyDocument, ExcelDailySheet, ExcelEditorModel, ExcelScalar } from './excelDailyTypes';
 import './excel-daily.css';
 
 type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
@@ -14,6 +15,7 @@ type AxisSelection = ExcelAxisBlock & { anchor: number };
 type SheetView = { selection: ExcelSelection; rows: number; columns: number; axis?: AxisSelection };
 type HeaderDrag = { block: AxisSelection; pointer: number; capture: HTMLElement; x: number; y: number; moved: boolean };
 type Direction = Parameters<typeof moveExcelPosition>[1];
+type CellMenu = { sheetId: string; anchor: HTMLButtonElement } & ({ kind: 'filter'; column: number } | { kind: 'validation'; address: string });
 type SelectedClipboard = {
   id: string; sheetId: string; range: ExcelRange; generation: number; cutting: boolean;
   text: string; hasFormula: boolean; localOnly?: boolean;
@@ -38,6 +40,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const [draft, setDraft] = useState<Draft | null>(null);
   const [clip, setClip] = useState<SelectedClipboard | null>(null);
   const [axisGuide, setAxisGuide] = useState<ExcelAxisGuide | null>(null);
+  const [cellMenu, setCellMenu] = useState<CellMenu | null>(null);
   const [lastSort, setLastSort] = useState<{ sheet: string; range: string; column: number; descending: boolean } | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const composing = useRef(false);
@@ -54,10 +57,16 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const view = views[sheet.id] ?? defaultView();
   const model = useMemo(() => makeExcelGrid(sheet, view.rows, view.columns), [sheet, view.rows, view.columns]);
   const fallback = { row: model.rows[0] ?? 1, column: model.columns[0] ?? 1 };
+  const filterRange = sheet.filter && parseExcelRange(sheet.filter.range);
   function visiblePosition(position: ExcelPosition) {
     const merge = gridMerge(model, position);
     if (merge) return merge.original;
     if (model.rows.includes(position.row) && model.columns.includes(position.column)) return position;
+    if (filterRange && position.row > filterRange.top && position.row <= filterRange.bottom && model.columns.includes(position.column)) {
+      const row = model.rows.find(row => row > position.row && row <= filterRange.bottom) ??
+        (model.rows.includes(filterRange.top) ? filterRange.top : fallback.row);
+      return { row, column: position.column };
+    }
     return fallback;
   }
   const selection = { anchor: visiblePosition(view.selection.anchor), focus: visiblePosition(view.selection.focus) };
@@ -67,6 +76,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const rangeLabel = excelRangeAddress(range);
   const currentCell = gridCell(model, active);
   const currentValue = excelCellInput(currentCell);
+  const validation = sheet.validations?.find(rule => rule.showDropdown !== false && rule.ranges.some(address => {
+    const scope = parseExcelRange(address);
+    return !!scope && containsPosition(scope, active);
+  }));
+  const openMenu = cellMenu?.sheetId === sheet.id ? cellMenu : null;
+  const openFilterColumn = openMenu?.kind === 'filter' ? sheet.filter?.columns.find(item => item.column === openMenu.column) : undefined;
   const hasVisibleCells = model.rows.length > 0 && model.columns.length > 0;
   const sheetWritable = sheet.editable && hasVisibleCells;
   const sortableRange = useMemo(() => {
@@ -87,6 +102,17 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       gridCell(model, position)?.editable !== false && !sheet.hiddenRows.includes(position.row) && !sheet.hiddenColumns.includes(position.column);
   }
 
+  function crossesHidden(scope: ExcelRange) {
+    return sheet.hiddenRows.some(row => row >= scope.top && row <= scope.bottom) ||
+      sheet.hiddenColumns.some(column => column >= scope.left && column <= scope.right);
+  }
+
+  function guardHidden(scope: ExcelRange) {
+    if (!crossesHidden(scope)) return false;
+    setNotice('选区包含隐藏的行或列。请选择连续可见的区域后重试。');
+    return true;
+  }
+
   function updateDraft(next: Draft | null) {
     draftRef.current = next;
     setDraft(next);
@@ -99,6 +125,47 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
 
   function focusGrid() {
     input.current?.focus({ preventScroll: true });
+  }
+
+  function closeCellMenu(restoreFocus = false) {
+    setCellMenu(null);
+    if (!restoreFocus || !openMenu) return;
+    if (openMenu.kind === 'validation') {
+      if (draftRef.current?.source === 'bar') formulaBar.current?.focus({ preventScroll: true });
+      else focusGrid();
+    } else openMenu.anchor.focus({ preventScroll: true });
+  }
+
+  async function openFilter(column: number, anchor: HTMLButtonElement) {
+    if (openMenu?.kind === 'filter' && openMenu.column === column) { closeCellMenu(true); return; }
+    if (composing.current || editor.busy || !await commitDraft() || !anchor.isConnected) return;
+    setCellMenu({ sheetId: sheet.id, kind: 'filter', column, anchor });
+  }
+
+  function openValidation(anchor: HTMLButtonElement) {
+    if (openMenu?.kind === 'validation') { closeCellMenu(true); return; }
+    if (!validation || composing.current || editor.busy || !canWrite(active)) return;
+    setCellMenu({ sheetId: sheet.id, kind: 'validation', address, anchor });
+  }
+
+  async function applyFilter(values: string[] | null) {
+    if (!sheet.filter?.editable || openMenu?.kind !== 'filter') return;
+    const args = { range: sheet.filter.range, keyColumn: openMenu.column };
+    if (await editor.action('filter', sheet.id, values === null ? { ...args, clear: true } : { ...args, values })) {
+      setCellMenu(null);
+      setNotice('');
+      focusGrid();
+    }
+  }
+
+  async function chooseValidation(value: ExcelScalar) {
+    if (openMenu?.kind !== 'validation' || openMenu.address !== address || !canWrite(active)) return;
+    if (await editor.action('setCells', sheet.id, { cells: [{ address, ...value }] })) {
+      updateDraft(null);
+      setCellMenu(null);
+      setNotice('');
+      focusGrid();
+    }
   }
 
   function beginDraft(position: ExcelPosition, source: Draft['source'], replacement?: string) {
@@ -160,7 +227,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const bounds = cell.getBoundingClientRect();
     target.style.left = (bounds.left - frame.left + viewport.scrollLeft) + 'px';
     target.style.top = (bounds.top - frame.top + viewport.scrollTop) + 'px';
-    target.style.width = Math.max(1, bounds.width) + 'px';
+    const controls = cell.querySelectorAll('.excel-grid-cell-action').length * 19;
+    target.style.width = Math.max(1, bounds.width - controls) + 'px';
     const lines = draftRef.current?.source === 'grid' ? draftRef.current.value.split(/\r\n|\r|\n/).length : 1;
     const css = viewport.ownerDocument.defaultView?.getComputedStyle(target);
     const lineHeight = Number.parseFloat(css?.lineHeight ?? '') || 18;
@@ -359,8 +427,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     })) focusGrid();
   }
 
-  function doubleClick(target: HTMLElement) {
-    if (target.closest('button')) return;
+  async function doubleClick(target: HTMLElement) {
+    if (target.closest('button') || composing.current || editor.busy) return;
     const header = gridHeaderPosition(target);
     if (header) {
       void autoFit(header.axis, [header.index]);
@@ -369,6 +437,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const cell = target.closest<HTMLElement>('td[data-row][data-column]');
     if (!cell) return;
     const position = { row: Number(cell.dataset.row), column: Number(cell.dataset.column) };
+    const previous = draftRef.current;
+    if (previous && !sameExcelPosition(previous.cell, position) && !await commitDraft()) return;
     if (beginDraft(position, 'grid')) {
       setSelection(selectionAt(position));
       focusGrid();
@@ -378,6 +448,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   function validateChanges(changes: ExcelChange[]) {
     for (const change of changes) {
       const position = parseExcelAddress(change.address);
+      if (position && (sheet.hiddenRows.includes(position.row) || sheet.hiddenColumns.includes(position.column))) {
+        setNotice('本次操作会写入隐藏的行或列，未提交。');
+        return false;
+      }
       if (!position || position.row > EXCEL_PREVIEW_ROWS || position.column > EXCEL_PREVIEW_COLUMNS || !canWrite(position)) {
         setNotice(change.address + ' 不在可编辑区域内，未提交本次操作。');
         return false;
@@ -405,6 +479,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   function copyText() {
+    if (guardHidden(range)) return null;
     if (rangeCellCount(range) > MAX_EXCEL_ACTION_CELLS) {
       setNotice('选区超出单次复制上限。');
       return null;
@@ -486,12 +561,13 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       setNotice('粘贴选区超出当前可编辑范围。');
       return;
     }
+    const next = { anchor, focus };
+    const destination = selectionRange(next);
+    if (guardHidden(selectedClip.range) || guardHidden(destination)) return;
     const result = await editor.action(selectedClip.cutting ? 'moveCells' : 'copyCells', sheet.id, {
       source: excelRangeAddress(selectedClip.range), target: excelAddress(anchor),
     });
     if (!result) return;
-    const next = { anchor, focus };
-    const destination = selectionRange(next);
     const overlapsSource = destination.top <= selectedClip.range.bottom && destination.bottom >= selectedClip.range.top &&
       destination.left <= selectedClip.range.right && destination.right >= selectedClip.range.left;
     if (selectedClip.cutting) completedCut.current = selectedClip.id;
@@ -561,11 +637,28 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       return result;
     }
     if (!await commitDraft()) return null;
+    if (kind === 'fill' && args && 'source' in args && 'target' in args) {
+      const source = parseExcelRange(String(args.source));
+      const destination = parseExcelRange(String(args.target));
+      if (source && guardHidden(source) || destination && guardHidden(destination)) return null;
+    }
     return editor.action(kind, target, args);
   }
 
   function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>, source: Draft['source']) {
     if (isComposingKey(event) || composing.current || editor.busy) return;
+    if (event.key === 'ArrowDown' && event.altKey && !event.metaKey && !event.ctrlKey) {
+      const cell = scroll.current?.ownerDocument.getElementById(gridId + '-' + address);
+      const filter = cell?.querySelector<HTMLButtonElement>('.excel-grid-filter');
+      const dropdown = cell?.querySelector<HTMLButtonElement>('[data-excel-validation]');
+      if (filter || dropdown) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (filter) void openFilter(active.column, filter);
+        else if (dropdown) openValidation(dropdown);
+        return;
+      }
+    }
     if (event.key === 'Enter' && event.altKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -721,6 +814,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   async function switchSheet(next: string) {
     if (next === sheet.id || !await commitDraft()) return;
     setSheetId(next);
+    setCellMenu(null);
     setAddressDraft(null);
     setNotice('');
   }
@@ -747,9 +841,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       <button type="button" aria-pressed={sheet.freeze?.rows === 1} title="冻结或取消冻结首行"
         disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void freezeFirstRow()}>冻结首行</button>
       <ExcelDailyCommands key={sheet.id} sheet={sheet} sheets={document.sheets} range={range} merge={gridMerge(model, active)}
+        filterDefaultRange={rangeCellCount(range) === 1 ? sortableLabel ?? undefined : rangeLabel}
         cell={currentCell} structureEditable={document.structureEditable === true}
         disabled={editor.busy || composing.current} execute={command} startFormula={startFormula}
-        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit} insertTracks={insertTracks} axisSelection={view.axis} reorderAxis={reorderAxis}/>
+        locate={applyAddress} notice={setNotice} selectSheet={setSheetId} autoFit={autoFit} insertTracks={insertTracks}
+        axisSelection={view.axis} reorderAxis={reorderAxis} restoreGridFocus={focusGrid}/>
       {confirmDiscard ? <span className="excel-daily-confirm">
         <button type="button" disabled={editor.busy} onClick={() => void command('discard')}>确认放弃未保存修改</button>
         <button type="button" onClick={() => setConfirmDiscard(false)}>取消</button>
@@ -788,6 +884,9 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     </div>
     {notice && <p className="excel-daily-notice" role="status">{notice}</p>}
     <ExcelDailyGrid sheet={sheet} model={model} selection={range} axisSelection={view.axis} axisGuide={axisGuide}
+      filter={filterRange ? { row: filterRange.top, expanded: openMenu?.kind === 'filter' ? openMenu.column : undefined,
+        run: (column, anchor) => void openFilter(column, anchor) } : undefined}
+      validation={validation && canWrite(active) ? { expanded: openMenu?.kind === 'validation', run: openValidation } : undefined}
       quickSort={sortableRange && sortableLabel && !editor.busy && !composing.current ? {
         range: sortableRange, label: sortableLabel, column: currentSort?.column, descending: currentSort?.descending, run: column => void sortFromHeader(column),
       } : undefined}
@@ -801,6 +900,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         {...inputEvents('grid')} onCopy={event => onClipboardWrite(event, false)}
         onCut={event => onClipboardWrite(event, true)} onPaste={onPaste}/>
     </ExcelDailyGrid>
+    {openMenu?.kind === 'filter' && openFilterColumn && <ExcelFilterMenu key={sheet.id + ':' + openMenu.column}
+      column={openFilterColumn} anchor={openMenu.anchor} disabled={!sheet.filter?.editable || editor.busy} close={closeCellMenu} apply={applyFilter}/>}
+    {openMenu?.kind === 'validation' && openMenu.address === address && validation && <ExcelValidationMenu key={sheet.id + ':' + address}
+      address={address} rule={validation} anchor={openMenu.anchor} disabled={editor.busy} close={closeCellMenu} choose={chooseValidation}/>}
     <div className="excel-preview-tabs excel-daily-tabs" role="group" aria-label="切换工作表">
       {document.sheets.map(item => <button type="button" key={item.id} aria-pressed={item.id === sheet.id}
         disabled={editor.busy} onClick={() => void switchSheet(item.id)}>{item.name}</button>)}
