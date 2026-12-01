@@ -8,9 +8,11 @@ sealed record WordDocument(string Kind, List<WordSection> Sections, Dictionary<s
 sealed record WordSection(PageLayout Layout, List<WordBlock> Blocks);
 sealed record PageLayout(double Width, double Height, double Top, double Right, double Bottom, double Left);
 sealed record WordBlock(WordParagraph? Paragraph = null, WordTable? Table = null, string? PageBreak = null);
+sealed record WordParagraphInsertionOptions(bool Before, bool After);
 sealed record WordParagraph(List<WordRun> Runs, int Heading, string? Align, double Before, double After, double Left,
     double Right, double FirstLine, double? LineHeight, bool FixedLineHeight, bool KeepNext, double FontSize, int? EditIndex = null,
-    string? EditAddress = null, string? EditText = null, string? ReadOnlyReason = null);
+    string? EditAddress = null, string? EditText = null, string? ReadOnlyReason = null,
+    WordParagraphInsertionOptions? ParagraphInsertion = null);
 sealed record WordRun(string? Text = null, RunStyle? Style = null, string? Image = null, double? Width = null,
     double? Height = null, string? Alt = null, bool LineBreak = false, bool PageBreak = false);
 sealed record RunStyle(string? Font, double FontSize, bool Bold, bool Italic, bool Underline, bool Strike, string? Color);
@@ -52,7 +54,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
         Require(body != null, "Word 文件缺少正文。", 422);
         var blocks = new List<WordBlock>();
         var sections = new List<WordSection>();
-        var targets = new WordEditTargets(package, body, offerEdits);
+        var targets = new WordEditTargets(package, body, offerEdits, includeInsertionOptions: true);
         foreach (var item in body.Elements())
         {
             switch (item.Name.LocalName)

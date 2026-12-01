@@ -5,8 +5,9 @@ import { OfficePreview } from './OfficePreview';
 import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
   type ExcelFitSource, type ExcelFitSourceRequest, type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
-import type { WordDraft, WordEditorModel, WordSelection } from './wordEditorTypes';
-import { sendWordRequest, wordChange, WordActionError, type WordAction, type WordChange, type WordRequest } from './wordSession';
+import type { WordDraft, WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
+import { readWordState, sendWordRequest, wordChange, WordActionError, type WordHistoryAction, type WordOperation,
+  type WordParagraphInsert, type WordRequest, type WordResult } from './wordSession';
 import './office.css';
 
 const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
@@ -30,6 +31,8 @@ type WordOfficeState = {
   conflict: boolean;
   draft?: WordDraft;
   pending?: WordRequest;
+  needsResync?: boolean;
+  focusUpdate?: WordFocusUpdate;
 };
 type ActiveOffice = {
   session: OfficeSession;
@@ -182,7 +185,7 @@ export function useOffice(onFocus?: () => void) {
   function beginWordEdit(address: string, value: string, selection?: WordSelection) {
     const owner = active.current;
     const word = owner?.word;
-    if (!owner?.session.editable || !word || word.draft || word.pending || owner.composing || operation.current) return;
+    if (!owner?.session.editable || !word || word.draft || word.pending || word.needsResync || owner.composing || operation.current) return;
     word.draft = { address, original: value, value, selection };
     setError('');
     publishWord(owner, word);
@@ -219,24 +222,65 @@ export function useOffice(onFocus?: () => void) {
     publishWord(owner, word);
   }
 
-  async function performWordAction(owner: ActiveOffice, word: WordOfficeState, kind: WordAction, args?: WordChange) {
-    const request = word.pending ?? { generation: word.generation, actionId: crypto.randomUUID(), kind, args };
+  function applyWordState(owner: ActiveOffice, word: WordOfficeState, state: WordResult) {
+    word.generation = state.generation;
+    word.dirty = state.dirty;
+    word.canUndo = state.canUndo;
+    word.canRedo = state.canRedo;
+    owner.session = { ...owner.session, revision: state.revision, dirty: state.dirty };
+    owner.preview = state.content;
+  }
+
+  function countBodyParagraphs(content: PreviewContent) {
+    return content.kind === 'word' ? content.sections.reduce((count, section) =>
+      count + section.blocks.filter(block => block.paragraph).length, 0) : 0;
+  }
+
+  async function resyncWord(owner: ActiveOffice, word: WordOfficeState) {
+    const {sessionId} = owner.session;
+    const generation = word.generation;
+    const state = await readWordState(officePreviewPath(owner.session) + '/word');
+    if (active.current !== owner || owner.word !== word || owner.session.sessionId !== sessionId || word.generation !== generation) return false;
+    if (state.generation < generation) throw new Error('无法确认当前 Word 编辑状态，请重新读取。');
+    applyWordState(owner, word, state);
+    word.needsResync = false;
+    word.focusUpdate = {sessionId, generation: state.generation};
+    publishWord(owner, word);
+    return true;
+  }
+
+  async function performWordAction(owner: ActiveOffice, word: WordOfficeState, command: WordOperation) {
+    const request = word.pending ?? { ...command, generation: word.generation, actionId: crypto.randomUUID() };
+    const {sessionId} = owner.session;
+    const stillWaiting = () => active.current === owner && owner.word === word && owner.session.sessionId === sessionId &&
+      word.pending === request && word.generation === request.generation;
     word.pending = request;
     try {
-      const result = await sendWordRequest(officePreviewPath(owner.session) + '/word', request);
+      const {state, transition, unsafeTransition} = await sendWordRequest(officePreviewPath(owner.session) + '/word', request);
+      if (!stillWaiting()) return false;
       word.pending = undefined;
-      word.generation = result.generation;
-      word.dirty = result.dirty;
-      word.canUndo = result.canUndo;
-      word.canRedo = result.canRedo;
+      const delta = countBodyParagraphs(state.content) - countBodyParagraphs(owner.preview);
+      const target = transition && delta === transition.delta && state.content.sections.some(section =>
+        section.blocks.some(block => block.paragraph?.editAddress === transition.focusAddress));
+      word.focusUpdate = target && transition ? {sessionId, generation: state.generation, address: transition.focusAddress} :
+        unsafeTransition || transition || delta !== 0 || request.kind === 'discard' ? {sessionId, generation: state.generation} : undefined;
       if (request.kind === 'edit' || request.kind === 'discard') word.draft = undefined;
       if (request.kind === 'save' || request.kind === 'discard') word.conflict = false;
-      owner.session = { ...owner.session, revision: result.revision, dirty: result.dirty };
-      owner.preview = result.content;
+      applyWordState(owner, word, state);
       setStatus(request.kind === 'save' ? '已保存' : request.kind === 'discard' ? '已放弃未保存修改' : '');
       publishWord(owner, word);
+      return true;
     } catch (failure) {
+      if (!stillWaiting()) return false;
       if (!(failure instanceof WordActionError && failure.requestUncertain)) word.pending = undefined;
+      if (failure instanceof WordActionError && failure.code === 'OFFICE_STALE_GENERATION') {
+        word.needsResync = true;
+        word.focusUpdate = {sessionId, generation: word.generation};
+        publishWord(owner, word);
+        if (word.draft) throw new Error('Word 编辑状态已变化。请复制需要保留的输入，取消本段编辑后重新读取。');
+        await resyncWord(owner, word);
+        throw new Error('Word 编辑状态已更新，请重新选择段落。');
+      }
       if (failure instanceof WordActionError && failure.code === 'OFFICE_DISK_CONFLICT') word.conflict = true;
       publishWord(owner, word);
       if (failure instanceof WordActionError && failure.code === 'OFFICE_DISK_CONFLICT') throw new Error(wordConflictMessage);
@@ -245,38 +289,53 @@ export function useOffice(onFocus?: () => void) {
   }
 
   async function applyWordDraft(owner: ActiveOffice, word: WordOfficeState) {
-    if (!word.draft) return;
+    if (!word.draft) return true;
     if (word.draft.original !== word.draft.value) {
-      await performWordAction(owner, word, 'edit', wordChange(word.draft));
+      return performWordAction(owner, word, {kind:'edit', args:wordChange(word.draft)});
     } else {
       word.draft = undefined;
       publishWord(owner, word);
     }
+    return true;
   }
 
-  function wordCommand(kind: 'apply' | 'retry' | Exclude<WordAction, 'edit'>) {
+  function wordCommand(kind: 'apply' | 'retry' | 'resync' | WordHistoryAction) {
     const owner = active.current;
     const word = owner?.word;
     if (!owner?.session.editable || !word || owner.composing || operation.current) return Promise.resolve(false);
+    if (word.needsResync) return kind === 'resync' && !word.draft ? run(() => resyncWord(owner, word)) : Promise.resolve(false);
+    if (kind === 'resync') return Promise.resolve(false);
     if (word.pending ? kind !== 'retry' : kind === 'retry') return Promise.resolve(false);
     return run(async () => {
       if (kind === 'apply' || kind === 'save') {
-        await applyWordDraft(owner, word);
-        if (kind === 'save' && word.dirty) await performWordAction(owner, word, 'save');
+        if (!await applyWordDraft(owner, word)) return false;
+        if (kind === 'save' && word.dirty) return performWordAction(owner, word, {kind:'save'});
       } else if (kind === 'retry') {
-        await performWordAction(owner, word, word.pending!.kind);
+        return performWordAction(owner, word, word.pending!);
       } else {
         if ((kind === 'undo' || kind === 'redo') && word.draft) return false;
-        await performWordAction(owner, word, kind);
+        return performWordAction(owner, word, {kind});
       }
       return true;
     });
+  }
+
+  function insertWordParagraph(target: WordParagraphInsert & {sessionId: string; generation: number}) {
+    const owner = active.current;
+    const word = owner?.word;
+    if (!owner?.session.editable || !word || target.sessionId !== owner.session.sessionId || target.generation !== word.generation ||
+      word.pending || word.needsResync || word.draft || owner.composing || operation.current || owner.preview.kind !== 'word')
+      return Promise.resolve(false);
+    if (!owner.preview.sections.some(section => section.blocks.some(({paragraph}) =>
+      paragraph?.editAddress === target.address && paragraph.paragraphInsertion?.[target.side] === true))) return Promise.resolve(false);
+    return run(() => performWordAction(owner, word, {kind:'insertParagraph', args:{address:target.address, side:target.side}}));
   }
 
   function requireCleanPreview(owner: ActiveOffice) {
     if (owner.composing) throw new Error('请先完成当前 Office 输入。');
     if (owner.excel?.pending) throw new Error('请先重试上一次 Excel 操作，确认它是否已应用。');
     if (owner.word?.pending) throw new Error('请先重试上一次 Word 操作，确认它是否已应用。');
+    if (owner.word?.needsResync) throw new Error('请先重新读取当前 Word 编辑状态。');
     if (owner.dirty) throw new Error('Office 文档有未保存的修改。请保存或放弃修改后重试。');
     return true;
   }
@@ -418,13 +477,16 @@ export function useOffice(onFocus?: () => void) {
   const editable = !!document?.session.editable;
   const wordState = document?.word;
   const word: WordEditorModel | undefined = wordState ? {
+    sessionId: document.session.sessionId, generation: wordState.generation, focusUpdate: wordState.focusUpdate,
+    needsResync: !!wordState.needsResync,
     editable, busy, composing: document.composing, draft: wordState.draft,
     canUndo: wordState.canUndo, canRedo: wordState.canRedo,
-    canSave: document.dirty && !wordState.pending, canDiscard: wordState.dirty,
+    canSave: document.dirty && !wordState.pending && !wordState.needsResync, canDiscard: wordState.dirty,
     status: busy ? '处理中…' : wordState.pending ? '操作待确认' : !editable ? '只读预览' :
-      wordState.conflict ? '磁盘文件有外部修改' : document.dirty ? '有未保存的修改' : status || '可编辑',
+      wordState.needsResync ? '等待重新读取 Word 状态' : wordState.conflict ? '磁盘文件有外部修改' : document.dirty ? '有未保存的修改' : status || '可编辑',
     error: error || (wordState.conflict ? wordConflictMessage : ''),
     begin: beginWordEdit, change: changeWordEdit, compose: composeWordEdit, cancel: cancelWordEdit,
+    insertParagraph: insertWordParagraph, resync: () => wordCommand('resync'),
     apply: () => wordCommand('apply'), save: () => wordCommand('save'),
     undo: () => wordCommand('undo'), redo: () => wordCommand('redo'), discard: () => wordCommand('discard'),
     retryPending: !!wordState.pending && !busy, retry: () => wordCommand('retry'),
@@ -448,7 +510,7 @@ export function useOffice(onFocus?: () => void) {
   return {
     open, save, close, surface, prepareExit,
     active: !!document, session: document?.session ?? null, ready: !!document, dirty: !!document?.dirty, status,
-    canSave: !!document?.dirty && !busy && !document.composing && !wordState?.pending,
+    canSave: !!document?.dirty && !busy && !document.composing && !wordState?.pending && !wordState?.needsResync,
     busy, editable, composing: !!document?.composing, openError: !document ? error : '',
   };
 }

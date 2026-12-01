@@ -20,6 +20,7 @@ export type WordParagraph = {
   editIndex?: number;
   editAddress?: string;
   editText?: string;
+  paragraphInsertion?: { before: boolean; after: boolean };
   readOnlyReason?: 'document' | 'field' | 'link' | 'revision' | 'protected' | 'structure';
   runs: WordRun[];
   heading: number;

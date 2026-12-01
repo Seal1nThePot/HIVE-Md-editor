@@ -1,4 +1,7 @@
+import type { WordParagraphInsert } from './wordSession';
+
 export type WordSelection = { start: number; end: number };
+export type WordFocusUpdate = { sessionId: string; generation: number; address?: string };
 
 export type WordDraft = {
   address: string;
@@ -9,6 +12,10 @@ export type WordDraft = {
 };
 
 export type WordEditorModel = {
+  sessionId: string;
+  generation: number;
+  focusUpdate?: WordFocusUpdate;
+  needsResync: boolean;
   editable: boolean;
   busy: boolean;
   composing: boolean;
@@ -21,6 +28,8 @@ export type WordEditorModel = {
   change: (value: string, range?: WordSelection) => void;
   compose: (composing: boolean, value?: string, range?: WordSelection) => void;
   cancel: () => void;
+  insertParagraph: (target: WordParagraphInsert & {sessionId: string; generation: number}) => Promise<boolean>;
+  resync: () => Promise<boolean>;
   apply: () => Promise<boolean>;
   save: () => Promise<boolean>;
   undo: () => Promise<boolean>;

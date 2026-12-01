@@ -16,7 +16,7 @@ Electron 私有通道在用户选择本地文件或从仓库文件树打开时�
 
 #### 显式插入空段落原型
 
-独立原型分支的 `kind: "insertParagraph"` 接收 `args: { address: "p/N", side: "before" | "after" }`。工具栏未来应从当前代的可编辑正文段落选取锚点。动作写入单个空 `w:p`，其样式沿用文档默认值。表格段落、含直接分页或分节属性的锚点、含显式编号或非这次支持的文本片段的锚点、受保护范围内锚点，以及落在打开的书签、批注、域、权限或修订范围内的插入位置会拒绝。最终的正文 `w:sectPr` 仍为正文最后一个 XML 元素。快捷键和输入行为沿用应用现有规则。
+独立原型分支的 `kind: "insertParagraph"` 接收 `args: { address: "p/N", side: "before" | "after" }`。当前代可支持的正文段落带有可选 `paragraphInsertion: { before, after }`，用于工具栏启用对应方向。实际写请求仍读取当前工作包并重新确认范围和锚点。动作写入单个空 `w:p`，其样式沿用文档默认值。表格段落、含直接分页或分节属性的锚点、含显式编号或非这次支持的文本片段的锚点、受保护范围内锚点，以及落在打开的书签、批注、域、权限或修订范围内的插入位置会拒绝。最终的正文 `w:sectPr` 仍为正文最后一个 XML 元素。快捷键和输入行为沿用应用现有规则。
 
 成功插入及跨过该插入的撤销、重做响应发出 `X-Hive-Word-Paragraph-Transition` 响应头，内容为 JSON 对象 `{actionId,fromGeneration,toGeneration,previousFocusAddress,focusAddress,insertedIndex,delta}`。响应正文沿用既有状态格式。`delta` 为 `1` 时，旧 `p/N` 在 `N >= insertedIndex` 时把编号加一，操作完成后聚焦新空段落。`delta` 为 `-1` 时，旧 `p/insertedIndex` 消失，较大编号减一，并聚焦原锚段。表格地址保持原值。相等的地址字符串可在不同代指向不同 XML 节点。`previousFocusAddress` 表示该动作的原侧焦点，应用应使用 `focusAddress` 重新定位到更新后的预览。
 
