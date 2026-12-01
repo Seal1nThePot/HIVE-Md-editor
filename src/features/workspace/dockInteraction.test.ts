@@ -1,7 +1,8 @@
+import {legacyDockTree} from './legacyDockFixtures';
 import {describe,it,expect} from 'vitest';
 import {DockIntent,createDockGuides,dockTargetAt,type DockScene,type DockGuide} from './dockInteraction';
-import {initialDockTree,insertDockPanel,insertDockPanelAtRoot,measureDockTree,mergeDockPanel,dockedPanels,leaf} from './panelLayout';
-const scene=():DockScene=>({panel:'outline',tree:initialDockTree(),bounds:{x:0,y:100,width:1200,height:700},viewport:{x:0,y:0,width:1200,height:900},floating:[],scale:1});
+import {insertDockPanel,insertDockPanelAtRoot,measureDockTree,mergeDockPanel,dockedPanels,leaf} from './panelLayout';
+const scene=():DockScene=>({panel:'outline',tree:legacyDockTree(),bounds:{x:0,y:100,width:1200,height:700},viewport:{x:0,y:0,width:1200,height:900},floating:[],scale:1});
 const center=(guide:DockGuide)=>({x:guide.button.x+guide.button.width/2,y:guide.button.y+guide.button.height/2});
 const anchor={x:600,y:400};
 describe('instant preview and release docking',()=>{
@@ -107,7 +108,7 @@ describe('instant preview and release docking',()=>{
   });
   it('supports empty workspaces and keeps controls in bounds at all supported interface scales',()=>{
     const state=scene();state.tree=null;expect(createDockGuides(state,null)).toHaveLength(4);expect(createDockGuides(state,null).every(value=>value.preview.width===1200&&value.preview.height===700)).toBe(true);
-    for(const scale of [.8,1,1.5]){state.tree=initialDockTree();state.scale=scale;
+    for(const scale of [.8,1,1.5]){state.tree=legacyDockTree();state.scale=scale;
       for(const guide of createDockGuides(state,dockTargetAt(state,{x:3,y:110}))){
         expect(guide.button.x).toBeGreaterThanOrEqual(0);expect(guide.button.y).toBeGreaterThanOrEqual(100);expect(guide.button.x+guide.button.width).toBeLessThanOrEqual(1200);expect(guide.button.y+guide.button.height).toBeLessThanOrEqual(800);
       }

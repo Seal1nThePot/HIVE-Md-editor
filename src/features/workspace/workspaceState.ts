@@ -1,8 +1,8 @@
-import {floatingContent, floatingDropContent, pruneFloatingGroup, type FloatingGroup} from './floatingLayout';
+import { floatingContent, floatingDropContent, pruneFloatingGroup, type FloatingGroup } from './floatingLayout';
 import { activateDockPanel, dockedPanels, initialDockTree, insertDockPanel, insertDockPanelAtRoot, mergeDockPanel, removeDockPanel, restoreDockAnchor, restoreDockPanel, type DockEdge, type DockPlacementEdge, type DockRestoreAnchor, type DockTree, type PanelGroup, type Rect } from "./panelLayout";
-import {collapseAutoHidePanel,expandAutoHidePanel,releaseAutoHidePanel,type AutoHidePlacement} from './autoHide';
+import { collapseAutoHidePanel, expandAutoHidePanel, releaseAutoHidePanel, type AutoHidePlacement } from './autoHide';
 export type WorkspaceLayout={tree:DockTree|null;open:string[];minimized:string[];rects:Record<string,Rect>;layers:Record<string,number>;floatingGroups:FloatingGroup[];restore:Record<string,DockRestoreAnchor>;autoHide?:Record<string,AutoHidePlacement>;autoHideActive?:string|null;locked?:boolean;lockedPanels?:string[];nativePrimaryHidden?:boolean};
-export const defaultWorkspace=():WorkspaceLayout=>({tree:initialDockTree(),open:['files','editor','conversation'],minimized:[],rects:{},layers:{},floatingGroups:[],restore:{}});
+export const defaultWorkspace=():WorkspaceLayout=>({tree:initialDockTree(),open:['files','editor'],minimized:[],rects:{},layers:{},floatingGroups:[],restore:{}});
 export function completeWorkspace(value:WorkspaceLayout):WorkspaceLayout{return {...value,minimized:value.minimized||[],floatingGroups:value.floatingGroups||[],restore:value.restore||{}};}
 export function findPanelGroup(tree:DockTree|null,panel:string):PanelGroup|undefined{
   if(!tree||tree.type==='panel')return;
@@ -18,6 +18,19 @@ export function detachWorkspacePanel(layout:WorkspaceLayout,id:string):Workspace
     else if(panels.length>1)floatingGroups.push(pruneFloatingGroup(group,panels));
   }
   return {...layout,tree:removeDockPanel(layout.tree,id),rects,floatingGroups};
+}
+export function omitWorkspacePanels(layout:WorkspaceLayout,keep:(id:string)=>boolean):WorkspaceLayout {
+  const retained=<T,>(entries:Record<string,T>)=>Object.fromEntries(Object.entries(entries).filter(([id])=>keep(id)));
+  let next=layout;
+  const mounted=new Set([...dockedPanels(layout.tree),...layout.floatingGroups.flatMap(group=>group.panels)]);
+  for(const id of mounted)if(!keep(id))next=detachWorkspacePanel(next,id);
+  const restore=Object.fromEntries(Object.entries(retained(next.restore)).flatMap(([id,anchor])=>keep(anchor.target)?
+    [[id,anchor.split?{...anchor,split:{...anchor.split,siblings:anchor.split.siblings.filter(keep)}}:anchor]]:[]));
+  return {...next,open:next.open.filter(keep),minimized:next.minimized.filter(keep),rects:retained(next.rects),layers:retained(next.layers),restore,
+    ...(next.lockedPanels?{lockedPanels:next.lockedPanels.filter(keep)}:{}),
+    ...(next.autoHide?{autoHide:retained(next.autoHide)}:{}),
+    ...(next.autoHideActive&&!keep(next.autoHideActive)?{autoHideActive:null}:{}),
+  };
 }
 /** Keep a standalone home for one native window instead of leaving it in a tab group. */
 export function isolateWorkspacePanel(layout:WorkspaceLayout,id:string):WorkspaceLayout {

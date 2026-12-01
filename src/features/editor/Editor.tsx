@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import {usePanelDocument} from '../../shared/panelDocument';
 import { EditorState, EditorSelection, StateEffect, Compartment, Prec, type Text } from "@codemirror/state";
 import {linkAt} from './linkNavigation';
+import {isDrivePath} from '../files/localDocumentPath';
 import {openExternalHttpLink,parseExternalHttpLink} from '../../shared/externalLinks';
 import EditorContextMenu, {type AnnotationContext} from './EditorContextMenu';
 import {previewAnnotationHint,textAnnotationHit} from '../annotations/annotationGesture';
@@ -49,6 +50,7 @@ import './headingFolding.css';
 import {codeModeExtensions,codeModeMarker} from './codeMode';
 import {splitPadding,setSplitPadding,splitTopPadding,setSplitTopPadding,splitBlockPadding,setSplitBlockPadding,alignSplitViews} from './splitAlignment';
 import {outlineTree} from './markdownParse';
+import {indentMarkdownList} from './listStructure';
 
 const colors = HighlightStyle.define([
   {tag:tags.heading1,class:'cm-markdown-h1'},
@@ -95,7 +97,7 @@ function editorLinkAt(editor:EditorView,target:HTMLElement,point:{x:number;y:num
   const raw=rendered?.dataset.hiveLink||(pos!==null?linkAt(editor.state,pos):undefined);
   if(!raw)return;
   const link=raw.trim().replace(/^<([^<>]+)>$/,'$1');
-  return parseExternalHttpLink(link)||(!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)?link:undefined);
+  return parseExternalHttpLink(link)||(isDrivePath(link)||!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)?link:undefined);
 }
 
 const preventRepeatedIndent = Prec.highest(EditorView.domEventHandlers({
@@ -148,7 +150,10 @@ export function makeState(
         ...defaultKeymap,
         ...historyKeymap.filter(binding=>binding.run!==undo&&binding.run!==redo),
         ...searchKeymap.filter(binding=>!['Mod-f','F3','Mod-g'].includes(binding.key||'')),
-        indentWithTab,
+        {...indentWithTab,run:view=>{
+          if(view.state.field(displayModeField)==='live'&&!view.composing&&indentMarkdownList(view))return true;
+          return indentWithTab.run!(view);
+        }},
       ]),
       syntaxHighlighting(colors),
       fencedCodeHighlight,
@@ -222,7 +227,6 @@ export default function Editor({
   onFocus,
   onFind,
   onOpenLink,
-  onDraftSelection,
   documentFile='',
   annotationTool=false,
   searchActive=false,
@@ -242,7 +246,6 @@ export default function Editor({
   onFocus?:()=>void;
   onFind?:(replace?:boolean)=>void;
   onOpenLink?:(target:string)=>void;
-  onDraftSelection?:(text:string,table?:{ordinal:number})=>void;
   documentFile?:string;
   annotationTool?:boolean;
   searchActive?:boolean;
@@ -535,5 +538,5 @@ export default function Editor({
       }}/>}
     <div className="split-main" ref={mainHost}/>
   </div>
-    {awake&&context&&editorRef.current&&onMarkSelection&&<EditorContextMenu editor={editorRef.current} point={context} input={context.input} link={context.link} onOpenLink={openEditorLink} onClose={()=>setContext(null)} onDraftSelection={onDraftSelection} onMark={onMarkSelection} onUnmark={onUnmarkSelection} annotationId={context.annotationId} onShowAnnotations={onShowAnnotations} onError={onError}/>}</>;
+    {awake&&context&&editorRef.current&&onMarkSelection&&<EditorContextMenu editor={editorRef.current} point={context} input={context.input} link={context.link} onOpenLink={openEditorLink} onClose={()=>setContext(null)} onMark={onMarkSelection} onUnmark={onUnmarkSelection} annotationId={context.annotationId} onShowAnnotations={onShowAnnotations} onError={onError}/>}</>;
 }

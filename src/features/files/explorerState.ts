@@ -72,7 +72,7 @@ export function menuActions(type?:Entry['type']):string[]{
   return [
     ...(type==='file'?['tab']:[]),
     ...(type==='file'?['duplicate']:[]),
-    ...(type?['move',...(type==='folder'?['search']:[]),'copy','reveal','ai','rename','trash']:[]),
+    ...(type?['move',...(type==='folder'?['search']:[]),'copy','reveal','rename','trash']:[]),
   ];
 }
 

@@ -3,10 +3,9 @@ import {createPortal} from 'react-dom';
 import {EditorSelection,EditorState} from '@codemirror/state';
 import type {EditorView} from '@codemirror/view';
 import {selectAll} from '@codemirror/commands';
-import {Scissors,Copy,ClipboardPaste,Clipboard,Icon,TextSelect,FileInput,Sparkles} from "../../shared/icons";
-import {textForQuickAI} from '../chat/contextDraft';
+import {Scissors,Copy,ClipboardPaste,Clipboard,Icon,TextSelect,FileInput} from "../../shared/icons";
 import {previewPlan} from './markdownPresentation';
-import {cellContent,tableSourceSelection} from './tableWidget';
+import {cellContent} from './tableWidget';
 import {tableCell} from './tableViewport';
 import './editor-context-menu.css';
 import {usePanelDocument} from '../../shared/panelDocument';
@@ -18,18 +17,15 @@ export function decodedOffsets(raw:string){const offsets=[0];let pos=0;while(pos
 
 export function clipboardChange(state:EditorState,selection:EditorSelection,inserted:string){const selected=state.update({selection}).state;return selected.changeByRange(range=>({changes:{from:range.from,to:range.to,insert:inserted},range:EditorSelection.cursor(range.from+inserted.length)}));}
 
-export default function EditorContextMenu({editor,point,input,onClose,onMark,onUnmark,annotationId,onShowAnnotations,onError,link,onOpenLink,onDraftSelection}:{
-  link?:string;onOpenLink?:(target:string)=>void;editor:EditorView;point:{x:number;y:number;position?:number|null};input?:HTMLTextAreaElement;onClose:()=>void;onMark:()=>void;onUnmark?:(id?:string)=>void;annotationId?:string;onShowAnnotations?:(context:AnnotationContext)=>void;onError?:(message:string)=>void;onDraftSelection?:(text:string,table?:{ordinal:number})=>void;
+export default function EditorContextMenu({editor,point,input,onClose,onMark,onUnmark,annotationId,onShowAnnotations,onError,link,onOpenLink}:{
+  link?:string;onOpenLink?:(target:string)=>void;editor:EditorView;point:{x:number;y:number;position?:number|null};input?:HTMLTextAreaElement;onClose:()=>void;onMark:()=>void;onUnmark?:(id?:string)=>void;annotationId?:string;onShowAnnotations?:(context:AnnotationContext)=>void;onError?:(message:string)=>void;
 }){
   const menu=useRef<HTMLDivElement>(null),[position,setPosition]=useState(point);
   const document=usePanelDocument(),window=document.defaultView!;
   const snapshot=useRef(editor.state).current;
   const inputSnapshot=useRef({value:input?.value,start:input?.selectionStart??0,end:input?.selectionEnd??0}).current;
   const {start,end,value:inputValue}=inputSnapshot;
-  const tableRange=!input&&onDraftSelection?snapshot.field(tableSourceSelection,false):null;
-  const table=tableRange?previewPlan(snapshot).replacements.find(item=>item.kind==='table'&&item.from===tableRange.from&&item.to===tableRange.to):undefined;
   const hasSelection=input?start!==end:snapshot.selection.ranges.some(range=>!range.empty);
-  const draftSelection=table?snapshot.sliceDoc(table.from,table.to):!input&&onDraftSelection?textForQuickAI(snapshot,snapshot.selection,point.position):'';
   const readOnly=editor.state.readOnly||!!input?.readOnly;
   const focusTarget=()=>input?.isConnected?input.focus():editor.focus();
   useLayoutEffect(()=>{
@@ -89,7 +85,6 @@ export default function EditorContextMenu({editor,point,input,onClose,onMark,onU
     </div>
     <hr/>
     {link&&onOpenLink&&<button type="button" role="menuitem" onClick={()=>run(()=>onOpenLink(link))}><FileInput size={15}/><span>{parseExternalHttpLink(link)?'在浏览器中打开':'跳转至文件'}</span></button>}
-    {!!draftSelection.trim()&&<button type="button" role="menuitem" onClick={()=>run(()=>{if(!valid()){onError?.('正文或选区已变化，请再次打开右键菜单。');return;}onDraftSelection?.(draftSelection,table?{ordinal:table.tableOrdinal??0}:undefined);})}><Sparkles size={15}/><span>添加到 AI 输入框</span></button>}
     {!input&&<button type="button" role="menuitem" disabled={!hasSelection} onClick={()=>run(onMark)}><Icon name="annotation.markSelection" size={15}/><span>标注选区</span><kbd>Ctrl + 单击</kbd></button>}
     {!input&&onUnmark&&<button type="button" role="menuitem" disabled={!hasSelection&&!annotationId} onClick={()=>run(()=>onUnmark(annotationId))}><Icon name="annotation.unmarkSelection" size={15}/><span>取消标注</span></button>}
     {onShowAnnotations&&<button type="button" role="menuitem" onClick={()=>run(showLocal)}><Icon name="annotation.showLocal" size={15}/><span>查看文本标注</span></button>}

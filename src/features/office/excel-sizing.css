@@ -1,0 +1,55 @@
+.excel-track-divider {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.excel-track-divider[data-excel-resize-axis="column"] {
+  inset: 0 0 0 auto;
+  width: min(8px, 40%);
+  cursor: col-resize;
+}
+
+.excel-track-divider[data-excel-resize-axis="row"] {
+  inset: auto 0 0;
+  height: min(7px, 40%);
+  cursor: row-resize;
+}
+
+.excel-track-divider[data-excel-resize-axis="column"]:hover {
+  box-shadow: inset -2px 0 var(--hive-accent, #4369ee);
+}
+
+.excel-header-sort:has(+ .excel-track-divider) { right: 8px; }
+
+.excel-track-divider[data-excel-resize-axis="row"]:hover {
+  box-shadow: inset 0 -2px var(--hive-accent, #4369ee);
+}
+
+.excel-daily-grid[data-excel-resizing="column"] :is(th, td, textarea) { cursor: col-resize; }
+.excel-daily-grid[data-excel-resizing="row"] :is(th, td, textarea) { cursor: row-resize; }
+.excel-daily-grid[data-panning] .excel-track-divider { cursor: grabbing; }
+
+.excel-track-resize-guide,
+.excel-track-resize-measure {
+  position: absolute;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.excel-track-resize-guide {
+  background: var(--hive-accent, #4369ee);
+}
+
+.excel-track-resize-guide[data-axis="column"] { top: 0; bottom: 0; width: 1px; }
+.excel-track-resize-guide[data-axis="row"] { left: 0; right: 0; height: 1px; }
+
+.excel-track-resize-measure {
+  border: 1px solid var(--office-preview-grid-line);
+  border-radius: 4px;
+  padding: 3px 7px;
+  background: var(--office-preview-grid-header);
+  color: var(--office-preview-grid-label);
+  font-size: 12px;
+  white-space: nowrap;
+}

@@ -9,11 +9,11 @@ export default function ShortcutSettings({longPress}:{longPress:boolean}){
   const [zoomGesture,setZoomGesture]=useState(mermaidZoom);
   const [draft,setDraft]=useState(bindings),[search,setSearch]=useState(''),[folded,setFolded]=useState(new Set<string>());
   const [recording,setRecording]=useState<ShortcutId>(),[message,setMessage]=useState<{text:string;error?:boolean}>();
-  const gestures=[['标注文字选区或面板','Ctrl + 单击'],['锁定 / 解锁面板位置',longPress?'长按标题栏 0.6 秒':'双击标题栏'],['取消拖动','Escape'],['拖动时保持浮动','Alt + 拖动'],['AI 消息换行','Shift + Enter']];
+  const gestures=[['标注文字选区或面板','Ctrl + 单击'],['锁定 / 解锁面板位置',longPress?'长按标题栏 0.6 秒':'双击标题栏'],['取消拖动','Escape'],['拖动时保持浮动','Alt + 拖动']];
   const normalize=(value:string)=>value.toLowerCase().replace(/\s+/g,'');
   const query=normalize(search);
   const matches=(label:string,key:string,group:string)=>normalize(label+key+group).includes(query);
-  const groups=shortcutGroups.map(({label,items})=>({label,items:items.filter(item=>matches(item.label,shortcutLabel(draft,item.id),label))})).filter(group=>group.items.length);
+  const groups=shortcutGroups.map(({label,items})=>({label,items:items.filter(item=>item.id!=='sendMessage'&&item.id!=='stopGeneration'&&matches(item.label,shortcutLabel(draft,item.id),label))})).filter(group=>group.items.length);
   const shownGestures=gestures.filter(([label,key])=>matches(label,key,'固定操作'));
   const showDiagram=matches('Mermaid 图表缩放','Ctrl + 滚轮 直接滚轮','图表手势');
   const dirty=zoomGesture!==mermaidZoom||shortcutGroups.some(group=>group.items.some(({id})=>bindings[id]!==draft[id]));
@@ -39,7 +39,7 @@ export default function ShortcutSettings({longPress}:{longPress:boolean}){
         const chord=shortcutChord(event.nativeEvent);
         if(!chord)return;
         const issue=shortcutIssue(draft,item.id,chord);
-        if(chord==='Escape'&&item.id!=='stopGeneration'){setRecording(undefined);setMessage(undefined);return;}
+        if(chord==='Escape'){setRecording(undefined);setMessage(undefined);return;}
         if(issue){setMessage({text:issue,error:true});return;}
         setDraft(old=>({...old,[item.id]:chord}));setRecording(undefined);setMessage(undefined);
       }}><kbd>{recording===item.id?'按下新的快捷键':shortcutLabel(draft,item.id)}</kbd></button></div>)}

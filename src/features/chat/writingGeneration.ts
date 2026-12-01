@@ -9,7 +9,7 @@ import { targetForNode, type WritingNode } from '../outline/writingNodes';
 import { activeModelLabel, type Config } from '../settings/modelConfig';
 import { referenceOverrides, fitReferenceMessages, type ReferenceSource, type ResolvedReferences } from './referenceSources';
 import type { ChatMessageDetails, Message } from './chatTypes';
-import type { InputBasisRequest } from './InputBasisPanel';
+import type { InputBasisRequest } from './writingRequest';
 import type { ReasoningEffort } from './modelReasoning';
 import { generateDemoText, streamModelText } from './generationTransport';
 import {appendChatAttachments,type ChatAttachment} from './chatAttachments';
@@ -39,6 +39,7 @@ export type GenerationContext = {
     model: {
         config: Config;
         reasoningEffort: ReasoningEffort;
+        externalAgent?: boolean;
         responsePreferences?:AIResponsePreferences;
     };
     conversation: {
@@ -95,7 +96,9 @@ export function stopWritingGeneration(
 }
 // Receives the existing live references; it does not create a second document/session store.
 export async function generateWriting(context: GenerationContext, options?: GenerationOptions) {
-    const { document: { view, disk, sessions, activeSession, file, outline, currentHeading, currentWritingNode }, model: { config, reasoningEffort, responsePreferences }, conversation: { mode, prompt, messages, setPrompt, setLastRequest, add, attachments=[],consumeDraft,restoreDraft,targetLabel }, lifecycle: { running, generation, controller, requestAnchor, proposal, origin }, references, writingOutline, request, annotationResponded, ui: { setError, setBusy, setStream, openPanel, inform, redraw } } = context;
+    const { document: { view, disk, sessions, activeSession, file, outline, currentHeading, currentWritingNode }, model: { config, reasoningEffort, responsePreferences, externalAgent }, conversation: { mode, prompt, messages, setPrompt, setLastRequest, add, attachments=[],consumeDraft,restoreDraft,targetLabel }, lifecycle: { running, generation, controller, requestAnchor, proposal, origin }, references, writingOutline, request, annotationResponded, ui: { setError, setBusy, setStream, openPanel, inform, redraw } } = context;
+    const demo = !externalAgent && config.demo;
+    const modelLabel = externalAgent ? 'Hive-agent' : activeModelLabel(config);
     const uid = () => crypto.randomUUID();
     const submitted = options?.annotations;
     const revision = options?.revision;
@@ -211,7 +214,7 @@ export async function generateWriting(context: GenerationContext, options?: Gene
                     .map((node) => "#".repeat(node.level) + " " + node.title)
                     .join("\n"),
                 heading: headingLine || undefined,
-                modelLabel: activeModelLabel(config),
+                modelLabel: modelLabel,
             });
     }
     catch (error) {
@@ -260,8 +263,8 @@ export async function generateWriting(context: GenerationContext, options?: Gene
     }
     const requestInfo = {
         messages: requestMessages,
-        model: activeModelLabel(config), reasoningEffort: reasoningEffort, referenceDetails: { sources: resolvedReferences.sources, files: resolvedReferences.files.map(value => ({ path: value.path, source: value.source, characters: value.text.length, truncated: value.truncated })), warnings: resolvedReferences.warnings },
-        demo: config.demo,
+        model: modelLabel, reasoningEffort: reasoningEffort, referenceDetails: { sources: resolvedReferences.sources, files: resolvedReferences.files.map(value => ({ path: value.path, source: value.source, characters: value.text.length, truncated: value.truncated })), warnings: resolvedReferences.warnings },
+        demo: demo,
         mode: requestMode,
         node,
         scope: submitted
@@ -291,7 +294,7 @@ export async function generateWriting(context: GenerationContext, options?: Gene
         inform('部分参考资料有提示，可在依据的请求快照中查看。');
     }
     try {
-        const raw = config.demo
+        const raw = demo
             ? await generateDemoText({ requestMode, requestLimit, node, target, userPrompt, submitted, signal: abort.signal })
             : await streamModelText(request, { messages: requestMessages, selection: config.selection, reasoningEffort, signal: abort.signal }, text => { if (generation.current === id)
                 setStream(requestMode === "discuss" ? text : streamPreview(text), documentFile); });
@@ -350,7 +353,7 @@ export async function generateWriting(context: GenerationContext, options?: Gene
                 v.dispatch({ effects:EditorView.scrollIntoView(latest.from,{y:'center'}) });
                 openPanel(activeSession.current);
             }
-            add('assistant', `${config.demo ? '【交互演示】' : ''}已在原文下方${prior ? '更新' : '显示'}润色预览，共 ${visibleCount(text)} 字。`, { documentFile });
+            add('assistant', `${demo ? '【交互演示】' : ''}已在原文下方${prior ? '更新' : '显示'}润色预览，共 ${visibleCount(text)} 字。`, { documentFile });
             redraw();
             return;
         }
@@ -380,7 +383,7 @@ export async function generateWriting(context: GenerationContext, options?: Gene
             creatingHeading: !!newNodeHeading,
         };
         openPanel(activeSession.current);
-        add("assistant", `${config.demo ? "【交互演示】" : ""}已把「${node}」的${requestMode === "outline" ? "节点正文" : "新一段"}放进正文预览，共 ${visibleCount(previewText)} 字，还没有写入磁盘。点这段上方的 ✓ 保留，✗ 撤掉。`, { documentFile });
+        add("assistant", `${demo ? "【交互演示】" : ""}已把「${node}」的${requestMode === "outline" ? "节点正文" : "新一段"}放进正文预览，共 ${visibleCount(previewText)} 字，还没有写入磁盘。点这段上方的 ✓ 保留，✗ 撤掉。`, { documentFile });
         redraw();
     }
     catch (e) {

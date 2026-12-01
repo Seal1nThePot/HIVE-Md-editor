@@ -1,0 +1,49 @@
+.office-document-pane > .office-panel {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.office-document-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25em .65em;
+  padding: .28em .6em;
+  border-bottom: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-ribbon-title-bg);
+  color: var(--hive-ribbon-title-text);
+  font-size: calc(11px * var(--text-scale, 1));
+}
+
+.office-document-files {
+  display: flex;
+  align-items: center;
+  gap: .25em;
+}
+
+.office-document-status { white-space: nowrap; }
+
+.office-document-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: .33em;
+  min-height: calc(24px * var(--ui-scale, 1));
+  padding: .15em .45em;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.office-document-bar button:hover:not(:disabled) {
+  background: var(--hive-selection-bg);
+  color: var(--hive-selection-text);
+}
+
+.office-document-bar button:focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
+.office-document-bar button:disabled { opacity: .55; }

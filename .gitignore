@@ -7,11 +7,18 @@ out/
 build/
 coverage/
 *.tsbuildinfo
+/backend/bin/
+/backend/obj/
 *.zip
 *.tgz
 
 # Personal documents, credentials and runtime state
 documents/
+!/backend/Documents/
+/backend/Documents/**
+!/backend/Documents/**/
+!/backend/Documents/**/*.cs
+!/backend/Documents/**/README.md
 .runtime/
 .local/
 .hive-trash/
@@ -38,6 +45,7 @@ __pycache__/
 !/docs/help.md
 !/docs/CHANGELOG.md
 !/docs/backend-contract.md
+!/docs/backend-structure.md
 !/docs/panel-lifecycle.md
 !/docs/architecture.md
 !/docs/current-features.md
@@ -52,3 +60,4 @@ __pycache__/
 /newhandoff.md
 /VALIDATION.md
 /src/**/index.md
+!/docs/office-engine-roadmap.md

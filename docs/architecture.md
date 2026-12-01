@@ -1,4 +1,8 @@
-# HIVE 0.1.6 架构图（2026-11-19）
+# HIVE 0.1.9 架构
+
+生产桌面由 Electron 主进程启动自包含 `Hive.Backend.exe`。C# 后端负责本地 HTTP、仓库及持久化、模型与流式生成、工具、主题与插件、外部文稿、偏好和更新。Electron 保留原生窗口、对话框、preload IPC 和系统外壳调用。React 编辑器继续持有编辑状态、撤销历史、未保存内容及窗口归属。
+
+本地 HTTP 和数据格式见 [后端契约](backend-contract.md)。包内文件、开发入口和退出协议见 [桌面封装](packaging.md)。
 
 > 本文描述当前分层、数据流与状态归属。文档保存与同步的协议见 [后端契约](backend-contract.md)。
 
@@ -35,30 +39,30 @@ flowchart TB
     WS --> CTX
   end
 
-  subgraph S["Node 进程 · Express 5"]
+  subgraph S["Hive.Backend.exe · C# / ASP.NET Core"]
     GUARD["Host/Origin 校验 · Cache-Control: no-store"]
     QUEUE["每写作空间 POST 串行队列"]
-    DOCROUTES["document-routes.mjs · 正文 / 草稿 / 目录 / 同步"]
-    SPACE["workspace.mjs · 空间上下文 + 各 store 组合 + 仓库管理"]
-    FILES["files.mjs · Markdown 读写/改名/事务"]
-    FIDX["file-index.mjs · 目录快照 / treeVersion / 监听 / 60s 兜底"]
-    FPROBE["file-probe.mjs · 在途外部修改检查（≤100 份 / 30s）"]
-    EXPL["explorer.mjs · 新建/改名/移动/复制/回收站/搜索"]
-    IMG["images.mjs · 图片落盘与预览"]
-    IMP["imports.mjs · 导入的图片/"]
-    REF2["references.mjs · 参考资料解析（≤32 项 / 6 万字符）"]
-    META["metadata-paths.mjs · 结构改动后重映射标注/大纲"]
-    ANN["annotations.mjs"]
-    NODES["writing-nodes.mjs"]
-    OUTL["outlines.mjs"]
-    TPL["templates.mjs · 主题模板与配色（source 同步 + 修订校验）"]
-    MODEL["model-config.mjs · 服务/模型（密钥存 state/keys.json，见 backend-contract §9）"]
-    MCAP["model-capabilities.mjs · 上游能力映射（推理档 / 输入类型）"]
-    MPROBE["model-probe.mjs · 模型列表探测 / 测试生成"]
-    GENOPT["generation-options.mjs · 推理档位与请求预算"]
-    TRASH["trash-retention.mjs · 保留期预览 / 两步清理 / 行内永久删除"]
-    TIMES["file-times.mjs · 创建时间身份校验"]
-    DESK["desktop-shell.mjs · 桌面外壳进程信号"]
+    DOCROUTES["Host/WorkspaceRoutes.cs · 正文 / 草稿 / 目录 / 同步"]
+    SPACE["Workspaces/Workspaces.cs · 空间上下文 / 仓库管理"]
+    FILES["Files.cs · Markdown 读写 / 改名 / 事务"]
+    FIDX["Files.cs · 目录快照 / treeVersion / 监听 / 60 秒兜底"]
+    FPROBE["Files.cs · 外部修改检查（≤100 项 / 30 秒）"]
+    EXPL["Explorer.cs · 新建 / 改名 / 移动 / 复制 / 回收站 / 搜索"]
+    IMG["Media.cs · 图片落盘与预览"]
+    IMP["Media.cs · 图片与 Markdown 导入"]
+    REF2["References.cs · 参考资料解析（≤32 项 / 6 万字符）"]
+    META["Metadata.cs · 结构改动后重映射标注和大纲"]
+    ANN["Metadata.cs · 标注"]
+    NODES["Metadata.cs · 写作大纲"]
+    OUTL["Metadata.cs · 大纲描述"]
+    TPL["Catalog/CatalogService.cs · 模板、图标、配色与插件"]
+    MODEL["Ai/Models.cs · 服务与模型配置"]
+    MCAP["Ai/Models.cs · 上游能力映射"]
+    MPROBE["Ai/Generation.cs · 模型目录探测与测试生成"]
+    GENOPT["Ai/Generation.cs · 推理档位与请求预算"]
+    TRASH["Explorer.cs · 回收站预览与清理"]
+    TIMES["Platform/FileSystemIdentity.cs · 创建时间身份校验"]
+    DESK["Platform/ShellBridge.cs · 私有进程管道"]
     GENR["/api/generate · SSE 代理"]
     GUARD --> QUEUE --> SPACE
     QUEUE --> DOCROUTES
@@ -89,13 +93,13 @@ flowchart TB
   subgraph D["Electron 外壳（desktop/main.mjs，363 行；desktop 共 19 个非测试文件）"]
     MAIN["主进程 · 起服务子进程 / 无边框主窗 / 关闭与退出协议 / 放行面板窗"]
     PRE["preload.cjs · window.hiveDesktop（关闭、窗口命令、面板回搬、偏好）"]
-    PREF["preferences.cjs · ui-preferences.json（白名单 + 原子写）"]
+    PREF["preload → Desktop/NativeData.cs · 界面偏好"]
     WPOL["windowPolicy.cjs · 精确入口首次导航放行 + 窗口命令白名单 + 子窗禁最大化"]
     GEOM["panelGeometry.cjs · 子窗坐标换算与夹取"]
     PREADY["panelReady.cjs · 子窗就绪登记"]
     REPICK["repositoryPicker.cjs · 仓库目录选择对话框"]
-    TSRC["templateSource.cjs · 打包内模板目录定位"]
-    TIP["tooltipManager / tooltip-overlay · 桌面提示浮层"]
+    TSRC["Platform/DesktopPaths.cs · 源模板目录定位"]
+
     DOCK["dock-overlay.cjs · 面板拖拽停靠预览"]
     FREV["fileReveal.cjs · 在资源管理器定位文件"]
     ABOUT["about.cjs + buildMetadata.cjs · 关于页数据与构建编号"]
@@ -107,14 +111,13 @@ flowchart TB
     MAIN --> PREADY
     MAIN --> REPICK
     MAIN --> TSRC
-    MAIN --> TIP
     MAIN --> DOCK
     MAIN --> FREV
     MAIN --> ABOUT
     MAIN --> PANEL
   end
 
-  MAIN -->|"fork（ELECTRON_RUN_AS_NODE=1, HIVE_PORT=0）"| GUARD
+  MAIN -->|"spawn Hive.Backend.exe（HIVE_PORT=0）"| GUARD
   MAIN -->|"hive-ready / hive-shutdown"| SPACE
   PRE -->|"hive:close-* / hive:panel-close / hive:panel-ready / hive:window-command"| MAIN
   DP -.->|"portal 容器 DOM 搬移（同源 document）"| PANEL
@@ -135,7 +138,7 @@ flowchart TB
 | 层 | 位置 | 职责 | 不该做的事 |
 | --- | --- | --- | --- |
 | 入口 | `index.html` → `src/main.tsx` | 挂载 `<App />`；URL 带 `panelWindow` 时**不挂载**（独立面板窗只是空 document，等父窗搬 DOM 进来） | 不含任何业务逻辑 |
-| 桌面外壳 | `desktop/main.mjs` + `desktop/*.cjs`（preload、preferences、windowPolicy、panelGeometry、panelReady、repositoryPicker、templateSource、tooltipManager/tooltip-overlay、dock-overlay、fileReveal、about、buildMetadata） | 起服务子进程、开无边框窗口、放行独立面板窗、窗口命令、关闭/退出协议、界面偏好落盘 | 不写业务、不碰文档；不替渲染端决定保存 |
+| 桌面外壳 | `desktop/main.mjs` + `desktop/*.cjs`（preload、preferences、windowPolicy、panelGeometry、panelReady、repositoryPicker、templateSource、dock-overlay、fileReveal、about、buildMetadata） | 起服务子进程、开无边框窗口、放行独立面板窗、窗口命令、关闭/退出协议、界面偏好落盘 | 不写业务、不碰文档；不替渲染端决定保存 |
 | 工作台 | `src/app/App.tsx`、`features/editor/activeEditor.ts` | 编辑会话表、活动会话读取、面板装配、快捷键、对话框、标注粘合、视图快照 | 不写生成协议（在 `chat/writingGeneration`）、不写保存循环（在 `useDocumentPersistence`）、不写几何算法（在 `workspace`） |
 | 生成编排 | `features/chat/writingGeneration.ts` | 组装上下文 → 调 `makePrompt` → 选传输 → 解析建议 → 写 `proposal` | 不碰 DOM 布局，不直接改正文（只产建议） |
 | 传输 | `features/chat/generationTransport.ts` | 演示模式本地造文本；真实模式读 SSE、抛可读错误 | 不解释产品语义 |
@@ -146,7 +149,7 @@ flowchart TB
 | 编辑器视图层 | `features/editor/Editor.tsx` | CodeMirror 实例、扩展装配（`makeState`）、上下文菜单与插入对话框的挂载点 | 不决定保存策略 |
 | 功能层 | `features/{files,chat,outline,scratch,annotations,settings,ribbon,theme,typography}` | 每个面板的交互与本地状态 | 不直接拼 URL（统一走 `useFileWorkspace().request`） |
 | 传输层 | `features/files/WorkspaceContext.tsx` | `request(path, init)` 前缀 `/api` 并注入 `X-Hive-Workspace`，`register()` 登记切换前拦截 | 不解释业务错误 |
-| 服务层 | `server/index.mjs`、`server/document-routes.mjs` | 本地服务装配、工作区请求队列、SSE 代理与错误映射。正文、草稿、目录和同步的路由交给文档模块 | 不直接碰文件系统细节（走 store） |
+| 服务层 | `backend/Program.cs`、`backend/Host/`、`backend/Platform/ShellBridge.cs` | HTTP 装配、工作区请求队列、流式路由接入、错误映射与私有进程通信 | 业务落盘由对应 C# 模块处理 |
 | 存储层 | `server/{files,workspace,explorer,images,imports,references,annotations,writing-nodes,outlines,model-config,model-capabilities,model-probe,templates,file-index,file-probe,generation-options,metadata-paths,trash-retention,file-times}.mjs` | 原子写、锁、revision/hash 冲突检测、路径重映射、保留期清理 | 不做 HTTP 语义 |
 
 ## 3. 面板清单
@@ -154,12 +157,10 @@ flowchart TB
 | 面板 id | 组件 | 说明 |
 | --- | --- | --- |
 | `files` | `features/files/FileExplorer.tsx` | 文档树：新建/改名/移动/复制/回收站/还原/在资源管理器显示/排序/过滤 |
-| `conversation` | `features/chat/WritingDock.tsx` | 对话与生成：模式、指令、消息流、模型选择、推理强度 |
 | `outline` | `features/outline/WritingOutlineV2.tsx` | 写作节点大纲（可绑标题、带描述） |
 | `toc` | `features/outline/TableOfContentsPanel.tsx` | 只读标题目录，折叠与定位 |
 | `scratch` | `features/scratch/ScratchPad.tsx` | 自由草稿（固定文件 `自由草稿.md`） |
-| `annotations` | `features/annotations/AnnotationPanel.tsx` | 文本标注列表与批量送 AI |
-| `basis` | `features/chat/InputBasisPanel.tsx` | 本轮会发给模型的内容摘要（可见即所发） |
+| `annotations` | `features/annotations/AnnotationPanel.tsx` | 文本标注列表 |
 | `search` | `features/editor/FindReplacePanel.tsx` | 查找替换（正则/整词/大小写） |
 | `trash` | `features/files/TrashPanel.tsx` | 回收站：按保留期预览、两步清理、行内永久删除、还原 |
 | `repositories` | `features/files/RepositoryPanel.tsx` | 仓库管理：添加/备注/移除/重排写作空间仓库 |
@@ -167,36 +168,9 @@ flowchart TB
 
 已知面板 id 的权威清单在 `features/workspace/viewPresets.ts:40`（保存视图时校验），新增面板必须同步。
 
-## 4. 一次「按大纲节点完成」的生成时序
+## 4. Hive-agent 接入
 
-```mermaid
-sequenceDiagram
-  participant U as 用户
-  participant A as App.tsx
-  participant G as writingGeneration
-  participant C as shared/core.ts
-  participant S as server/index.mjs
-  participant M as model-config.mjs
-  participant L as 模型端点
-  U->>A: 选模式 + 写指令 + 发送
-  A->>G: generateWriting(context)
-  G->>C: makePrompt(mode, doc, target, node, instruction, history)
-  G->>G: 参考资料 overrides + fitReferenceMessages（预算 ≤6 万字符）
-  G->>S: POST /api/generate {messages, selection, reasoningEffort}
-  S->>M: resolve(selection) → endpoint/key/model
-  S->>L: POST /chat/completions (stream, reasoning_effort)
-  L-->>S: SSE delta
-  S-->>G: event: chunk / done / error
-  G->>C: parseSuggestion(raw, mode, continuationLimit)
-  C-->>G: {text, reason}（不落盘）
-  G->>A: proposal.current = {anchor, text, reason, mode, node, ...}
-  U->>A: 接受
-  A->>C: canApply(anchor, doc, file)
-  A->>A: dispatch(userEvent "input.ai") + 记 undo
-  A->>S: 900ms 后自动保存（baseline = 保存前 hash）
-```
-
-要点：**模型永远只产出建议文本**；写进正文必须经过 `canApply` 校验，失败即标 `stale` 并要求重新生成。
+Windows 桌面把顶栏聊天入口和设置的模型入口交给本机 Hive-agent。Electron 通过私有请求调用 Context 后端，再用当前用户的具名管道打开 Agent 的聊天或模型页。Agent 负责会话、模型服务和密钥，现有文档生成端点保留给后续接入。
 
 ## 5. 状态存在哪里
 
@@ -227,7 +201,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `editor/tableWidget.ts` `cellContent` | 取单元格文本用 `doc.sliceString(from,to)`，`doc` 传 `EditorState.doc`（`Text`），不传 `doc.toString()` | 每个单元格展开一遍全文，大文档内存峰值翻倍 |
 | `annotations/annotationCache.ts` `pruneAnnotationCache` | 只淘汰 `!==active && !busy && !loading && !error && seq===savedSeq` 的记录，上限 12 条 / 4 MiB | 放宽过滤会丢用户标注；完全不裁剪则切文档越切越涨 |
-| `server/document-routes.mjs` `/api/workspace/sync` | 请求可带 `baselines` 与 `treeVersion`；hash 相同回 `unchanged` 不带正文；目录快照版本未变时省略 `entries`；最多 4 并发读 | 每次轮询重复返回全文和目录 |
+| `backend/Host/WorkspaceRoutes.cs` `/api/workspace/sync` | 请求可带 `baselines` 与 `treeVersion`。hash 相同回 `unchanged` 并省略正文。服务返回当前目录快照，前端只在版本变化后替换已显示的目录。最多 4 并发读 | 每次轮询重复处理全文和目录 |
 | `server/file-index.mjs` | 每仓库 ≤1 个在途扫描、每批 ≤16 任务；缓存 ≤25000 条 / 路径字符 ≤4M；监听只标记失效，60s 兜底才重扫 | 目录扫描堆积或缓存无界，大仓库越用越慢 |
 | `server/file-probe.mjs` | 在途外部修改检查 ≤100 份、30s 重验、文档关闭即移除 | 每次轮询全量 stat，句柄与内存随文档数增长 |
 | `server/file-times.mjs` | 磁盘状态文件 ≤16MiB；整体签名不变直接复用 | 大仓库每次保存都全量解析 JSON |
@@ -257,7 +231,7 @@ sequenceDiagram
 | 问题 | 现状做法 | 破了会怎样 |
 | --- | --- | --- |
 | 子窗里的 React 事件 | 只搬 `createPortal` 出来的容器节点（React 19 把监听挂在 portal 容器上），面板组件不重挂 | 直接搬 `<aside>`（在 `#root` 内）→ 合成事件全失效 |
-| 子窗里的 document | `shared/panelDocument.tsx` 的 `PanelDocumentContext` + `usePanelDocument()`，12 处消费（`Editor`、`EditorContextMenu`、`DisplayModeControl`、`PanelControl`、`ModelPicker`、`WritingModeControl`、`InputBasisPanel`、`FileExplorer`、`WritingOutlineV2`、`AnnotationPanel`、`useAnnotationTool`、`ScratchPad`） | 菜单/浮层 `createPortal(…, document.body)` 弹回主窗 |
+| 子窗里的 document | `shared/panelDocument.tsx` 的 `PanelDocumentContext` + `usePanelDocument()`，消费方包括（`Editor`、`EditorContextMenu`、`DisplayModeControl`、`PanelControl`、`FileExplorer`、`WritingOutlineV2`、`AnnotationPanel`、`useAnnotationTool`、`ScratchPad`） | 菜单/浮层 `createPortal(…, document.body)` 弹回主窗 |
 | 全局快捷键 | `App.tsx:637-638` 每次渲染把 `keydown` 同时绑到 `window` 和每个子窗；`App.tsx:213` 的 Esc 取消（关标注浮层）也遍历 `[document, ...子窗 document]`；处理函数里用 `event.target.ownerDocument` 判断当前 document | 子窗里 Ctrl+S / Ctrl+F / Esc 全失灵 |
 | 样式 | `mirrorAppearance()` 克隆父窗 head 的 `style`/`link[rel=stylesheet]`（带 `data-hive-mirror`，CSSOM 规则用 `sheet.cssRules` 展开），并用 `MutationObserver` 跟随父窗 head 与 `documentElement` 的 class/style/lang | 子窗白屏（Vite 的 CSS 只注入父 document） |
 | 坐标系 | 子窗内 CSS 强制 `.desktop-panel-surface > .workspace-panel{position:fixed;inset:0}`，隐藏 `panel-resize`；面板不进停靠树 | 沿用父窗舞台坐标 → 面板跑到屏幕外 |

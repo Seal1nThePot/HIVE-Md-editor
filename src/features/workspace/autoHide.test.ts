@@ -1,10 +1,11 @@
+import {legacyWorkspace} from './legacyDockFixtures';
 import {describe,it,expect} from 'vitest';
 import {nearestPanelEdge,panelAutoHidePlacement,autoHidePanelRect,withAutoHideMetadata,collapseAutoHidePanel,releaseAutoHidePanel,placeRailIcons,repositionAutoHidePanel} from './autoHide';
-import {defaultWorkspace,hideWorkspacePanel,closeWorkspacePanelPreservingAutoHide,openWorkspacePanel,placeWorkspacePanelAtEdge,placeWorkspacePanel} from './workspaceState';
+import {hideWorkspacePanel,closeWorkspacePanelPreservingAutoHide,openWorkspacePanel,placeWorkspacePanelAtEdge,placeWorkspacePanel} from './workspaceState';
 import {dockedPanels,measureDockTree} from './panelLayout';
 const bounds={x:40,y:100,width:1200,height:700};
 const make=(id='conversation')=>{
-  const layout=defaultWorkspace(),rect=measureDockTree(layout.tree,bounds).panels[id];
+  const layout=legacyWorkspace(),rect=measureDockTree(layout.tree,bounds).panels[id];
   return {layout,rect,placement:panelAutoHidePlacement(rect,bounds,true)};
 };
 describe('nearby panel icons',()=>{
@@ -40,7 +41,7 @@ describe('nearby panel icons',()=>{
   });
   it('keeps side columns on their side and never creates top or bottom icon rails',()=>{
     const {rect}=make();expect(nearestPanelEdge(rect,bounds,true)).toBe('right');
-    expect(nearestPanelEdge(measureDockTree(defaultWorkspace().tree,bounds).panels.files,bounds,true)).toBe('left');
+    expect(nearestPanelEdge(measureDockTree(legacyWorkspace().tree,bounds).panels.files,bounds,true)).toBe('left');
     expect(nearestPanelEdge({x:40,y:100,width:1200,height:180},bounds,true)).toBe('left');
     expect(nearestPanelEdge({x:40,y:620,width:1200,height:180},bounds,true)).toBe('left');
   });
@@ -86,7 +87,7 @@ describe('nearby panel icons',()=>{
     expect(withAutoHideMetadata(next,{...bounds,width:900}).autoHide?.conversation).toEqual(next.autoHide?.conversation);
   });
   it('keeps another tab intact and releases a popup target before creating a floating tab group',()=>{
-    const {rect}=make();let layout=placeWorkspacePanel(defaultWorkspace(),'outline','editor','center',rect);
+    const {rect}=make();let layout=placeWorkspacePanel(legacyWorkspace(),'outline','editor','center',rect);
     layout=hideWorkspacePanel(layout,'outline',rect,true,panelAutoHidePlacement(rect,bounds,true,'right'));
     expect(dockedPanels(layout.tree)).toContain('editor');layout=openWorkspacePanel(layout,'outline',rect);
     layout=placeWorkspacePanel(layout,'scratch','outline','center',rect);
@@ -100,7 +101,7 @@ describe('nearby panel icons',()=>{
     }
   });
   it('migrates old top/bottom icons to a side without losing their active state',()=>{
-    const layout=defaultWorkspace();layout.autoHide={outline:{edge:'top',offset:.5,rect:{x:40,y:100,width:1200,height:180}}};layout.open.push('outline');layout.autoHideActive='outline';
+    const layout=legacyWorkspace();layout.autoHide={outline:{edge:'top',offset:.5,rect:{x:40,y:100,width:1200,height:180}}};layout.open.push('outline');layout.autoHideActive='outline';
     const next=withAutoHideMetadata(layout,bounds);
     expect(next.autoHide?.outline.edge).toBe('left');expect(next.autoHide?.outline.rect.width).toBe(380);expect(next.autoHideActive).toBe('outline');
   });

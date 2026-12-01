@@ -1,41 +1,104 @@
-> 当前验证见 [0.1.6 实施记录](../架构意见-0.1.5实测与0.1.6结构约束.md)，窗口归属见 [窗口契约](panel-lifecycle.md)。
+# HIVE 文档与 Office 试用运行手册
 
-# HIVE 0.1.6 运行手册（2026-11-19）
+窗口归属见 [窗口契约](panel-lifecycle.md)。运行包结构与退出协议见 [桌面封装](packaging.md)。
+
+0.2.6 的本地配对入口是 [Start HIVE 0.2.6.cmd](../Start%20HIVE%200.2.6.cmd)。Excel 编辑范围见 [Office 开发路线](office-engine-roadmap.md)。
+
+Excel 实时编辑试用入口为 `D:\HIVE context\.work\027-excel-live\integration\Start HIVE Excel Live Trial.cmd`。它直接启动 HIVE，使用入口旁的专用试用资料目录。可用顶部「打开本地文件」打开 `.xlsx`，也可打开试用仓库中的 `.xlsx`。试用工作树为 `0.2.7-excel-live`，当前应用包版本仍显示 `0.2.6`。
+
+工作表布局试用入口为 `D:\HIVE context\.work\027-excel-layout\integration\Start HIVE Excel Worksheet Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-excel-layout`，应用包版本沿用 `0.2.6`。
+
+Excel 功能区试用入口为 `D:\HIVE context\.work\027-excel-ribbon\integration\Start HIVE Excel Ribbon Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-excel-ribbon`，应用包版本沿用 `0.2.6`。
+
+文档标签试用入口为 `D:\HIVE context\.work\027-document-tabs\integration\Start HIVE Document Tabs Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-document-tabs`，应用包版本沿用 `0.2.6`。
+
+Word、Excel、Markdown 和 TXT 合并试用入口为 `D:\HIVE context\.work\027-office-preview\integration\Start HIVE Office Preview Trial.cmd`。试用工作树为 `0.2.7-office-preview`，使用独立资料目录。应用包版本沿用 `0.2.6`。
+
+### Hive-agent 配对
+
+- 启动器从 `K:\Hive-Core\Hive-agent` 构建 UI 和后端。产物写入 0.2.6 的外置构建目录。可通过 `HIVE_CONTEXT_AGENT_SOURCE` 指定其他源目录。首次使用先在两份源码各运行一次 `npm ci`。
+- HIVE 顶栏的「打开 Hive-agent」打开全局聊天。「设置 → 模型」打开同一套 Hive-agent 的模型管理。HIVE 移除了右侧对话栏与本地模型配置页，选区标注仍在顶栏和编辑器中使用。
+- Hive-agent 默认使用 `%APPDATA%\hive-agent` 中的已有资料。模型服务、密钥和对话在 Hive-agent 管理。本机桥接通过当前 Windows 用户的具名管道定位 Agent，`HIVE_CONTEXT_AGENT_PROFILE` 可覆盖该资料目录。
+- 文档生成的后端接口保留供后续功能接入。此版从外部打开 Agent 时只传页面标识。
 
 ## 1. 环境
 
-- 本次验证使用 Node 24.14.0 和 npm 11.9.0。
+- 源码构建用 Node 24 和 .NET 11 SDK。Windows x64 目录包包含自带的 .NET 运行时。
 - 开发依赖按照锁文件安装，使用 `npm ci`。
 
-## 2. 三种启动方式
+## 2. 启动和发布
 
 ```powershell
-npm run dev            # 开发：Express + Vite middlewareMode，热更新，端口 4324
-npm start              # 生产：Express 直接托管 dist/，需先 npm run build
-npm run desktop:dev   # Electron 开发启动
-npm run desktop:folder  # 构建 release/win-unpacked
-.\启动HIVE.cmd         # 从本目录启动发布包
+npm run dev             # Vite 和 C#，默认 4324
+npm run build           # 生成生产前端并编译 C# 开发可执行程序
+npm start               # 由 C# 托管上一步生成的前端
+npm run desktop:dev     # Electron、Vite、C#
+npm run desktop:folder  # Windows x64 目录包
+npm run verify:package  # 校验 ASAR、C# 运行时和资源文件
 ```
 
-正式入口 `启动HIVE.cmd` 使用本目录的 `.runtime/user-data`，并运行 `release/win-unpacked/HIVE markdown editor.exe`。命令行前台服务用 Ctrl+C 停止。
+输出默认在仓库同级的 `.work/026-excel-layout-order`。可用 `HIVE_BUILD_WORK_DIR` 指定外置构建目录。目录包入口是输出目录下 `release/win-unpacked/HIVE markdown editor.exe`。命令行前台服务用 Ctrl+C 停止。
+
+### Excel 输入与布局
+
+- 选中单元格后直接键入，或按 F2 编辑原有内容。Alt+Enter 在单元格内换行，Ctrl+Enter 把当前输入一次写入所选单元格。批量公式会按目标位置调整相对引用。
+- 拖动列标右缘或行号下缘的分隔线可调整列宽或行高，预览尺显示将写入的尺寸，按 Esc 取消。双击分隔线可按实际内容自动适应当前行、列或已选的连续整行整列。在「开始 → 行列」中也可设尺寸或执行自动行高、自动列宽。显式自动适应按 100% 比例测量工作表中的相关内容，覆盖当前视口以外的数据，每次最多处理 300 行或 100 列。
+- 拖动行号或列标中部可以移动整行或整列。Shift+点击可选连续多行或多列，Alt+拖动可互换等大小且互不重叠的两块区域。「行列」中也可输入目标位置，或在选区旁插入行列并继续输入。
+- 「冻结首行」会切换标题行冻结。点击边界清楚的简单表格中的一个数据单元格，或手动选中完整范围，可用列标的排序按钮整理整条记录。排序保留首行标题，范围需要有至少两条数据。
+- 批量输入、换行与行高的联动、行列移动和排序各自作为一步撤销。点击「保存」后，内容和布局写入原文件。
+
+### Excel 筛选、下拉列表与条件格式
+
+- 选中含标题的表格范围，在「数据」中检查范围并点击「启用筛选」。通过表格首行内的箭头搜索并勾选本列值，每列条件同时生效。搜索只缩小显示的候选值，保留未显示值的勾选状态。使用「清除本列筛选」恢复这一列，或在「数据」中关闭工作表筛选。使用键盘时，在标题格按 Alt+↓ 打开筛选。
+- 在「数据 → 下拉列表」输入目标范围和选项，每行一项，也可引用当前工作表的选项范围。可在选中的校验格点击箭头或按 Alt+↓，并用方向键和 Enter 选择。若同一格同时有筛选和下拉列表，Alt+↓ 打开筛选，单独的列表箭头可以打开校验选项。校验失败时可继续修改输入，含非法项的批量粘贴会整体保留修改前的内容。
+- 在「格式 → 条件格式」选择范围和条件。当前支持数值大于、小于、等于，以及文本等于、包含。可设置填充色或文字色，编辑后按当前值和已重算的公式结果刷新显示。
+- 复制、剪切或粘贴时，请选连续可见范围。操作跨过隐藏行或列时会提示并保持原数据。单元格提交后立即刷新网格及受支持的公式结果。点击「保存」或按 Ctrl+S 才写回原 `.xlsx`，检测到磁盘版本已变化时会保留当前会话并显示冲突。
+
+### 工作表导航和缩放
+
+- 顶部使用「开始」「插入」「公式」「数据」「视图」切换命令。名称框和公式栏固定在网格上方。可输入从 `A1` 到 `XFD1048576` 的地址，例如 `BF301`，按 Enter 跳转。
+- 滚动条、中键拖动或按住 Space 后左键拖动可以移动视口，活动格地址与公式保留。用 Ctrl+滚轮围绕指针缩放，或用右下角的减号、滑块、加号和 100% 按钮调整网格。每张工作表在当前打开的文档会话内保留自己的活动格、视口和 25% 至 200% 缩放。
+- 底部左侧可切换工作表、用左右按钮查看溢出的标签，或用加号新增工作表。拖动标签可更改顺序。双击标签可改名，右键或 Shift+F10 可打开重命名、左移、右移和删除命令。使用左右方向键或 Home、End 可在标签之间切换。
+- 网格按需读取附近的数据。涉及隐藏行列或尚未完整载入的复制、剪切和粘贴会提示。缩小选区或查看涉及的区域后可以重试。
+
+### Excel「开始」和「插入」功能区
+
+- 「开始」集中提供剪贴板、粗体等字体操作、对齐和换行、合并、数字格式、行列及工作表管理。宽面板右侧可以直接进入条件格式、填充、函数、排序、筛选、冻结和查找，窄面板用「格式」和「更多」访问相应命令。
+- 「插入」提供在选区上方或下方插入行、在左侧或右侧插入列、以及新增工作表。行插入旁的下拉可直接在下方添加一行。删除行或列使用「开始 → 行列」。
+
+### 文档入口与标签工具栏
+
+- 左侧文档区的「打开本地文件」可打开 Markdown、TXT 和受支持的 Office 文件。「导入文件」将文件复制进仓库。Ctrl+O 与新标签的「打开文件」会定位左侧文档区。
+- Markdown 标签到自己的编辑栏执行保存、撤销、格式、插入、查找和替换。草稿本有自己的编辑栏。外部 Markdown 先以只读打开，点击「切换到编辑」后可修改，并通过「保存到原文件」写回。
+- TXT 标签内显示保存、另存副本、编码和状态。编码默认自动识别，也可手动选用 GB18030。若磁盘存在新的内容，编辑栏会显示冲突，并提供保留草稿时另存副本或重读的操作。
+- 顶部「工作区视图」用于管理面板和已保存的工作区布置。Excel 保留工作簿标签内的功能区和保存操作。
+
+### Word 局部编辑
+
+- 从左侧打开 `.docx` 后，双击可编辑段落或聚焦后按 Enter。可在同一段内替换正文或普通表格单元格的文字。按 Enter 或点「应用段落」更新工作副本并重排页面，按 Esc 或点「取消段落编辑」可放弃当前段的输入。
+- 使用文档内「撤销」「重做」或 Ctrl+Z、Ctrl+Y 恢复已应用的修改。点击「保存文档」或按 Ctrl+S 写回原文件。保存冲突时，外部文件和当前草稿都会保留。确认放弃草稿后，关闭再重开可读取磁盘上的版本。
+- 支持 50% 至 200% 的页面缩放。受保护文档以及包含字段、链接、修订或其他不支持结构的段落以只读预览显示。跨段编辑和页面结构编辑留待后续版本。
 
 ## 3. 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `HIVE_PORT` | `4324` | 监听端口，仅绑定 127.0.0.1 |
-| `HIVE_DOCUMENTS` | `<project>\documents` | 文档根目录（写作空间的默认根） |
-| `HIVE_STATE_DIR` | `<project>\.local` | 状态目录（配置、标注、大纲、草稿、视图） |
+| `HIVE_DOCUMENTS` | 命令行 `runtime/documents` | 文档根目录（写作空间的默认根） |
+| `HIVE_STATE_DIR` | 命令行 `runtime/state` | 状态目录 |
+| `HIVE_DESKTOP_USER_DATA` | `%APPDATA%\HIVE` | 桌面资料目录。隔离测试可指定新目录 |
 | `HIVE_API_KEY` | 无 | 仅当 state 目录尚无 `keys.json` 时，启动给选中/首个服务注入；服务密钥本身明文持久化在 `state/keys.json`（见 backend-contract §9） |
 
 ## 4. 测试与构建基线
 
 ```powershell
-npm test        # vitest run
-npm run build   # tsc -b && vite build → dist/
+npm test
+npm run build
+node scripts/verify-csharp-storage.mjs
+node scripts/verify-csharp-desktop.mjs
 ```
 
-本次全量验证为 **124 个文件、946 项通过**。以下为继承的常用测试入口。
+常用的前端和旧协议对照测试入口如下。真实包验证脚本另外检查运行时进程和私有 IPC。
 
 | 文件 | 项 | 文件 | 项 |
 | --- | --- | --- | --- |
@@ -54,10 +117,14 @@ npm run build   # tsc -b && vite build → dist/
 不要和日常实例抢端口与文档：
 
 ```powershell
-$env:HIVE_PORT="4327"; $env:HIVE_DOCUMENTS=".test-tmp\ui-check\documents"; $env:HIVE_STATE_DIR=".test-tmp\ui-check\state"; npm start
+$fixture = 'D:\HIVE context\.work\019-csharp-backend\ui-check'
+$env:HIVE_PORT = '4327'
+$env:HIVE_DOCUMENTS = Join-Path $fixture 'documents'
+$env:HIVE_STATE_DIR = Join-Path $fixture 'state'
+npm start
 ```
 
-截图统一放 `evidence/`。验证完关掉进程并清理 `.test-tmp\ui-check`。
+将验收记录放到外置工作目录的 `evidence` 中，验证结束后关闭隔离进程。
 
 ## 6. 常见坑
 
@@ -73,7 +140,7 @@ $env:HIVE_PORT="4327"; $env:HIVE_DOCUMENTS=".test-tmp\ui-check\documents"; $env:
 | 端口占用 | 另一个实例还在跑 | 为独立验证指定其他 `HIVE_PORT` |
 | 想清掉已保存的密钥 | 密钥明文持久化在 `state/keys.json`（跨重启有效） | 在设置里「清除密钥」或更换接口地址即丢；`HIVE_API_KEY` 只在尚无 `keys.json` 时注入 |
 | `npm start` 白屏 | 没 build 或 dist 过期 | `npm run build` 后重启 |
-| 开发模式改了 `server/*.mjs` 不生效 | 服务端不热更新 | 重启进程（前端改动会热更新） |
+| 开发模式改了 `backend/*.cs` 不生效 | 后端需要重新编译 | 重启开发命令 |
 | 参考资料被截断 | 上限 32 项 / 合计 6 万字符 | 看 `warnings`，减少来源或改用文件引用 |
 | 回收站清理报 token 无效 | 清理是两步：`preview` 出清单与 token，`purge` 必须带同一 token | 重新预览后再确认 |
 | 409 `所选推理档位已不可用` | `reasoningEffort` 不在所选模型的有效档位（七档 `off/minimal/low/medium/high/xhigh/max` ∪ 手动声明档） | 重新选择档位或切回 `default` |

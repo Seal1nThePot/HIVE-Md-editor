@@ -1,5 +1,6 @@
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent} from 'react';
 import {createPortal} from 'react-dom';
+import type {OfficeSession} from '../office/officeSession';
 import {EditorView} from '@codemirror/view';
 import {PanelDocumentContext} from '../../shared/panelDocument';
 import {measureDockTree,type Rect,type Divider} from './panelLayout';
@@ -13,6 +14,10 @@ import {PanelActivityContext,panelIsVisible} from '../../shared/panelActivity';
 import type {DockingColors} from '../theme/dockingAppearance';
 import type {AboutInfo} from '../../shared/buildInfo';
 import type {DockIconOverrides} from '../../../shared/iconPack.mjs';
+import type {DiskFile} from '../../shared/fileTypes';
+import type {DocumentWrite,DocumentWriteResult} from '../files/writeDocument';
+import type {LocalPlainText,LocalPlainTextWrite,PlainTextEncoding} from '../files/plainTextDocument';
+import type {UpdateProgress} from '../settings/updateProgress';
 
 declare global {
   interface Window {hiveDesktop?:{
@@ -21,8 +26,20 @@ declare global {
     chooseRepositoryDirectory:()=>Promise<string|null>;
     getAboutInfo:()=>Promise<AboutInfo>;openAppDataDirectory:()=>Promise<void>;
     openExternalHttpLink?:(target:string)=>Promise<boolean>;
+    openLocalMarkdown?:(target:string,root:string)=>Promise<{relative:string}|{external:DiskFile}>;
+    saveLocalMarkdown?:(document:DocumentWrite)=>Promise<DocumentWriteResult>;
+    chooseLocalFile?:()=>Promise<string|null>;
+    openRepositoryText?:(path: string, workspaceId: string)=>Promise<string|null>;
+    readLocalText?:(path:string,encoding?:PlainTextEncoding,refresh?:boolean)=>Promise<LocalPlainText>;
+    saveLocalText?:(path:string,update:LocalPlainTextWrite)=>Promise<{baseline:string}>;
+    saveLocalTextCopy?:(path:string,update:LocalPlainTextWrite)=>Promise<{name:string}|null>;
+    releaseLocalText?:(path:string)=>Promise<void>;
+    openHiveAgent?:(page:'chat'|'models')=>Promise<{opened:boolean}>;
+    openOffice?:(path?:string,workspaceId?:string)=>Promise<OfficeSession|null>;
     getUpdateMode?:()=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     setUpdateSource?:(source:'local'|'internet')=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
+    getUpdateProgress?:()=>Promise<UpdateProgress>;
+    onUpdateProgress?:(callback:(progress:UpdateProgress)=>void)=>()=>void;
     installUpdate?:()=>Promise<{status:'cancelled'|'restarting'|'current'|'empty'}|{status:'error';message:string}>;
     onCloseRequested:(callback:()=>void)=>()=>void;finishClose:(allow:boolean)=>void;
     onServiceError:(callback:()=>void)=>()=>void;onPanelCloseRequested:(callback:(id:string)=>void)=>()=>void;
@@ -32,7 +49,6 @@ declare global {
     panelDrag:(id:string,phase:'start'|'move'|'end'|'cancel',edge?:string,free?:boolean)=>boolean;
     onPanelMove:(callback:(event:{id:string;phase:'move'|'end'|'cancel';x:number;y:number;free?:boolean})=>void)=>()=>void;
     dockOverlay:(feedback:{host?:string;guides:{key:string;label:string;button:Rect}[];ready:{preview:Rect;button?:Rect}|null;rail?:{edge:'left'|'right';rect:Rect};colors?:DockingColors;iconColors?:{accent:string;danger:string};iconOverrides?:DockIconOverrides}|null)=>void;
-    dockTooltip:(value:{id:'global-toolbar';text:string;anchor:Rect;width:number;height:number;background:string;color:string;border:string;shadow?:string;fontSize:number}|null)=>void;
   }}
 }
 type DesktopPanels={
@@ -91,7 +107,7 @@ export function DesktopPanelsProvider({children}:{children:ReactNode}){
   const beginDrag=useCallback((id:string,event:ReactPointerEvent<HTMLElement>,edge?:string)=>{
     id=runtime.registry.owner(id);const api=window.hiveDesktop;
     if(!api||event.button!==0||!event.isPrimary||composition.current||runtime.composing([...runtime.handles.keys()]))return;
-    if(!edge&&(event.target as Element).closest('button,input,textarea,a,select,[data-no-drag]')&&!(event.target as Element).closest('.global-toolbar-move,[data-panel-tab]'))return;
+    if(!edge&&(event.target as Element).closest('button,input,textarea,a,select,[data-no-drag]')&&!(event.target as Element).closest('[data-panel-tab]'))return;
     event.preventDefault();event.stopPropagation();dragCleanup.current?.();
     const target=event.currentTarget,win=target.ownerDocument.defaultView!,pointer=event.pointerId,start={x:event.clientX,y:event.clientY};
     const tabPress=!!(event.target as Element).closest('[data-panel-tab],.document-tab');let finished=false,free=event.altKey,moved=!tabPress;

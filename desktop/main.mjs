@@ -1,23 +1,22 @@
 import { app, BrowserWindow, dialog, ipcMain, screen, Menu, shell } from 'electron';
-import { fork } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import preferencesModule from './preferences.cjs';
+import { launchBackend } from './backendProcess.mjs';
 import windowPolicy from './windowPolicy.cjs';
 import {createPanelReadyHandler} from './panelReady.cjs';
 import {createPanelGeometry,createPanelRectHandler} from './panelGeometry.cjs';
-import {createTooltipManager} from './tooltipManager.cjs';
-import {resolveTemplateSource} from './templateSource.cjs';
 import {createRepositoryPicker} from './repositoryPicker.cjs';
-import {createAboutHandlers} from './about.cjs';
 import {createFileRevealHandler} from './fileReveal.cjs';
-import {createLocalUpdate,markUpdateReady} from './localUpdate.cjs';
+import { createUpdateBridge } from './updateBridge.cjs';
 import {dockIconPayload} from '../shared/iconPack.mjs';
 import {createExternalHttpLinkHandler} from './externalLinks.mjs';
+import { officeDialogs } from './officeDialog.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appIcon = path.join(root, 'assets', 'brand', 'hive.png');
 const appName = 'HIVE markdown editor';
+const externalAgent = process.platform === 'win32';
+const offscreen = process.env.HIVE_DESKTOP_OFFSCREEN === '1' && !!process.env.HIVE_DESKTOP_USER_DATA;
 app.setName(appName);
 // Keep existing documents, preferences and the single-instance identity after renaming.
 // Explicit isolation for acceptance runs still takes precedence.
@@ -26,7 +25,7 @@ app.setPath('userData', process.env.HIVE_DESKTOP_USER_DATA
   : path.join(app.getPath('appData'), 'HIVE'));
 const preload = path.join(root, 'desktop', 'preload.cjs');
 const handleExplorerRequest=createFileRevealHandler({shell});
-let service, mainWindow, origin, rendererReady = false, closePending = false, exiting = false, stoppingService = false;
+let service, devFront, mainWindow, origin, rendererReady = false, closePending = false, exiting = false;
 const childWindowSizes = new Map([
   ['outline-node-editor', {width:540,height:480,minWidth:350,minHeight:300}],
   ['custom-color-settings', {width:680,height:680,minWidth:400,minHeight:320}],
@@ -42,23 +41,14 @@ let panelDrag = null;
 let appActive = true, appBlurTimer;
 let closeTimer;
 let updateClose;
-let preferenceStore, initialPreferences = {};
+let preferenceWrites = Promise.resolve(), initialPreferences = {};
 let startupThemeReady, mainWindowPresented = false;
 let dockWindow, dockData = null, dockLoaded = false;
 let dockGlyphs=dockIconPayload(),sentDockGlyphs;
-const tooltip = createTooltipManager({BrowserWindow,screen,root,getToolbar:()=>panelWindows.get('global-toolbar')});
 const webPreferences = { preload, contextIsolation: true, nodeIntegration: false, sandbox: true };
 const sameOrigin = url => { try { return new URL(url).origin === origin; } catch { return false; } };
-function raiseWritingToolbar() {
-  if (!appActive || !mainWindowPresented || exiting || !readyPanelIds.has('global-toolbar')) return;
-  const toolbar = panelWindows.get('global-toolbar');
-  if (!toolbar || toolbar.isDestroyed() || !toolbar.isVisible() || toolbar.isMinimized()) return;
-  if ([...panelWindows.values()].some(child => !child.isDestroyed() && child.isModal() && child.isVisible())) return;
-  // Keep the normal, focusable toolbar above HIVE windows without activating it.
-  toolbar.moveTop();
-}
 function emitPanelMove(id, phase, free=panelDrag?.free===true) {
-  if (id === 'global-toolbar' || id === 'settings' || childWindowSizes.has(id) || !mainWindow || mainWindow.isDestroyed() || exiting || !readyPanelIds.has(id)) return;
+  if (id === 'settings' || childWindowSizes.has(id) || !mainWindow || mainWindow.isDestroyed() || exiting || !readyPanelIds.has(id)) return;
   const point = windowPolicy.contentPoint(screen.getCursorScreenPoint(), mainWindow.getContentBounds(), mainWindow.webContents.getZoomFactor());
   mainWindow.webContents.send('hive:panel-move', {id,phase,...point,free});
 }
@@ -66,7 +56,7 @@ function cancelPanelDrag(id) {
   if (!panelDrag || (id !== undefined && panelDrag.id !== id)) return;
   const drag = panelDrag; panelDrag = null;
   const child=panelWindows.get(drag.id);
-  if(drag.id!=='global-toolbar'&&child&&!child.isDestroyed()){child.setBounds(drag.startBounds);sizeTargets.set(child,{width:drag.startBounds.width,height:drag.startBounds.height});}
+  if(child&&!child.isDestroyed()){child.setBounds(drag.startBounds);sizeTargets.set(child,{width:drag.startBounds.width,height:drag.startBounds.height});}
   if (process.env.HIVE_DESKTOP_USER_DATA) console.log('HIVE drag cancel:', JSON.stringify({id:drag.id,from:drag.startBounds,edge:drag.edge}));
   emitPanelMove(drag.id, 'cancel');
 }
@@ -80,7 +70,6 @@ function panelBounds(features, id) {
   const values = Object.fromEntries((features || '').split(',').map(part => part.trim().split('=')));
   const number = (key, fallback) => Number.isFinite(Number(values[key])) && values[key] !== undefined ? Math.round(Number(values[key])) : fallback;
   const base = mainWindow.getBounds();
-  if (id === 'global-toolbar') return {...windowPolicy.toolbarPosition(base, screen.getDisplayMatching(base).workArea),width:352,height:104};
   const editor = id === 'editor' || id.startsWith('editor:');
   const maxWidth = id === 'settings' || id === 'repositories' ? 900 : editor ? 760 : 380, maxHeight = id === 'settings' || id === 'repositories' ? 800 : editor ? 620 : 520;
   const desired = { x: number('left', number('x', base.x + 50)), y: number('top', number('y', base.y + 50)), width: Math.min(maxWidth, Math.max(220, number('width', maxWidth))), height: Math.min(maxHeight, Math.max(140, number('height', maxHeight))) };
@@ -112,9 +101,8 @@ function secureWindow(window, primary = false, entry = '') {
       if (panelId(details.url) !== id) return;
       clearTimeout(expiry); window.webContents.removeListener('did-create-window', created);
       secureWindow(child, false, details.url); panelWindows.set(id, child);
-      if(id==='global-toolbar') for(const name of ['move','hide','minimize','closed','blur']) child.on(name,tooltip.hide);
       let moving = false;
-      if (process.platform === 'win32' && id !== 'global-toolbar') {
+      if (process.platform === 'win32') {
         child.on('will-move', () => { if (panelDrag) return; moving = true; emitPanelMove(id, 'move'); });
         child.on('moved', () => { if (moving && !panelDrag) { moving = false; emitPanelMove(id, 'end'); } });
         child.on('closed', () => { if (moving) emitPanelMove(id, 'cancel'); moving = false; });
@@ -143,21 +131,12 @@ function secureWindow(window, primary = false, entry = '') {
         x, y, width, height, minWidth: Math.min(childSize.minWidth, width), minHeight: Math.min(childSize.minHeight, height),
       } };
     }
-    const toolbar = id === 'global-toolbar';
-    const windowOptions = toolbar ? { width: 352, height: 104, minWidth: 352, minHeight: 104, resizable: false, minimizable: false, transparent: true, backgroundColor: '#00000000' } : { minWidth: id === 'settings' ? 450 : 220, minHeight: id === 'settings' ? 260 : 140, resizable: true, thickFrame: true, backgroundColor: '#18181b' };
+    const windowOptions = { minWidth: id === 'settings' ? 450 : 220, minHeight: id === 'settings' ? 260 : 140, resizable: true, thickFrame: true, backgroundColor: '#18181b' };
     return { action: 'allow', overrideBrowserWindowOptions: { ...panelBounds(features, id), ...windowOptions, frame: false, maximizable: false, show: false, icon: appIcon, webPreferences } };
   });
 }
 async function stopService() {
-  if (!service || service.exitCode !== null || service.signalCode !== null) return;
-  stoppingService = true;
-  await new Promise(resolve => {
-    const child = service;
-    const timer = setTimeout(() => { child.kill(); resolve(); }, 3000);
-    child.once('exit', () => { clearTimeout(timer); resolve(); });
-    if (child.connected) child.send({ type: 'hive-shutdown' }, error => { if (error) child.kill(); });
-    else child.kill();
-  });
+  await Promise.all([devFront?.close(), service?.stop()]);
 }
 async function completeExit() {
   if (exiting) return;
@@ -165,53 +144,84 @@ async function completeExit() {
   cancelPanelDrag();
   exiting = true;
   for (const window of BrowserWindow.getAllWindows()) window.destroy();
-  try { await preferenceStore?.flush(); } catch (error) { console.error('Unable to save UI preferences:', error); }
+  await preferenceWrites;
   await stopService();
   app.quit();
 }
-function startService() {
-  return new Promise((resolve, reject) => {
-    const userData = app.getPath('userData');
-    const templateSource=resolveTemplateSource({projectRoot:root,executablePath:app.getPath('exe'),portableDirectory:process.env.PORTABLE_EXECUTABLE_DIR,override:process.env.HIVE_TEMPLATES_SOURCE});
-    service = fork(path.join(root, 'server', 'index.mjs'), process.env.HIVE_DESKTOP_DEV === '1' && !app.isPackaged ? [] : ['--production'], {
-      execPath: process.execPath, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', HIVE_DESKTOP_SHELL:'1', HIVE_PORT: '0', HIVE_APP_DATA_DIR:userData, HIVE_STATE_DIR: path.join(userData, 'state'), HIVE_DOCUMENTS: path.join(userData, 'documents'), HIVE_TEMPLATES_DIR: path.join(userData, 'templates'), HIVE_TEMPLATES_SOURCE:templateSource||'' },
-    });
-    let settled = false;
-    const timeout = setTimeout(() => fail(new Error('本地服务启动超时。')), 30000);
-    function fail(error) { if (settled) return; settled = true; clearTimeout(timeout); service.kill(); reject(error); }
-    service.stdout.resume();
-    service.stderr.on('data', chunk => console.error(String(chunk)));
-    service.on('error', fail);
-    service.on('exit', code => {
-      if (!settled) fail(new Error(`本地服务退出 (${code})`));
-      else if (!stoppingService && !exiting) {
-        mainWindow?.webContents.send('hive:service-error');
-        dialog.showErrorBox(`${appName} 本地服务已停止`, '请保留当前窗口并备份未保存的内容。保存与文件操作暂不可用。');
-      }
-    });
-    const shellService=service;
-    service.on('message', message => {
-      if(message?.type==='hive-reveal-file'||message?.type==='hive-open-directory'){
-        void handleExplorerRequest(message).then(reply=>{if(shellService.connected)shellService.send(reply,()=>{});});
-        return;
-      }
-      if (message?.type === 'hive-startup-error' && typeof message.message === 'string') { fail(new Error(message.message)); return; }
-      if (message?.type !== 'hive-ready' || settled) return; settled = true; clearTimeout(timeout); resolve(message.port);
-    });
+async function startService() {
+  const userData = app.getPath('userData');
+  service = launchBackend({
+    root, resources: app.isPackaged ? process.resourcesPath : undefined,
+    env: {
+      HIVE_CONTEXT_EXTERNAL_AGENT: externalAgent ? '1' : '0',
+      HIVE_DESKTOP_SHELL: '1', HIVE_DESKTOP_PACKAGED: app.isPackaged ? '1' : '0', HIVE_PORT: '0', HIVE_APP_DATA_DIR: userData,
+      HIVE_STATE_DIR: path.join(userData, 'state'), HIVE_DOCUMENTS: path.join(userData, 'documents'),
+      HIVE_TEMPLATES_DIR: path.join(userData, 'templates'), HIVE_DESKTOP_EXE: app.getPath('exe'),
+      HIVE_UPDATE_APP_EXE: process.execPath, HIVE_UPDATE_ELECTRON: process.versions.electron,
+      HIVE_UPDATE_PARENT_PID: String(process.pid),
+      HIVE_UPDATE_PACKAGED: app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE ? '1' : '0',
+    },
+    onNative(message, send) {
+      if (message?.type === 'hive-reveal-file' || message?.type === 'hive-open-directory')
+        void handleExplorerRequest(message).then(send);
+      if (message?.type === 'hive-update-progress') localUpdate.onProgress(message.progress);
+    },
   });
+  service.emitter.on('exit', (_code, _signal, stopped) => {
+    if (stopped || exiting || !mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('hive:service-error');
+    dialog.showErrorBox(`${appName} 本地服务已停止`, '请保留当前窗口并备份未保存的内容。保存与文件操作暂不可用。');
+  });
+  const { port } = await service.ready;
+  if (process.env.HIVE_DESKTOP_DEV === '1' && !app.isPackaged) {
+    const { devFrontend } = await import('../scripts/devFrontend.mjs');
+    devFront = await devFrontend(root, port, 0);
+  }
+  return devFront?.port ?? port;
 }
 const isMainSender = event => !!mainWindow && event.sender === mainWindow.webContents;
 const isMainOrigin = event => isMainSender(event) && sameOrigin(event.senderFrame?.url);
 const isMainFrame = event => isMainOrigin(event) && event.senderFrame === mainWindow.webContents.mainFrame;
-const about = createAboutHandlers({isMainOrigin:isMainFrame, app, shell, root, versions:process.versions, platform:process.platform, arch:process.arch, development:process.env.HIVE_DESKTOP_DEV === '1' && !app.isPackaged});
-ipcMain.handle('hive:about-info', about.getAboutInfo);
+ipcMain.handle('hive:about-info', async event => {
+  if (!isMainFrame(event)) throw new Error('无权执行此操作');
+  const build = await service.request('about-info');
+  const { electron, chrome, node } = process.versions;
+  const { platform, arch } = process;
+  const packaged = app.isPackaged;
+  return { ...build, runtime: { mode: packaged ? 'desktop-package' : 'desktop-development', platform, arch, electron, chrome, node, packaged } };
+});
 ipcMain.handle('hive:open-external-http-link', createExternalHttpLinkHandler({isMainFrame, shell}));
-ipcMain.handle('hive:open-app-data-directory', about.openAppDataDirectory);
-const localUpdate = createLocalUpdate({
-  app, dialog, isMainOrigin: isMainFrame, resources: process.resourcesPath,
-  sourceFile: path.join(app.getPath('userData'), 'update-source.json'),
-  runtime: { electron: process.versions.electron, platform: process.platform, arch: process.arch },
+function requestDocument(event, operation, input) {
+  if (!isMainFrame(event)) throw new Error('无法从此窗口访问本地文稿。');
+  return service.request(operation, input);
+}
+ipcMain.handle('hive:open-local-markdown', (event, path, root) => requestDocument(event, 'open-local-markdown', { path, root }));
+ipcMain.handle('hive:save-local-markdown', (event, input) => requestDocument(event, 'save-local-markdown', input));
+const office = officeDialogs({ dialog, allowed: isMainFrame, parent: () => mainWindow, service: () => service });
+ipcMain.on('hive:agent-supported', event => { event.returnValue = externalAgent && isMainFrame(event); });
+ipcMain.handle('hive:agent-open', (event, page) => {
+  if (!externalAgent || !['chat', 'models'].includes(page)) throw new Error('Hive-agent 接入未启用。');
+  return requestDocument(event, 'agent-integration.open', { page });
+});
+ipcMain.handle('hive:choose-local-file', office.pick);
+ipcMain.handle('hive:open-repository-text', office.openRepositoryText);
+ipcMain.handle('hive:read-local-text', office.readText);
+ipcMain.handle('hive:release-local-text', office.releaseText);
+ipcMain.handle('hive:save-local-text', office.saveText);
+ipcMain.handle('hive:save-local-text-copy', office.saveTextCopy);
+ipcMain.handle('hive:office-open', office.open);
+ipcMain.handle('hive:open-app-data-directory', async event => {
+  if (!isMainFrame(event)) throw new Error('无权执行此操作');
+  try {
+    if (await shell.openPath(app.getPath('userData'))) throw new Error();
+  } catch { throw new Error('无法打开应用数据目录，请检查系统权限后重试。'); }
+});
+const localUpdate = createUpdateBridge({
+  request: (method, input) => service.request(method, input),
+  dialog, isMainOrigin: isMainFrame,
+  sendProgress: (event, progress) => {
+    if (!event.sender.isDestroyed() && isMainFrame(event)) event.sender.send('hive:update-progress-event', progress);
+  },
   getParent: () => panelWindows.get('settings') || mainWindow,
   requestClose: start => new Promise((resolve, reject) => {
     if (!mainWindowPresented || !rendererReady || closePending || exiting) { resolve(false); return; }
@@ -221,6 +231,7 @@ const localUpdate = createLocalUpdate({
 });
 ipcMain.handle('hive:update-available', localUpdate.available);
 ipcMain.handle('hive:update-source', localUpdate.setSource);
+ipcMain.handle('hive:update-progress', localUpdate.progress);
 ipcMain.handle('hive:update', localUpdate.apply);
 ipcMain.handle('hive:repository-directory',createRepositoryPicker({
   isMainOrigin,
@@ -230,7 +241,6 @@ ipcMain.handle('hive:repository-directory',createRepositoryPicker({
   },
   showOpenDialog:(parent,options)=>dialog.showOpenDialog(parent,options),
 }));
-ipcMain.on('hive:dock-tooltip', (event, value) => { if (isMainOrigin(event)) tooltip.show(value); });
 function updateDockOverlay() {
   if (!dockWindow || dockWindow.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
   if (!dockData) { dockWindow.hide(); return; }
@@ -285,9 +295,9 @@ ipcMain.on('hive:startup-theme-ready', (event, background) => {
   if (typeof background === 'string' && /^#[a-f0-9]{6}$/i.test(background)) startupThemeReady(background);
 });
 ipcMain.on('hive:preferences-save', (event, values) => {
-  if (!isMainOrigin(event) || !preferenceStore) return;
-  try { preferenceStore.save(values).catch(error => console.error('Unable to save UI preferences:', error)); }
-  catch (error) { console.error('Invalid UI preferences:', error.message); }
+  if (!isMainFrame(event) || !service) return;
+  preferenceWrites = preferenceWrites.then(() => service.request('preferences-save', values))
+    .catch(error => console.error('Unable to save UI preferences:', error.message));
 });
 ipcMain.on('hive:close-ready', event => { if (isMainSender(event)) rendererReady = true; });
 function cancelUpdateClose() {
@@ -313,25 +323,21 @@ ipcMain.on('hive:panel-close', (event, id) => {
 });
 ipcMain.on('hive:panel-ready',createPanelReadyHandler({
   isMainOrigin,panelWindows,geometry:panelGeometry,readyPanelIds,sizeTargets,
-  canPresent:id=>id!=='global-toolbar'||mainWindowPresented,
   onAccepted:(id,child)=>{
-    // An inactive show can reorder a window without emitting a focus event.
-    if (id !== 'global-toolbar' && child.isVisible()) raiseWritingToolbar();
     if(process.env.HIVE_DESKTOP_USER_DATA)console.log('HIVE window-ready:',JSON.stringify({id,bounds:child.getBounds()}));
   },
   onRejected:detail=>console.warn('HIVE panel-ready rejected:',JSON.stringify(detail)),
 }));
 ipcMain.on('hive:panel-rect',createPanelRectHandler({isMainSender,panelWindows,geometry:panelGeometry}));
 ipcMain.on('hive:window-command', (event, command, id) => {
-  if (!isMainOrigin(event) || !windowPolicy.commandAllowed(command, id !== undefined, id) || (id !== undefined && typeof id !== 'string')) return;
+  if (!isMainOrigin(event) || !windowPolicy.commandAllowed(command, id !== undefined) || (id !== undefined && typeof id !== 'string')) return;
   const target = id === undefined ? mainWindow : panelWindows.get(id);
   if (!target || target.isDestroyed()) return;
-  if (!mainWindowPresented && (target === mainWindow || id === 'global-toolbar')) return;
+  if (!mainWindowPresented && target === mainWindow) return;
   if (['minimize','hide','close','maximize'].includes(command)) cancelPanelDrag(id ?? '$main');
   if (command === 'minimize') target.minimize();
   else if (command === 'maximize') {
     if (target.isMaximized()) target.unmaximize(); else target.maximize();
-    raiseWritingToolbar();
   }
   else if (command === 'focus') {
     if (id !== undefined) deliberatelyHiddenPanels.delete(id);
@@ -339,7 +345,6 @@ ipcMain.on('hive:window-command', (event, command, id) => {
     if (!target.isVisible()) target.show();
     target.moveTop();
     if (!target.isFocused()) target.focus();
-    if (target !== panelWindows.get('global-toolbar')) raiseWritingToolbar();
   }
   else if (command === 'hide') { deliberatelyHiddenPanels.add(id); target.hide(); }
   else target.close();
@@ -393,7 +398,6 @@ function showAllWindows(focusLast = false, restoreMinimized = false) {
     else if (!mainWindow.isFocused()) mainWindow.focus();
   } finally {
     restoringWindows = false;
-    raiseWritingToolbar();
   }
 }
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -402,23 +406,23 @@ else {
   app.on('activate', () => showAllWindows(true, true));
   app.on('browser-window-blur', () => {
     clearTimeout(appBlurTimer);
-    appBlurTimer = setTimeout(() => { if (!BrowserWindow.getFocusedWindow()) { appActive = false; tooltip.hide(); } }, 50);
+    appBlurTimer = setTimeout(() => { if (!BrowserWindow.getFocusedWindow()) appActive = false; }, 50);
   });
-  app.on('browser-window-focus', (_event, focused) => {
+  app.on('browser-window-focus', () => {
     clearTimeout(appBlurTimer);
     const wasInactive = !appActive;
     appActive = true;
     if (wasInactive && !restoringWindows && !exiting) showAllWindows(true, true);
-    else if (!restoringWindows && focused !== panelWindows.get('global-toolbar')) raiseWritingToolbar();
   });
   app.whenReady().then(async () => {
     try {
       Menu.setApplicationMenu(null);
       if (process.env.HIVE_DESKTOP_USER_DATA) console.log('HIVE displays:', JSON.stringify(screen.getAllDisplays().map(({id,bounds,workArea,scaleFactor}) => ({id,bounds,workArea,scaleFactor}))));
-      preferenceStore = preferencesModule.preferenceStore(path.join(app.getPath('userData'), 'ui-preferences.json'));
-      initialPreferences = await preferenceStore.read();
       const port = await startService(); origin = `http://127.0.0.1:${port}`;
-      mainWindow = new BrowserWindow({ width: 1280, height: 800, minWidth: 640, minHeight: 420, frame: false, resizable: true, thickFrame: true, backgroundColor: '#18181b', show: false, icon: appIcon, webPreferences });
+      initialPreferences = await service.request('preferences-read');
+      mainWindow = new BrowserWindow({ width: 1280, height: 800, minWidth: 640, minHeight: 420, frame: false, resizable: true, thickFrame: true,
+        backgroundColor: '#18181b', show: false, focusable: !offscreen, icon: appIcon,
+        webPreferences: offscreen ? { ...webPreferences, offscreen: true, backgroundThrottling: false } : webPreferences });
       secureWindow(mainWindow, true, `${origin}/`);
       mainWindow.on('move', updateDockOverlay);
       mainWindow.on('resize', updateDockOverlay);
@@ -456,11 +460,9 @@ else {
         const [, background] = await Promise.all([startupWindow.loadURL(origin), themedFrame]);
         if (exiting || startupWindow.isDestroyed()) return;
         startupWindow.setBackgroundColor(background);
-        await markUpdateReady(process.resourcesPath);
+        await localUpdate.markReady();
         mainWindowPresented = true;
-        startupWindow.show();
-        const toolbar=panelWindows.get('global-toolbar');
-        if(toolbar&&!toolbar.isDestroyed()&&readyPanelIds.has('global-toolbar'))toolbar.showInactive();
+        if (!offscreen) startupWindow.show();
         if (process.env.HIVE_UPDATE_RESTORED === '1') {
           delete process.env.HIVE_UPDATE_RESTORED;
           void dialog.showMessageBox(startupWindow, {

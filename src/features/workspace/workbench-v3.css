@@ -77,29 +77,6 @@
 .dock-resize-center {
   right: -3px;
 }
-.chat-panel .chat-header {
-  gap: 8px;
-  padding-left: 12px;
-  padding-right: 10px;
-}
-.chat-panel .chat-header > .ai-emblem {
-  width: 28px;
-  height: 30px;
-  flex: none;
-}
-.chat-panel .chat-header-actions {
-  gap: 0;
-  flex: none;
-}
-.chat-panel .chat-header-actions > .icon-button {
-  width: 20px;
-  height: 25px;
-}
-.chat-panel .drag-grip {
-  width: 12px;
-  min-width: 12px;
-  margin-left: 0;
-}
 .bottom-bar.floating-mode-dock {
   position: fixed;
   z-index: 34;

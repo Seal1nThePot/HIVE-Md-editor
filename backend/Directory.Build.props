@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\.work\026-excel-layout-order\dotnet</ArtifactsPath>
+  </PropertyGroup>
+</Project>

@@ -1,6 +1,6 @@
-import {usePanelDocument} from '../../shared/panelDocument';
+import { usePanelDocument } from '../../shared/panelDocument';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import {GripVertical} from "../../shared/icons";
+import { GripVertical } from "../../shared/icons";
 import { createPortal } from "react-dom";
 import type { TextAnnotation } from "./annotations";
 function titleOf(item: TextAnnotation) {
@@ -8,10 +8,10 @@ function titleOf(item: TextAnnotation) {
   const characters = Array.from(text || "未命名标注");
   return characters.slice(0, 32).join("") + (characters.length > 32 ? "…" : "");
 }
-export default function AnnotationPanel({items,selected,toggle,selectAll,remove,reorder,locate,reanchor,onSend,busy,saveError,retrySave,focusRequest}: {
+export default function AnnotationPanel({items,selected,toggle,selectAll,remove,reorder,locate,reanchor,saveError,retrySave,focusRequest}: {
   items:TextAnnotation[];selected:Set<string>;toggle:(id:string)=>void;selectAll:()=>void;
   remove:(id:string)=>void;reorder:(id:string,before:string|null)=>void;locate:(item:TextAnnotation)=>void;reanchor:(item:TextAnnotation)=>void;
-  onSend:(ids:string[])=>void;busy:boolean;saveError:boolean;retrySave:()=>void;
+  saveError:boolean;retrySave:()=>void;
   focusRequest?:{id:string;nonce:number}|null;
 }){
   const document=usePanelDocument(),window=document.defaultView!;
@@ -98,8 +98,6 @@ export default function AnnotationPanel({items,selected,toggle,selectAll,remove,
       buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:buttons.length-1))%buttons.length]?.focus();
     }}>
       <small>标注操作 · Ctrl / Shift 点击可多选</small>
-      <button role="menuitem" disabled={busy||item.stale} onClick={()=>run(()=>onSend([item.id]))}>发送这条标注</button>
-      <button role="menuitem" disabled={busy||!chosen.length||chosen.some(value=>value.stale)} onClick={()=>run(()=>onSend(chosen.map(value=>value.id)))}>发送所选标注（{chosen.length}）</button>
       <button role="menuitem" onClick={()=>run(selectAll)}>选择全部有效标注</button>
       {item.stale&&<button role="menuitem" onClick={()=>run(()=>reanchor(item))}>用当前选区更新位置</button>}
       <button role="menuitem" onClick={()=>run(()=>remove(item.id))}>移除此标注</button>

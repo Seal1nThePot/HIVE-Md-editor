@@ -4,11 +4,14 @@ import {promises as fs} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {fork,spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
+import {launchBackend,workspaceBuildPaths} from '../desktop/backendProcess.mjs';
 const project=fileURLToPath(new URL('../',import.meta.url)),require=createRequire(import.meta.url);
 const pkg=JSON.parse(await fs.readFile(path.join(project,'package.json'),'utf8'));
-const output=path.resolve(process.env.HIVE_VERIFY_OUTPUT||path.join(project,'.runtime/checks'));
-const packaged=process.argv.includes('--package'),bundle=path.resolve(process.env.HIVE_VERIFY_BUNDLE||path.join(project,'release')),prefix=packaged?'packaged':'source';
+const expectedVersion=process.env.HIVE_VERIFY_EXPECTED_VERSION||pkg.version;
+const paths=workspaceBuildPaths(project);
+const output=path.resolve(process.env.HIVE_VERIFY_OUTPUT||path.join(paths.work,'evidence','ui'));
+const packaged=process.argv.includes('--package'),bundle=path.resolve(process.env.HIVE_VERIFY_BUNDLE||paths.release),prefix=packaged?'packaged':'source';
 async function worker(){
   const {app,BrowserWindow}=require('electron');app.setPath('userData',path.join(process.argv.at(-1),'profile'));app.disableHardwareAcceleration();await app.whenReady();
   const win=new BrowserWindow({show:false,focusable:false,skipTaskbar:true,width:1600,height:1050,webPreferences:{offscreen:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
@@ -40,21 +43,22 @@ async function worker(){
         }
       }finally{settingsRoot.setProperty('--ui-scale',priorScale);}
       const fixtureEditor=get('.active-editor .split-main .cm-content').cmTile.root.view;
-      const codeLines=()=>[...document.querySelectorAll('.active-editor .cm-line.cm-preview-code-line')];
-      check('hidden code fences leave a framed code body',codeLines().length===3
-        &&getComputedStyle(codeLines()[0]).borderTopLeftRadius==='5px'
-        &&getComputedStyle(codeLines().at(-1)).borderBottomLeftRadius==='5px'
-        &&getComputedStyle(codeLines()[1]).boxShadow!=='none');
+      const codeWidget=()=>get('.active-editor .cm-code-block');
+      await wait(()=>codeWidget()?.querySelector('pre > code'),'short code block preview');
+      const framed=codeWidget();
+      const codeStyle=getComputedStyle(framed);
+      check('short code preview shows its frame, language and exact body',framed.querySelector('.hive-code-language')?.textContent==='C#'
+        &&framed.querySelector('pre > code').textContent.replace(/\\n$/,'')==='log 1\\n\\nlog 2'
+        &&parseFloat(codeStyle.borderTopWidth)>0&&parseFloat(codeStyle.borderTopLeftRadius)>0&&parseFloat(codeStyle.borderBottomLeftRadius)>0);
+      framed.querySelector('pre > code').click();
+      const fence=String.fromCharCode(96).repeat(3);
+      const editorLines=()=>[...document.querySelectorAll('.active-editor .split-main .cm-line')].map(line=>line.textContent);
+      await wait(()=>!codeWidget()&&editorLines().includes(fence+'csharp')&&editorLines().includes(fence),'editable code fences');
       const insideCode=fixtureEditor.state.sliceDoc().indexOf('log 1');
-      fixtureEditor.focus();
-      fixtureEditor.dispatch({selection:{anchor:insideCode+1},userEvent:'select.widget'});
-      check('both visible fences join the same code frame',
-        codeLines().length===5&&codeLines()[0].classList.contains('cm-preview-code-opening')
-        &&codeLines().at(-1).classList.contains('cm-preview-code-closing')
-        &&getComputedStyle(codeLines()[0]).borderTopLeftRadius==='5px'
-        &&getComputedStyle(codeLines()[1]).borderTopLeftRadius==='0px'
-        &&getComputedStyle(codeLines().at(-1)).borderBottomLeftRadius==='5px',
-        codeLines().map(line=>[line.textContent,line.className,getComputedStyle(line).borderRadius]));
+      check('clicking short code enters the editable Markdown frame',insideCode>=0&&fixtureEditor.state.selection.main.from>=insideCode
+        &&fixtureEditor.state.selection.main.from<fixtureEditor.state.sliceDoc().indexOf(fence,insideCode),editorLines());
+      fixtureEditor.dispatch({changes:{from:insideCode,to:insideCode+5,insert:'log 3'},userEvent:'input.type'});
+      check('editing the frame updates source and keeps both fences',fixtureEditor.state.sliceDoc().includes(fence+'csharp\\nlog 3\\n\\nlog 2\\n'+fence));
       get('.home-ribbon [aria-label="居中"]').click();
       await wait(()=>get('.error-toast'),'formatting error toast');
       const errorToast=get('.error-toast'),toastStart=performance.now();
@@ -154,7 +158,7 @@ async function worker(){
       get('[aria-label="切换仓库"]').click();await wait(()=>get('.recent-repositories-manage'),'recent repository menu');
       get('.recent-repositories-manage').click();await wait(()=>get('.repository-card'),'repository manager');check('shared repository manager is integrated',!!get('.repository-current')&&!!get('.repository-rename')&&!get('.repository-auto-save'));
       [...get('.repository-card-actions').querySelectorAll('button')].find(b=>b.textContent.includes('返回写作')).click();await pause();
-      const build=await(await fetch('/build-info.json')).json();check('current build metadata is present',build.version===${JSON.stringify(pkg.version)}&&!!build.buildNumber);
+      const build=await(await fetch('/build-info.json')).json();check('current build metadata is present',build.version===${JSON.stringify(expectedVersion)}&&!!build.buildNumber);
       const menuAction=async(path,text)=>{const row=get('.explorer-row[data-path="'+path+'"]');if(!row)throw Error('Missing file '+path);row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,button:2,clientX:110,clientY:240}));await wait(()=>get('.explorer-menu'),'file menu');const button=[...get('.explorer-menu').querySelectorAll('button')].find(b=>b.textContent.includes(text));if(!button)throw Error('Missing menu '+text);button.click();await pause();};
       const trash=async path=>{await menuAction(path,'删除到回收站');await wait(()=>get('dialog[aria-label="删除到回收站"]'),'delete confirmation');[...get('dialog[aria-label="删除到回收站"]').querySelectorAll('button')].find(b=>b.textContent==='移到回收站').click();await wait(()=>!get('.explorer-row[data-path="'+path+'"]'),'delete complete');await pause();};
       const open=async(path,text)=>{get('.explorer-row[data-path="'+path+'"]').click();await wait(()=>get('.document-pane .cm-content')?.textContent.includes(text),'open '+path);};
@@ -167,117 +171,18 @@ async function worker(){
       const folder=get('.explorer-row[data-path="删除文件夹"]');folder.click();await wait(()=>get('.explorer-row[data-path="删除文件夹/子稿.md"]'),'expand delete folder');await open('删除文件夹/子稿.md','后代删除唯一内容');await trash('删除文件夹');
       check('deleting a folder removes its open descendant content',!get('.document-pane')?.textContent.includes('后代删除唯一内容'));
       await open('整合验收.md','整合验收');
-      const composer=()=>get('.conversation-view textarea');
-      const writeTextarea=(area,value)=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(area,value);area.dispatchEvent(new Event('input',{bubbles:true}));};
-      const writePrompt=value=>writeTextarea(composer(),value);
-      const send=async()=>{await wait(()=>!get('[aria-label="发送给 AI"]')?.disabled&&get('[aria-label="发送给 AI"]'),'ready to send');get('[aria-label="发送给 AI"]').click();};
-      const closeTab=(path,id)=>[...document.querySelectorAll('.document-tab-close')].find(button=>button.getAttribute('aria-label')==='关闭'+path+'标签页'&&button.getClientRects().length&&(!id||(button.closest('.workspace-tab-item')?.querySelector('[data-panel-tab]')?.dataset.panelTab||button.closest('[data-panel-id]')?.dataset.panelId)===id))?.click();
-      const activeDocument=()=>get('.active-editor .split-main .cm-content')?.cmTile?.root?.view;
-      const select=source=>{const v=activeDocument(),from=v.state.doc.toString().indexOf(source);if(from<0)throw Error('Missing selection '+source);v.dispatch({selection:{anchor:from,head:from+source.length}});};
-      const chatMode=async text=>{get('[aria-label="切换写作模式"]').click();await wait(()=>get('.writing-mode-menu'),'writing modes');[...get('.writing-mode-menu').querySelectorAll('button')].find(button=>button.textContent===text).click();await pause();};
-      const fileText=async path=>(await(await fetch('/api/file?path='+encodeURIComponent(path))).json()).text;
-      const currentChat=()=>get('.messages').textContent;
-      const activeTabText=()=>get('.active-editor')?.textContent||'';
-      const reviewButton=path=>[...document.querySelectorAll('.messages .chat-context')].find(item=>item.textContent.includes(path))?.querySelector('button');
-      const comparison=()=>get('.active-editor .proposal-comparison');
-      const candidate=()=>comparison()?.querySelector('textarea[aria-label="编辑润色结果"]');
 
-      await open('对话甲.md','甲稿原句');
-      writePrompt('跨标签讨论消息');
-      await send();
-      closeTab('对话甲.md','editor');
-      await wait(()=>get('.active-editor .document-new-page'),'close last document while discussion runs');
-      await wait(()=>currentChat().includes('【交互演示】'),'discussion finishes after closing last document');
-      check('discussion survives closing the last document during generation',currentChat().includes('跨标签讨论消息'));
-      writePrompt('未发送草稿留在同一个对话');
-      await open('对话甲.md','甲稿原句');
-      await menuAction('对话乙.md','在新标签页中打开');
-      await wait(()=>activeTabText().includes('乙稿原句'),'open second document without clearing draft');
-      closeTab('对话乙.md');
-      await wait(()=>activeTabText().includes('甲稿原句'),'close second document');
-      check('history and unsent draft survive switching and closing documents',currentChat().includes('跨标签讨论消息')&&composer().value==='未发送草稿留在同一个对话');
-
-      await menuAction('对话甲.md','在新标签页中打开');
-      await wait(()=>get('.workspace-tabs [data-panel-tab="editor"]'),'same-file editor tabs');
-      const siblingTab=[...document.querySelectorAll('.workspace-tabs [data-panel-tab]')].find(tab=>tab.dataset.panelTab!=='editor'&&tab.textContent==='对话甲.md');
-      get('.workspace-tabs [data-panel-tab="editor"]').click();
-      await wait(()=>get('.active-editor[data-panel-id="editor"]'),'select primary copy for proposal');
-      await chatMode('轻量修改');
-      const primary=activeDocument(),primaryEnd=primary.state.doc.length;
-      primary.dispatch({changes:{from:primaryEnd,insert:'手写尾句。'},userEvent:'input.type'});
-      select('甲稿原句');
-      writePrompt('把“甲稿原句”改成“甲稿建议”');
-      await send();
-      await wait(()=>candidate()?.value==='甲稿建议','primary polish comparison');
-      check('polish compares the complete candidate below unchanged original body and disk',
-        get('.active-editor .proposal-original')?.textContent==='甲稿原句'&&activeDocument().state.sliceDoc().includes('甲稿原句。手写尾句。')&&
-        !activeDocument().state.sliceDoc().includes('甲稿建议')&&(await fileText('对话甲.md')).endsWith('甲稿原句。')&&
-        comparison().getBoundingClientRect().top>get('.active-editor .proposal-original').getBoundingClientRect().bottom);
-      writePrompt('审阅期间保留的草稿');
-      closeTab('对话甲.md','editor');
-      await wait(()=>get('.active-editor .document-new-page')&&reviewButton('对话甲.md'),'park primary proposal');
-      check('closing primary keeps pending suggestion unsaved and retains the chat draft',(await fileText('对话甲.md')).includes('甲稿原句')&&!(await fileText('对话甲.md')).includes('甲稿建议')&&composer().value==='审阅期间保留的草稿');
-      get('[data-panel-tab="'+siblingTab.dataset.panelTab+'"]').click();
-      await wait(()=>activeTabText().includes('甲稿原句')&&activeTabText().includes('手写尾句。'),'select a mirrored view of the pending proposal');
-      window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true}));
-      await wait(()=>document.body.textContent.includes('这段 AI 建议还没确认'),'saving the mirrored preview is blocked');
-      check('saving another tab for the same file cannot commit the pending proposal',!(await fileText('对话甲.md')).includes('甲稿建议'));
-      reviewButton('对话甲.md').click();
-      await wait(()=>candidate()?.value==='甲稿建议'&&activeTabText().includes('手写尾句。'),'restore primary proposal with pre-existing manual edit');
-      comparison().querySelector('.proposal-cancel').click();
-      await wait(()=>!comparison()&&activeTabText().includes('甲稿原句'),'reject restored primary proposal');
-      check('review restores original text and keeps the unsent message',composer().value==='审阅期间保留的草稿'&&activeTabText().includes('手写尾句。'));
-
-      select('甲稿原句');
-      const markView=activeDocument(),{from:markFrom,to:markTo}=markView.state.selection.main;
-      markView.dom.dispatchEvent(new CustomEvent('hive:table-annotation',{detail:{action:'mark',ranges:[{from:markFrom,to:markTo}]}}));
-      const linkedPencil=()=>get('.active-editor .annotation-bubble[title*="甲稿原句"]');
-      await wait(linkedPencil,'source annotation for the linked comparison');
-      writePrompt('把“甲稿原句”改成“关联批注的建议”');
-      await send();
-      await wait(()=>candidate()?.value==='关联批注的建议','linked polish comparison');
-      get('[data-panel-tab="'+siblingTab.dataset.panelTab+'"]').click();
-      await wait(()=>reviewButton('对话甲.md')&&linkedPencil(),'linked comparison parked in the mirrored tab');
-      linkedPencil().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
-      await wait(()=>!reviewButton('对话甲.md')&&!linkedPencil(),'right-click cancels the matching review parked in the other copy');
-      check('annotation cancellation clears the linked comparison across two tabs without changing the body',activeDocument().state.sliceDoc().includes('甲稿原句。手写尾句。'));
-
-      await menuAction('对话乙.md','在新标签页中打开');
-      await wait(()=>activeTabText().includes('乙稿原句'),'open second document for proposal');
-      select('乙稿原句');
-      writePrompt('把“乙稿原句”改成“乙稿建议”');
-      await send();
-      await wait(()=>candidate()?.value==='乙稿建议','secondary polish comparison');
-      closeTab('对话乙.md');
-      await wait(()=>reviewButton('对话乙.md'),'park secondary proposal');
-      check('closing secondary preserves the uncommitted proposal',(await fileText('对话乙.md')).includes('乙稿原句')&&!(await fileText('对话乙.md')).includes('乙稿建议'));
-      get('.explorer-row[data-path="对话乙.md"]').click();
-      await wait(()=>candidate()?.value==='乙稿建议','reopen secondary proposal by file path');
-      comparison().querySelector('.proposal-refine-button').click();
-      await wait(()=>comparison()?.querySelector('.proposal-refine textarea'),'lower candidate annotation');
-      writeTextarea(comparison().querySelector('.proposal-refine textarea'),'把“乙稿建议”改成“乙稿二次建议”');
-      comparison().querySelector('.proposal-refine button[type="submit"]').click();
-      check('the prior candidate stays available while new polish is running',candidate()?.value==='乙稿建议'&&activeDocument().state.sliceDoc().includes('乙稿原句'));
-      await wait(()=>candidate()?.value==='乙稿二次建议','refine the lower candidate');
-      writeTextarea(candidate(),'乙稿人工定稿');
-      comparison().querySelector('.proposal-accept').click();
-      await wait(()=>!comparison()&&activeDocument().state.sliceDoc().includes('乙稿人工定稿'),'accept the manually edited candidate on the original document');
-      check('acceptance writes only the selected range in its own editor',activeDocument().state.sliceDoc().endsWith('乙稿人工定稿。')&&(await fileText('对话乙.md')).endsWith('乙稿原句。')&&!(await fileText('对话甲.md')).includes('乙稿人工定稿'));
-      get('.header-help[aria-label="历史记录"]').click();
-      await wait(()=>get('.history-page [role="tablist"]'),'open history journal');
-      [...document.querySelectorAll('.history-page [role="tab"]')].find(button=>button.textContent==='AI 操作').click();
-      const historyAction=title=>[...document.querySelectorAll('.history-detail .history-actions button')].find(button=>button.textContent===title);
-      await wait(()=>historyAction('撤回这次改动')&&!historyAction('撤回这次改动').disabled,'history adoption entry');
-      historyAction('撤回这次改动').click();
-      await wait(()=>historyAction('重新应用')&&!historyAction('重新应用').disabled,'undo the adoption through operation history');
-      get('[aria-label="关闭历史记录"]').click();
-      await wait(()=>candidate()?.value==='乙稿人工定稿','recover the exact accepted candidate from the history journal');
-      check('history undo restores original body and both comparison boxes',activeDocument().state.sliceDoc().endsWith('乙稿原句。')&&!!get('.active-editor .proposal-original'));
-      comparison().querySelector('.proposal-accept').click();
-      await wait(()=>!comparison(),'reaccept the restored comparison');
-      get('.active-editor [aria-label="撤回 AI 修改"]').click();
-      await wait(()=>candidate()?.value==='乙稿人工定稿','inline undo also restores the comparison');
-      check('inline undo restores exact accepted candidate and original',activeDocument().state.sliceDoc().endsWith('乙稿原句。')&&!!get('.active-editor .proposal-original'));
+      check('embedded AI panels are absent',!get('[data-panel-id="conversation"],[data-panel-id="basis"],.chat-composer,.writing-dock'));
+      check('the annotation tool remains in the main toolbar',!!get('button[aria-label="标注工具"]'));
+      const annotation=get('button[aria-label="标注工具"]');
+      annotation.click();
+      await wait(()=>annotation.getAttribute('aria-pressed')==='true','enable manual annotations');
+      annotation.click();
+      await wait(()=>annotation.getAttribute('aria-pressed')==='false','disable manual annotations');
+      get('[aria-label="设置"]').click();await wait(()=>get('.settings-sidebar'),'reopen settings');
+      const modelEntry=[...document.querySelectorAll('.settings-sidebar nav button')].find(button=>button.textContent.trim()==='模型');
+      check('settings provides a Hive-agent link with no local model form',modelEntry?.title.includes('Hive-agent')&&!get('.model-service-list,.service-editor'));
+      get('[aria-label="关闭设置"]').click();
       await new Promise(resolve=>setTimeout(resolve,900));
       return {checks,build};
     })()`);
@@ -298,10 +203,13 @@ else{
     await fs.writeFile(path.join(docs,'编辑显示验收.md'),['正文 <mark>主题高亮</mark>。','',fence+'csharp','log 1','','log 2',fence,'','代码后正文。'].join('\n'));
     const paragraph='这是用于整合验证的中文与 English mixed text，数字 12345、标点和很长的网址 https://example.org/research/2026/notes?language=English&version=12345 都保持原文。';
     await fs.writeFile(path.join(docs,'整合验收.md'),'# 整合验收\n\n> **最终入口：** '+paragraph.repeat(2)+'\n\n![[示例 图.png]]\n\n- [ ] 整合待办\n\n| 标题甲 | 标题乙 |\n| :--- | ---: |\n| 内容甲 | 内容乙 |\n\n这是本轮合成资料，不含用户文稿。\n');
-    const appRoot=packaged?path.join(bundle,'win-unpacked'):null,backend=appRoot?path.join(appRoot,'resources/app.asar/server/index.mjs'):path.join(project,'server/index.mjs');
-    server=fork(backend,['--production'],{execPath:appRoot?path.join(appRoot,'HIVE markdown editor.exe'):process.execPath,cwd:project,silent:true,windowsHide:true,env:{...process.env,...(appRoot?{ELECTRON_RUN_AS_NODE:'1'}:{}),HIVE_PORT:'0',HIVE_DOCUMENTS:docs,HIVE_STATE_DIR:path.join(temp,'state'),HIVE_API_KEY:''}});server.stdout.on('data',v=>serverLog+=v);server.stderr.on('data',v=>serverLog+=v);
-    const port=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Integrated backend timeout')),15000);server.once('error',reject);server.once('exit',code=>{clearTimeout(timer);reject(new Error('Integrated backend exited '+code+'\n'+serverLog));});server.on('message',m=>{if(m?.type==='hive-ready'){clearTimeout(timer);resolve(m.port);}});});
-    const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const child=spawn((await import('electron')).default,[fileURLToPath(import.meta.url),'--integrated-worker',...(packaged?['--package']:[]),String(port),temp],{cwd:project,windowsHide:true,env,stdio:['ignore','pipe','pipe']});let log='';child.stdout.on('data',v=>log+=v);child.stderr.on('data',v=>log+=v);
+    const resources=packaged?path.join(bundle,'win-unpacked','resources'):undefined;
+    server=launchBackend({root:project,resources,env:{HIVE_PORT:'0',HIVE_DOCUMENTS:docs,HIVE_STATE_DIR:path.join(temp,'state'),HIVE_API_KEY:''},onLine:line=>serverLog+=line+'\n',onError:line=>serverLog+=line});
+    const backend=await server.ready;
+    const {port}=backend;
+    const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
+    const hostFlags=env.HIVE_TEST_ELECTRON_NO_SANDBOX==='1'?['--no-sandbox']:[];
+    const child=spawn((await import('electron')).default,[...hostFlags,fileURLToPath(import.meta.url),'--integrated-worker',...(packaged?['--package']:[]),String(port),temp],{cwd:project,windowsHide:true,env,stdio:['ignore','pipe','pipe']});let log='';child.stdout.on('data',v=>log+=v);child.stderr.on('data',v=>log+=v);
     const code=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{child.kill();reject(new Error('Integrated UI timeout'));},45000);child.once('error',reject);child.once('exit',code=>{clearTimeout(timer);resolve(code);});});await fs.writeFile(path.join(output,prefix+'-app.log'),log);console.log(log);assert.equal(code,0);
-  }finally{await fs.writeFile(path.join(output,prefix+'-server.log'),serverLog);if(server&&server.exitCode===null)await new Promise(resolve=>{server.once('exit',resolve);server.kill();});const resolved=path.resolve(temp);assert.equal(path.dirname(resolved),path.resolve(output));assert.ok(path.basename(resolved).startsWith('.app-check-'));await fs.rm(resolved,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+  }finally{await fs.writeFile(path.join(output,prefix+'-server.log'),serverLog);await server?.stop();const resolved=path.resolve(temp);assert.equal(path.dirname(resolved),path.resolve(output));assert.ok(path.basename(resolved).startsWith('.app-check-'));await fs.rm(resolved,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
 }

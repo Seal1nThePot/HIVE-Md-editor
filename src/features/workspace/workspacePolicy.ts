@@ -4,6 +4,7 @@ import {detachWorkspacePanel,openWorkspacePanel,placeWorkspacePanel,placeWorkspa
 import {releaseAutoHidePanel} from './autoHide';
 
 export const PRIMARY_EDITOR='editor';
+export const OFFICE_EDITOR='editor:office';
 export const isEditorPanel=(id:string)=>id===PRIMARY_EDITOR||id.startsWith('editor:');
 
 export function positionLockMembers(layout:WorkspaceLayout,id:string):string[] {
@@ -50,7 +51,7 @@ export function isFreelyMovableTool(layout:WorkspaceLayout,id:string):boolean {
 }
 export function canMovePanel(layout:WorkspaceLayout,id:string):boolean {
   if(isFreelyMovableTool(layout,id))return true;
-  if(id===PRIMARY_EDITOR||isPanelPositionLocked(layout,id))return false;
+  if(id===PRIMARY_EDITOR||id===OFFICE_EDITOR||isPanelPositionLocked(layout,id))return false;
   if(layout.locked&&dockedPanels(layout.tree).includes(id))return false;
   return !isEditorPanel(id)||layout.open.filter(isEditorPanel).length>=2;
 }

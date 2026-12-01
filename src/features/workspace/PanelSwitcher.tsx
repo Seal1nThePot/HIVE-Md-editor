@@ -9,7 +9,7 @@ type Position = { x:number; y:number };
 
 /* 正文编辑区（文档编辑行）不再出现在面板管理器中：
    编辑器由自身的标签页/面板承载，这里只保留其余分类，使分类计数与列表一致。 */
-const hiddenPanelCategoryIds = new Set<string>(['documents']);
+const hiddenPanelCategoryIds = new Set<string>(['documents','ai']);
 const isHiddenCategory=(category?:string)=>category!==undefined&&hiddenPanelCategoryIds.has(category);
 const visibleCategories=panelCategories.filter(group=>!isHiddenCategory(group.id)&&group.label!=='正文编辑区');
 

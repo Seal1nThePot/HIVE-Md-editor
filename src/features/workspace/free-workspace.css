@@ -22,7 +22,8 @@
 .panel-drag-header[data-position-fixed] {cursor:default;}
 .panel-control-menu { position:fixed; z-index:12000; width:200px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px); overflow:auto; padding:7px; background:var(--hive-popup-bg); border:1px solid var(--hive-popup-border); border-radius:8px; box-shadow:var(--hive-popup-shadow); color:var(--hive-popup-text); }
 .panel-control-menu > small { display:block; padding:5px 9px 7px; font-size: calc(9px * var(--text-scale, 1)); color:var(--muted); }
-.panel-control-menu > button { display:flex; align-items:center; gap:9px; width:100%; padding:9px; font-size: calc(11px * var(--text-scale, 1)); border-radius:4px; justify-content:flex-start; text-align:left; color:var(--hive-popup-text); }
+:root { --hive-panel-menu-font-size: calc(11px * var(--text-scale, 1)); }
+.panel-control-menu > button { display:flex; align-items:center; gap:9px; width:100%; padding:9px; font-size: var(--hive-panel-menu-font-size); border-radius:4px; justify-content:flex-start; text-align:left; color:var(--hive-popup-text); }
 .panel-control-menu > button:hover,.panel-control-menu > button:focus-visible { outline:none; background:var(--hive-selection-bg); color:var(--hive-selection-text); }
 .panel-control-menu > p { font-size: calc(8px * var(--text-scale, 1)); padding:8px 9px 3px; margin:3px 0 0; border-top:1px solid var(--hive-popup-border); color:var(--muted); }
 .panel-control-menu hr { border:0; border-top:1px solid var(--hive-popup-border); margin:6px; }
@@ -51,9 +52,6 @@
 .free-workbench .document-tab > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .free-workbench .document-pane .document-tabs { padding-left:8px; }
 .free-workbench .document-pane .document-tabs > .save-button { white-space:nowrap; }
-.free-workbench .chat-header { height:58px; min-height:58px; }
-.free-workbench .conversation-view { min-height:0; overflow:auto; }
-.free-workbench .conversation-view .chat-bottom { flex:none; }
 .outline-workspace > .writing-outline { flex:1; min-height:0; }
 .scratch-workspace > .scratch-pad { flex:1; min-height:0; }
 .annotations-workspace > .annotation-panel { flex:1; min-height:0; overflow:auto; }
@@ -80,21 +78,7 @@
 .workspace-panel.panel-docked .panel-resize-se { border:0; }
 .workspace-panel .panel-resize-ne,.workspace-panel .panel-resize-nw,.workspace-panel .panel-resize-se,.workspace-panel .panel-resize-sw { width:8px; height:8px; }
 .toast,.error-toast { z-index:21000; }
-.compact-chat { container:compact-chat / inline-size; }
-.free-workbench .compact-chat .chat-header { height:44px; min-height:44px; }
-.compact-chat .chat-context { min-height:30px; height:30px; padding-top:5px; padding-bottom:5px; }
-.compact-chat .messages { padding:15px 16px 12px; }
-.compact-chat .message { --chat-bubble-indent:calc(24px * var(--ui-scale, 1)); --chat-bubble-padding:calc(9px * var(--ui-scale, 1)) calc(12px * var(--ui-scale, 1)); margin-bottom:18px; font-size: calc(12px * var(--text-scale, 1)); line-height:1.8; }
-@container compact-chat (max-width:180px) {
-  .compact-chat .messages { padding-inline:calc(4px * var(--ui-scale, 1)); scrollbar-width:thin; }
-  .compact-chat .message { --chat-bubble-indent:calc(4px * var(--ui-scale, 1)); --chat-bubble-padding:calc(6px * var(--ui-scale, 1)) calc(5px * var(--ui-scale, 1)); }
-}
-.compact-chat .chat-bottom { padding:8px 12px 12px; }
-.compact-chat .compact-composer { display:flex; flex-direction:column; gap:8px; min-height:96px; padding:10px 12px; border-radius:16px; background:var(--hive-input-bg); }
-.compact-chat .compact-composer textarea { height:36px; min-height:36px; max-height:128px; font-size: calc(13px * var(--text-scale, 1)); line-height:22px; padding:0; margin:0; }
 .compact-composer-actions { min-height:28px; height:28px; gap:8px; }
-.chat-model-select { min-width:0; max-width:calc(100% - 40px); width:auto; font-size: calc(10px * var(--text-scale, 1)); color:var(--hive-input-text); background:transparent; border:0; padding:3px 16px 3px 0; cursor:pointer; text-overflow:ellipsis; outline-offset:3px; }
-.chat-model-select option { color:var(--hive-input-text); background:var(--hive-input-bg); }
 .compact-composer-actions .send-button { margin-left:auto; height:28px; width:28px; flex:none; border-radius:50%; }
 .workspace-tab-frame { pointer-events:none; box-sizing:border-box; }
 .workspace-tabs { height:30px; display:flex; align-items:stretch; gap:3px; padding:3px 5px 0; overflow-x:auto; overflow-y:hidden; pointer-events:auto; box-sizing:border-box; border:1px solid var(--hive-panel-inner-border); border-bottom:0; border-radius:7px 7px 0 0; background:var(--hive-header-bg); scrollbar-width:thin; }

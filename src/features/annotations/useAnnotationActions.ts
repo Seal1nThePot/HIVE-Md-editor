@@ -3,7 +3,6 @@ import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { DiskFile } from '../../shared/fileTypes';
 import type { AnnotationContext } from '../editor/EditorContextMenu';
-import type { GenerationOptions } from '../chat/writingGeneration';
 import type { InlineAnnotationRequest } from './InlineAnnotationEditor';
 import type { TextAnnotation, AnnotationSource } from './annotations';
 import type { useTextAnnotations } from './useTextAnnotations';
@@ -23,14 +22,10 @@ type AnnotationActionsOptions = {
     setError: (message: string) => void;
     setInlineRequest: Dispatch<SetStateAction<InlineAnnotationRequest | null>>;
     setAnnotationFocus: (id: string) => void;
-    generate: (options?: GenerationOptions) => unknown;
-    openChat: (tab?: 'conversation' | 'annotations') => void;
-    annotationInstruction: string;
-    onCancelAnnotations?: (ids:string[]) => void;
 };
 
-/** 正文/草稿上的标注动作：标记、取消、定位、重锚，以及把标注连同指示发给 AI。 */
-export function useAnnotationActions({ annotations, view, scratchView, activeTextSource, disk, file, activeSession, workspace, chooseSidebar, setError, setInlineRequest, setAnnotationFocus, generate, openChat, annotationInstruction, onCancelAnnotations }: AnnotationActionsOptions) {
+/** 正文/草稿上的标注动作：标记、取消、定位和重锚。 */
+export function useAnnotationActions({ annotations, view, scratchView, activeTextSource, disk, file, activeSession, workspace, chooseSidebar, setError, setInlineRequest, setAnnotationFocus }: AnnotationActionsOptions) {
     const [pendingAnnotationContext, setPendingAnnotationContext] = useState<{ source: AnnotationSource; file: string; editor: EditorView; doc: EditorView['state']['doc']; context: AnnotationContext } | null>(null);
     function markText(source: AnnotationSource = activeTextSource.current, expectedFile = source === 'document' ? disk.current?.path : undefined) {
         try {
@@ -88,7 +83,6 @@ export function useAnnotationActions({ annotations, view, scratchView, activeTex
         const removed = annotations.items.filter(item => ids.includes(item.id));
         if (!removed.length) return;
         const removedIds = removed.map(item => item.id);
-        onCancelAnnotations?.(removedIds);
         annotations.removeMany(removedIds);
         setInlineRequest(current => current && [current.id, ...(current.ids ?? [])].some(id => removedIds.includes(id)) ? null : current);
         for (const source of ['document', 'scratch'] as const) {
@@ -133,15 +127,5 @@ export function useAnnotationActions({ annotations, view, scratchView, activeTex
             setError((error as Error).message);
         }
     }
-    function sendAnnotations(ids: string[]) {
-        try {
-            const submitted = annotations.submission(ids);
-            openChat("conversation");
-            void generate({ annotations: submitted, instruction: annotationInstruction });
-        }
-        catch (error) {
-            setError((error as Error).message);
-        }
-    }
-    return { markText, showLocalAnnotation, unmarkText, locateAnnotation, reanchorAnnotation, sendAnnotations, cancelAnnotations };
+    return { markText, showLocalAnnotation, unmarkText, locateAnnotation, reanchorAnnotation, cancelAnnotations };
 }

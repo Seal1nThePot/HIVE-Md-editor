@@ -8,7 +8,7 @@ function createPanelReadyHandler({isMainOrigin,panelWindows,geometry,readyPanelI
         else if(!panelWindows.has(id))reason='host-not-registered';
         else{
           child=panelWindows.get(id);reason=null;
-          if(id!=='global-toolbar'&&placement!==undefined){
+          if(placement!==undefined){
             if(!geometry.restore(child,placement))reason='bounds-invalid';
             else{const {width,height}=child.getBounds();sizeTargets.set(child,{width,height});}
           }

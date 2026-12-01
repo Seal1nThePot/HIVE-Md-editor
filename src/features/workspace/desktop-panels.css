@@ -5,7 +5,7 @@
 .desktop-panel-window .desktop-panel-surface > .workspace-panel { position:fixed!important; inset:0!important; width:100vw!important; height:100vh!important; min-width:0!important; min-height:0!important; display:flex!important; z-index:1!important; border-radius:0!important; box-shadow:none!important; }
 /* The child panel owns the native window's single frame, including grouped hosts. */
 .desktop-panel-window .desktop-panel-shell { border:0; }
-.desktop-panel-window:not(.desktop-toolbar-window) .desktop-panel-surface > .workspace-panel { border:1px solid var(--hive-surface-border)!important; }
+.desktop-panel-window .desktop-panel-surface > .workspace-panel { border:1px solid var(--hive-surface-border)!important; }
 .desktop-panel-window .desktop-panel-surface > .workspace-panel > .panel-drag-header { display:flex!important; cursor:default!important; }
 .desktop-panel-window .desktop-panel-surface[data-native-active="false"] > .workspace-panel { display:none!important; }
 .desktop-panel-window .desktop-panel-surface[data-native-active] > .workspace-panel > .panel-drag-header { padding-inline-start:var(--group-tabs-width); }
@@ -20,8 +20,6 @@
 .desktop-panel-window .panel-resize-ne,.desktop-panel-window .panel-resize-nw,.desktop-panel-window .panel-resize-se,.desktop-panel-window .panel-resize-sw {width:7px;height:7px;border:0;}
 html.hive-desktop,html.hive-desktop body { width:100%;height:100%;overflow:hidden; }
 .hive-desktop .app-shell { min-height:0; }
-html.hive-desktop:has(body.desktop-toolbar-window),body.desktop-toolbar-window { background:transparent!important; }
-.desktop-toolbar-window .desktop-panel-shell,.desktop-toolbar-window .desktop-panel-workbench { background:transparent!important;border:0!important;box-shadow:none!important;overflow:hidden; }
 .desktop-window-error { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); z-index:10000; padding:12px 18px; background:var(--hive-popup-bg); color:var(--hive-popup-text); border:1px solid var(--hive-danger); border-radius:6px; }
 .desktop-window-error button { margin-left:16px; }
 .desktop-closing { position:fixed; inset:0; z-index:100000; display:grid; place-items:center; background:var(--hive-overlay-color); color:var(--hive-overlay-text); }
