@@ -1,57 +1,145 @@
+using System.Xml;
 using System.Xml.Linq;
 using Hive.Documents.Preview;
 using static Hive.J;
 
 namespace Hive.Documents.Word;
 
+sealed record WordTextEdit(string Address, string Value, int? Start = null, int? End = null)
+{
+    public const int TextLimit = 32767;
+
+    public static void ValidateValue(string value)
+    {
+        Require(value.Length <= TextLimit, "单次 Word 文本编辑最多 32,767 字符。", 413);
+        Require(WordLocalEdit.SingleLine(value), "请输入单段文字。段内换行与制表符暂不可编辑。");
+        try { XmlConvert.VerifyXmlChars(value); }
+        catch (XmlException) { throw new ApiException("编辑内容包含 Word 无法保存的字符。"); }
+    }
+}
+
+sealed record WordMutation(OfficePartEdit Part, string Address, string ExpectedText)
+{
+    public void Validate(OpenXmlPackage package)
+    {
+        var actual = package.DocumentForEdit(Part.Path, "document");
+        Require(XNode.DeepEquals(actual, Part.Document), "无法验证 Word 工作副本的 XML 修改。", 422);
+        var target = WordLocalEdit.Targets(package, actual).RequireEditable(Address);
+        Require(target.Value == ExpectedText, "无法验证 Word 工作副本的文本修改。", 422);
+    }
+}
+
 static class WordLocalEdit
 {
     public static bool SingleLine(string value) => value.IndexOfAny(['\n', '\r', '\t']) < 0;
 
-    public static bool IsProtected(OpenXmlPackage package)
+    public static WordEditTargets Targets(OpenXmlPackage package, XDocument document)
     {
-        var settings = package.PartOfType(package.MainPart, "settings");
-        var root = settings == null ? null : package.RequiredXml(settings, "settings");
-        return root.Child("writeProtection") != null || root.Child("documentProtection") is { } protection &&
-            protection.Attr("enforcement") is not (null or "0" or "off" or "false");
-    }
-
-    public static XElement? PlainText(XElement? paragraph)
-    {
-        if (paragraph == null) return null;
-        var ns = paragraph.Name.Namespace;
-        var children = paragraph.Elements().Take(3).ToArray();
-        var run = children switch
-        {
-            [var item] => item,
-            [var properties, var item] when properties.Name == ns + "pPr" => item,
-            _ => null,
-        };
-        if (run?.Name != ns + "r") return null;
-        var contents = run.Elements().Take(3).ToArray();
-        var text = contents switch
-        {
-            [var item] => item,
-            [var properties, var item] when properties.Name == ns + "rPr" => item,
-            _ => null,
-        };
-        return text?.Name == ns + "t" && !text.HasElements ? text : null;
+        var root = document.Root!;
+        var body = root.Element(root.Name.Namespace + "body");
+        Require(body != null, "Word 文件缺少正文。", 422);
+        return new(package, body, offerEdits: true);
     }
 
     public static OfficePartEdit Apply(OpenXmlPackage package, OfficeEditRequest edit)
     {
         Require(edit.Paragraph is >= 0 && edit.Sheet == null && edit.Address == null, "Word 段落编辑目标无效。");
-        Require(!IsProtected(package), "这个 Word 文件启用了编辑保护。", 409);
-        Require(SingleLine(edit.Value),
-            "请输入单段文字，换行和制表符留待完整编辑支持。");
+        WordTextEdit.ValidateValue(edit.Value);
         var document = package.DocumentForEdit(package.MainPart, "document");
-        var root = document.Root!;
-        var body = root.Element(root.Name.Namespace + "body");
-        var paragraph = body?.Elements(root.Name.Namespace + "p").ElementAtOrDefault(edit.Paragraph.Value);
-        var text = PlainText(paragraph);
-        Require(text != null, "这个段落含有多段格式或其他对象，目前只能预览。", 409);
-        OfficePartEdit.ReplaceText(text, edit.Value);
-        text.SetAttributeValue(XNamespace.Xml + "space", "preserve");
+        var target = Targets(package, document).RequireEditable($"p/{edit.Paragraph.Value}");
+        Require(target.LegacyIndex != null, "这个段落目前只能预览。", 409);
+        SetText(target.Text[0], edit.Value);
         return new(package.MainPart, document);
+    }
+
+    public static WordMutation? Apply(OpenXmlPackage package, WordTextEdit edit)
+    {
+        var document = package.DocumentForEdit(package.MainPart, "document");
+        var target = Targets(package, document).RequireEditable(edit.Address);
+        var original = target.Value;
+        int start, end;
+        string replacement;
+        if (edit.Start is int from && edit.End is int to)
+        {
+            Require(from <= to && to <= original.Length && IsBoundary(original, from) && IsBoundary(original, to),
+                "Word 文本选区无效。");
+            (start, end, replacement) = (from, to, edit.Value);
+        }
+        else
+        {
+            (start, end, replacement) = ChangedRange(original, edit.Value);
+        }
+
+        Require(original.Length - (end - start) + replacement.Length <= Math.Max(WordTextEdit.TextLimit, original.Length),
+            "Word 段落文本超过当前编辑上限。", 413);
+        if (original.AsSpan(start, end - start).SequenceEqual(replacement)) return null;
+        var expected = string.Concat(original.AsSpan(0, start), replacement, original.AsSpan(end));
+
+        if (target.Text.Length == 0)
+        {
+            var ns = target.Paragraph.Name.Namespace;
+            var text = new XElement(ns + "t");
+            SetText(text, replacement);
+            var run = target.Paragraph.Element(ns + "r");
+            if (run == null) target.Paragraph.Add(new XElement(ns + "r", text));
+            else run.Add(text);
+        }
+        else
+        {
+            ReplaceRange(target.Text, start, end, replacement);
+        }
+        return new(new(package.MainPart, document), edit.Address, expected);
+    }
+
+    static (int Start, int End, string Replacement) ChangedRange(string original, string updated)
+    {
+        var start = 0;
+        var end = original.Length;
+        var newEnd = updated.Length;
+        while (start < end && start < newEnd && original[start] == updated[start]) start++;
+        if (!IsBoundary(original, start) || !IsBoundary(updated, start)) start--;
+        while (end > start && newEnd > start && original[end - 1] == updated[newEnd - 1])
+        {
+            end--;
+            newEnd--;
+        }
+        if (!IsBoundary(original, end) || !IsBoundary(updated, newEnd))
+        {
+            end++;
+            newEnd++;
+        }
+        return (start, end, updated[start..newEnd]);
+    }
+
+    static bool IsBoundary(string value, int offset) =>
+        offset == 0 || offset == value.Length || !char.IsLowSurrogate(value[offset]);
+
+    static void ReplaceRange(XElement[] fragments, int start, int end, string replacement)
+    {
+        var offset = 0;
+        var insert = true;
+        foreach (var fragment in fragments)
+        {
+            var value = fragment.Value;
+            var next = offset + value.Length;
+            var remove = next > start && offset < end && value.Length > 0;
+            // At a boundary, insertion uses the left fragment. Replacement uses the first fragment it touches.
+            var place = insert && (start == end ? next >= start : remove);
+            if (remove || place)
+            {
+                var from = Math.Clamp(start - offset, 0, value.Length);
+                var to = Math.Clamp(end - offset, 0, value.Length);
+                SetText(fragment, string.Concat(value.AsSpan(0, from), place ? replacement : "", value.AsSpan(to)));
+                insert &= !place;
+            }
+            offset = next;
+        }
+    }
+
+    static void SetText(XElement node, string value)
+    {
+        OfficePartEdit.ReplaceText(node, value);
+        if (value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])))
+            node.SetAttributeValue(XNamespace.Xml + "space", "preserve");
     }
 }
