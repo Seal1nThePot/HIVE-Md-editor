@@ -13,27 +13,31 @@ const icons = {
   retry: <><path d="M18.5 8a7 7 0 1 0 .3 7M19 4v5h-5"/><path d="M19 4v5h-5" stroke={accent}/></>,
   insertBefore: <><path d="M5 14h14M5 19h10"/><path d="M12 3v7M8.5 6.5h7" stroke={accent}/></>,
   insertAfter: <><path d="M5 5h14M5 10h10"/><path d="M12 14v7M8.5 17.5h7" stroke={accent}/></>,
+  find: <><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5 5" stroke={accent}/></>,
   minus: <path d="M5 12h14"/>,
   plus: <path d="M5 12h14M12 5v14"/>,
 } satisfies Record<string, ReactNode>;
 
 export const wordZoomLevels = [50, 65, 80, 100, 125, 150, 175, 200];
 
-function Command({ icon, label, shortLabel = label, shortcut, disabled, iconOnly, onClick }: {
+function Command({ icon, label, shortLabel = label, shortcut, disabled, iconOnly, expanded, controls, onClick }: {
   icon: keyof typeof icons; label: string; shortLabel?: string; shortcut?: string; disabled?: boolean; iconOnly?: boolean; onClick: () => void;
+  expanded?: boolean; controls?: string;
 }) {
   return <button type="button" aria-label={label} title={shortcut ? `${label} · ${shortcut}` : label}
-    aria-keyshortcuts={shortcut?.replace('Ctrl+', 'Control+')} disabled={disabled} onClick={onClick}>
+    aria-keyshortcuts={shortcut?.replace(/\s/g,'').replace('Ctrl+', 'Control+')} aria-expanded={expanded} aria-controls={controls}
+    disabled={disabled} onClick={onClick}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
       strokeLinejoin="round" focusable="false" aria-hidden="true">{icons[icon]}</svg>
     {!iconOnly && <span>{shortLabel}</span>}
   </button>;
 }
 
-export function WordToolbar({ editor, hasSelection, insertion, begin, insert, history, retry, zoom, setZoom }: {
+export function WordToolbar({ editor, hasSelection, insertion, begin, insert, history, retry, zoom, setZoom, find }: {
   editor: WordEditorModel; hasSelection: boolean; insertion?: {before:boolean; after:boolean}; begin: () => void;
   insert: (side:WordParagraphSide) => void; history: (direction:'undo'|'redo') => void; retry: () => void;
   zoom: number; setZoom: (zoom: number) => void;
+  find: { visible:boolean; id:string; shortcut:string; toggle:()=>void };
 }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const inputBlocked = editor.busy || editor.composing || editor.retryPending;
@@ -65,6 +69,8 @@ export function WordToolbar({ editor, hasSelection, insertion, begin, insert, hi
       </div>}
     </>}
     <div className="word-toolbar-group word-toolbar-view" role="group" aria-label="页面视图">
+      <Command icon="find" label="查找文档" shortLabel="查找" shortcut={find.shortcut} expanded={find.visible}
+        controls={find.visible ? find.id : undefined} disabled={editor.composing} onClick={find.toggle}/>
       <Command icon="minus" label="缩小页面" iconOnly disabled={zoomIndex <= 0} onClick={() => setZoom(wordZoomLevels[zoomIndex - 1])}/>
       <select aria-label="页面缩放" value={zoom} onChange={event => setZoom(Number(event.currentTarget.value))}>
         {wordZoomLevels.map(level => <option key={level} value={level}>{level}%</option>)}

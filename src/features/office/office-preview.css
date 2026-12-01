@@ -132,6 +132,46 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
 .word-toolbar :is(button, select):focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
 .word-toolbar button:disabled { opacity: .55; }
 
+.word-find-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3em;
+  padding: .35em .6em;
+  border-bottom: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-ribbon-title-bg, #282c33);
+  color: var(--hive-ribbon-title-text, #f3f4f6);
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.word-find-bar input {
+  width: min(15em, 100%);
+  min-width: 0;
+  padding: .36em .55em;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 4px;
+  background: var(--hive-popup-bg, #282c33);
+  color: var(--hive-popup-text, #f3f4f6);
+  font: inherit;
+}
+
+.word-find-bar button {
+  display: grid;
+  place-items: center;
+  width: 2em;
+  height: 2em;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.word-find-bar button:hover:not(:disabled) { background: var(--hive-selection-bg); color: var(--hive-selection-text); }
+.word-find-bar :is(button, input):focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -1px; }
+.word-find-bar button:disabled { opacity: .45; }
+.word-find-bar output { min-width: 5em; white-space: nowrap; }
+
 .word-preview-pages {
   display: flex;
   flex-direction: column;
@@ -179,6 +219,11 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
 
 .word-preview-paragraph img { max-width: 100%; height: auto; vertical-align: middle; object-fit: contain; }
 .word-preview-paragraph[data-word-selected] { box-shadow: inset 2px 0 var(--hive-accent); }
+.word-preview-paragraph[data-word-find-current] {
+  outline: 2px solid color-mix(in srgb, var(--hive-accent, #c2a970) 76%, #765620);
+  outline-offset: -1px;
+  background-color: color-mix(in srgb, var(--hive-accent, #c2a970) 27%, transparent);
+}
 .word-inline-editor { display: block; min-width: 0; white-space: inherit; overflow-wrap: inherit; outline: none; }
 .word-inline-editor[aria-readonly=true] { cursor: wait; }
 .word-preview-table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; }

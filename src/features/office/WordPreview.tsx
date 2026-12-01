@@ -1,12 +1,16 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { usePanelActivity } from '../../shared/panelActivity';
 import { usePanelDocument } from '../../shared/panelDocument';
+import { useShortcutPreferences } from '../settings/ShortcutPreferences';
+import { matchesShortcut, shortcutLabel } from '../settings/shortcuts';
 import type { PageLayout, WordBlock, WordDocument, WordParagraph, WordSection, WordStory, WordStoryRegion, WordStorySlot } from './previewTypes';
 import { WordInlineEditor, wordInputIsComposing, wordSelection } from './WordInlineEditor';
 import { WordToolbar } from './WordToolbar';
+import { WordFindBar } from './WordFindBar';
 import type { WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
 import type { WordParagraphSide } from './wordSession';
 import { wordPageStorySlot, wordStoryAt, wordStoryBand, wordStoryImages } from './wordPageStories';
+import { wordFindIndex, wordFindMatches, type WordFindTarget } from './wordFind';
 
 const fonts = '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 
@@ -39,8 +43,8 @@ function editableParagraphs(document: WordDocument) {
   return addresses;
 }
 
-function Paragraph({ paragraph, images, actions }: {
-  paragraph: WordParagraph; images: WordDocument['images']; actions?: WordParagraphActions;
+function Paragraph({ paragraph, images, actions, findCurrent }: {
+  paragraph: WordParagraph; images: WordDocument['images']; actions?: WordParagraphActions; findCurrent?: boolean;
 }) {
   const { align, before, after, left, right, firstLine, lineHeight, fixedLineHeight, fontSize } = paragraph;
   const Tag = (paragraph.heading ? 'h' + paragraph.heading : 'p') as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
@@ -65,6 +69,7 @@ function Paragraph({ paragraph, images, actions }: {
     marginLeft: left, marginRight: right, textIndent: firstLine, lineHeight: fixedLineHeight && lineHeight ? lineHeight + 'px' : lineHeight,
     fontSize }} data-edit-paragraph={editable ? address : undefined} data-office-editing={editing || undefined}
     data-word-selected={editable && editable.selected === address || undefined}
+    data-word-find-current={findCurrent || undefined}
     tabIndex={begin ? 0 : undefined} title={begin ? '双击或按 Enter 编辑段落' : actions && paragraph.readOnlyReason && readOnlyText[paragraph.readOnlyReason]}
     aria-keyshortcuts={begin ? 'Enter' : undefined}
     aria-label={begin && blank ? '空白段落' : undefined}
@@ -81,10 +86,10 @@ function Paragraph({ paragraph, images, actions }: {
   </Tag>;
 }
 
-function Block({ block, images, actions }: {
-  block: WordBlock; images: WordDocument['images']; actions?: WordParagraphActions;
+function Block({ block, images, actions, find }: {
+  block: WordBlock; images: WordDocument['images']; actions?: WordParagraphActions; find?: WordFindTarget;
 }) {
-  if (block.paragraph) return <Paragraph paragraph={block.paragraph} images={images} actions={actions}/>;
+  if (block.paragraph) return <Paragraph paragraph={block.paragraph} images={images} actions={actions} findCurrent={!!find}/>;
   const table = block.table;
   if (!table) return null;
   const sum = table.columns.reduce((total, width) => total + width, 0);
@@ -96,13 +101,15 @@ function Block({ block, images, actions }: {
       <col key={index} style={{ width: width / sum * 100 + '%' }}/>)}</colgroup>}
     <tbody>{table.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.cells.map((cell, index) =>
       <td key={index} colSpan={cell.span} style={{ backgroundColor: cell.fill }}>
-        {cell.paragraphs.map((paragraph, p) => <Paragraph key={p} paragraph={paragraph} images={images} actions={actions}/>)}
+        {cell.paragraphs.map((paragraph, p) => <Paragraph key={p} paragraph={paragraph} images={images} actions={actions}
+          findCurrent={find?.table?.row===rowIndex && find.table.cell===index && find.table.paragraph===p}/>)}
       </td>)}</tr>)}</tbody>
   </table>;
 }
 
 type Page = { section: number; blocks: number[]; first: boolean; oversized: boolean; parityKnown: boolean };
 type Pages = { items: Page[]; oversized: boolean };
+type FindCursor = {source:WordDocument; query:string; index:number; ownerEpoch:number};
 
 function paginate(document: WordDocument, measurements: HTMLElement): Pages {
   const items: Pages['items'] = [];
@@ -201,6 +208,7 @@ export function WordPreview({ document, editor }: {
   const scroll = useRef<HTMLDivElement>(null);
   const visible = usePanelActivity();
   const ownerDocument = usePanelDocument();
+  const { bindings } = useShortcutPreferences();
   const [measured, setMeasured] = useState<{ source: WordDocument; pages: Pages }>();
   const pages = measured?.source === document ? measured.pages : undefined;
   const storySlots = useMemo(() => pages?.items.map(({ section, ...page }, index) => {
@@ -218,6 +226,18 @@ export function WordPreview({ document, editor }: {
   const lastDraft = useRef<{address: string; ownerEpoch: number} | undefined>(undefined);
   const handledFocus = useRef<WordFocusUpdate | undefined>(undefined);
   const ownerEpoch = useRef(0);
+  const findId = useId();
+  const findInput = useRef<HTMLInputElement>(null);
+  const findComposing = useRef(false);
+  const findReturnFocus = useRef<{ element:HTMLElement; range?:Range } | null>(null);
+  const handledFind = useRef<FindCursor>(undefined);
+  const [findOpen,setFindOpen] = useState(false);
+  const [findQuery,setFindQuery] = useState('');
+  const [findCursor,setFindCursor] = useState<FindCursor>();
+  const findEntries = useMemo(() => findOpen ? wordFindIndex(document) : [],[document,findOpen]);
+  const found = useMemo(() => wordFindMatches(findEntries,findQuery),[findEntries,findQuery]);
+  const foundIndex = findCursor?.source===document && findCursor.query===findQuery ? findCursor.index : 0;
+  const findTarget = found.targets[foundIndex];
   const focusIntent = useRef<{sessionId: string; generation: number; ownerEpoch: number} | undefined>(undefined);
   const latestEditor = useRef(editor);
   latestEditor.current = editor;
@@ -289,6 +309,78 @@ export function WordPreview({ document, editor }: {
     const owner = element?.ownerDocument;
     const focused = owner?.activeElement;
     return visible && epoch === ownerEpoch.current && !!owner && (focused === owner.body || !!element?.contains(focused ?? null));
+  }
+
+  function openFind() {
+    if (!visible || editor.composing || findComposing.current) return;
+    if (findOpen) {
+      findInput.current?.focus({preventScroll:true});
+      findInput.current?.select();
+      return;
+    }
+    const owner = root.current;
+    const focused = owner?.ownerDocument.activeElement as HTMLElement | null;
+    if (focused && owner?.contains(focused)) {
+      const selection = owner.ownerDocument.getSelection();
+      const selected = focused.isContentEditable && selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+      findReturnFocus.current = {element:focused,range:selected && focused.contains(selected.commonAncestorContainer) ?
+        selected.cloneRange() : undefined};
+    }
+    setFindOpen(true);
+  }
+
+  function closeFind() {
+    if (findComposing.current || editor.composing) return;
+    setFindOpen(false);
+    setFindQuery('');
+    setFindCursor(undefined);
+    const owner = root.current;
+    const prior = findReturnFocus.current;
+    findReturnFocus.current = null;
+    if (visible && owner?.contains(owner.ownerDocument.activeElement)) {
+      if (prior && owner.contains(prior.element)) {
+        prior.element.focus({preventScroll:true});
+        if (prior.range && prior.element.contains(prior.range.commonAncestorContainer)) {
+          const selection = owner.ownerDocument.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(prior.range);
+        }
+      } else owner.querySelector<HTMLElement>('.word-toolbar [aria-expanded]')?.focus({preventScroll:true});
+    }
+  }
+
+  function chooseFind(query: string, index: number) {
+    setFindCursor({source:document,query,index,ownerEpoch:ownerEpoch.current});
+  }
+
+  function changeFindQuery(query: string) {
+    if (query===findQuery) return;
+    setFindQuery(query);
+    chooseFind(query,0);
+  }
+
+  function moveFind(direction: -1 | 1) {
+    const count = found.targets.length;
+    if (!count || editor.composing || findComposing.current) return;
+    chooseFind(findQuery,(foundIndex+direction+count)%count);
+  }
+
+  function documentShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || !visible || wordInputIsComposing(event, editor.composing || findComposing.current)) return;
+    if (matchesShortcut(bindings,'find',event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) openFind();
+      return;
+    }
+    const previous = findOpen && matchesShortcut(bindings,'findPrevious',event.nativeEvent);
+    if (previous || findOpen && matchesShortcut(bindings,'findNext',event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+      moveFind(previous ? -1 : 1);
+      return;
+    }
+    if (!(event.target as HTMLElement).closest('.word-find-bar')) historyShortcut(event);
   }
 
   function refocusParagraph(address: string, epoch: number) {
@@ -364,6 +456,33 @@ export function WordPreview({ document, editor }: {
   }, [document]);
 
   useLayoutEffect(() => {
+    if (findOpen && visible) findInput.current?.focus({preventScroll:true});
+  }, [findOpen]);
+
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!viewport || !findCursor || !findTarget || !pages || !findOpen || handledFind.current===findCursor ||
+      findCursor.source!==document || findCursor.query!==findQuery || !canRestoreFocus(findCursor.ownerEpoch)) return;
+    const page = viewport.querySelector('[data-word-find-page]');
+    if (!page) return;
+    const reveal = () => {
+      if (!canRestoreFocus(findCursor.ownerEpoch)) return false;
+      const paragraph = page.querySelector('[data-word-find-current]');
+      if (!paragraph) return false;
+      paragraph.scrollIntoView({block:'center',inline:'nearest'});
+      handledFind.current = findCursor;
+      return true;
+    };
+    if (reveal()) return;
+    page.scrollIntoView({block:'start',inline:'nearest'});
+    const Observer = ownerDocument.defaultView?.MutationObserver;
+    if (!Observer) return;
+    const observer = new Observer(() => { if (reveal()) observer.disconnect(); });
+    observer.observe(page,{subtree:true,childList:true,attributes:true,attributeFilter:['data-word-find-current']});
+    return () => observer.disconnect();
+  }, [document, findCursor, findOpen, findQuery, findTarget, ownerDocument, pages, visible]);
+
+  useLayoutEffect(() => {
     const update = editor.focusUpdate;
     if (!update || handledFocus.current === update || update.sessionId !== editor.sessionId || update.generation !== editor.generation) return;
     if (update.address && !pages) return;
@@ -403,10 +522,13 @@ export function WordPreview({ document, editor }: {
   const paragraph = currentParagraph();
   const actions = editor.editable ? { editor, selected: paragraph?.editAddress, select, begin } : undefined;
   const insertion = paragraph ? paragraph.paragraphInsertion : hasInsertion ? {before:false, after:false} : undefined;
-  return <div ref={root} className="word-document" onKeyDown={historyShortcut}>
+  return <div ref={root} className="word-document" onKeyDown={documentShortcut}>
     <WordToolbar editor={editor} hasSelection={!!paragraph} insertion={insertion} begin={beginSelected}
       insert={insertSelected} history={direction => void withFocus(direction === 'undo' ? editor.undo : editor.redo)}
-      retry={() => void withFocus(editor.retry)} zoom={zoom} setZoom={setZoom}/>
+      retry={() => void withFocus(editor.retry)} zoom={zoom} setZoom={setZoom}
+      find={{visible:findOpen,id:findId,shortcut:shortcutLabel(bindings,'find'),toggle:findOpen ? closeFind : openFind}}/>
+    {findOpen && <WordFindBar id={findId} input={findInput} query={findQuery} count={found.targets.length} active={foundIndex} limited={found.limited}
+      composing={findComposing} onQuery={changeFindQuery} move={moveFind} close={closeFind}/>}
     {editor.error && <p className="office-error" role="alert">{editor.error}</p>}
     {document.warnings.length > 0 && <ul className="office-preview-notice" aria-label="Office 预览提示">
       {document.warnings.map(warning => <li key={warning}>{warning}</li>)}
@@ -424,11 +546,13 @@ export function WordPreview({ document, editor }: {
           const slot = storySlots?.[index];
           const bands = pageStories(source, slot, document.stories);
           const showStories = visible && slot && (!storyPagesInView || storyPagesInView.has(index));
+          const foundBlock = findTarget?.section===section ? findTarget.block : undefined;
           return <article key={index} className="word-preview-page" style={paperStyle(source.layout)} aria-label={'第 ' + (index + 1) + ' 页'}
+            data-word-find-page={foundBlock!==undefined && blocks.includes(foundBlock) || undefined}
             data-word-story-page={bands.length ? index : undefined}>
             {showStories && bands.filter(band => band.region === 'header').map(band => <StoryBand key={band.region} {...band} slot={slot}/>)}
             {blocks.map(block => source.blocks[block] && <div className="word-preview-block" key={block}>
-              <Block block={source.blocks[block]} images={document.images} actions={actions}/>
+              <Block block={source.blocks[block]} images={document.images} actions={actions} find={block===foundBlock ? findTarget : undefined}/>
             </div>)}
             {showStories && bands.filter(band => band.region === 'footer').map(band => <StoryBand key={band.region} {...band} slot={slot}/>)}
           </article>;
