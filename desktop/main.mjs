@@ -206,6 +206,8 @@ ipcMain.handle('hive:agent-open', (event, page) => {
 ipcMain.handle('hive:choose-local-file', office.pick);
 ipcMain.handle('hive:read-local-text', office.readText);
 ipcMain.handle('hive:release-local-text', office.releaseText);
+ipcMain.handle('hive:save-local-text', office.saveText);
+ipcMain.handle('hive:save-local-text-copy', office.saveTextCopy);
 ipcMain.handle('hive:office-open', office.open);
 ipcMain.handle('hive:open-app-data-directory', async event => {
   if (!isMainFrame(event)) throw new Error('无权执行此操作');

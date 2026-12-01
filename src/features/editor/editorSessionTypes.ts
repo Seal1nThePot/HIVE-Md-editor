@@ -4,12 +4,13 @@ import type { DiskFile } from '../../shared/fileTypes';
 import type { Proposal, UndoEdit } from '../../shared/core';
 import type { EditorDisplayMode } from './splitView';
 import type { TrashDocument } from '../files/TrashDocumentPreview';
+import type { PlainTextDocument } from '../files/plainTextDocument';
 export const trashPreviewTabPrefix='editor:trash-';
 export type EditorSession = {
     id: string;
     disk: DiskFile | null;
     imagePath?: string;
-    plainTextPath?: string;
+    plainText?: PlainTextDocument;
     trashPreview?: TrashDocument;
     external?: {disk: DiskFile; editable: boolean};
     state: EditorState | null;

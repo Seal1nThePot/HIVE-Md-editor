@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MAX_LOCAL_TEXT_BYTES } from './localText.mjs';
@@ -21,7 +21,7 @@ async function fixture(name, bytes) {
 function setup() {
   const event = { trusted: true, senderFrame: {} };
   const owner = { isDestroyed: () => false };
-  const dialog = { showOpenDialog: vi.fn() };
+  const dialog = { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() };
   const request = vi.fn();
   const handlers = officeDialogs({ dialog, allowed: event => event.trusted, parent: () => owner, service: () => ({ request }) });
   const choose = target => {
@@ -45,7 +45,7 @@ describe('local TXT preview', () => {
         { name: '纯文本', extensions: ['txt'] },
       ]),
     }));
-    await expect(handlers.readText(event, target)).resolves.toEqual({ name: '合成.TXT', text, encoding: 'utf-8' });
+    await expect(handlers.readText(event, target)).resolves.toEqual({ name: '合成.TXT', text, encoding: 'utf-8', baseline: expect.stringMatching(/^[0-9a-f]{64}$/) });
   });
 
   it.each(['utf-16le', 'utf-16be'])('detects %s from its BOM and strips only that BOM', async encoding => {
@@ -56,7 +56,7 @@ describe('local TXT preview', () => {
     const { event, handlers, choose } = setup();
 
     await choose(target);
-    await expect(handlers.readText(event, target, 'auto')).resolves.toEqual({ name, text, encoding });
+    await expect(handlers.readText(event, target, 'auto')).resolves.toMatchObject({ name, text, encoding });
   });
 
   it('keeps a rejected automatic read retryable by strict GB18030 after another pick', async () => {
@@ -67,8 +67,8 @@ describe('local TXT preview', () => {
     await choose(legacy);
     await expect(handlers.readText(event, legacy)).rejects.toThrow('无法按 UTF-8 解码');
     await choose(empty);
-    await expect(handlers.readText(event, empty, 'utf-8')).resolves.toEqual({ name: 'empty.txt', text: '', encoding: 'utf-8' });
-    await expect(handlers.readText(event, legacy, 'gb18030')).resolves.toEqual({ name: 'legacy.txt', text: '\uFEFF中😀', encoding: 'gb18030' });
+    await expect(handlers.readText(event, empty, 'utf-8')).resolves.toMatchObject({ name: 'empty.txt', text: '', encoding: 'utf-8' });
+    await expect(handlers.readText(event, legacy, 'gb18030')).resolves.toMatchObject({ name: 'legacy.txt', text: '\uFEFF中😀', encoding: 'gb18030' });
   });
 
   it.each([
@@ -163,5 +163,63 @@ describe('local TXT preview', () => {
     await expect(handlers.open(event, workbook)).rejects.toThrow('选择这个 Office 文档');
     await handlers.open(event, 'repo.xlsx', 'workspace');
     expect(request).toHaveBeenCalledWith('office.open-repository', { workspaceId: 'workspace', path: 'repo.xlsx' });
+  });
+});
+
+describe('local TXT editing', () => {
+  it.each([
+    ['edit-utf8.txt', 'auto', 'efbbbf', 'efbbbf41e4b8ad0d0a42f09f98800a'],
+    ['edit-utf16-le.txt', 'auto', 'fffe', 'fffe41002d4e0d000a0042003dd800de0a00'],
+    ['edit-utf16-be.txt', 'auto', 'feff', 'feff00414e2d000d000a0042d83dde00000a'],
+    ['edit-gb.txt', 'gb18030', 'd6d0', '41d6d00d0a429439fc360a'],
+  ])('saves %s with its original encoding and BOM', async (name, mode, initial, expected) => {
+    const target = await fixture(name, Buffer.from(initial, 'hex'));
+    const { event, handlers, choose } = setup();
+    await choose(target);
+    const original = await handlers.readText(event, target, mode);
+    const text = 'A中\r\nB😀\n';
+    const result = await handlers.saveText(event, target, { ...original, text });
+    expect((await readFile(target)).toString('hex')).toBe(expected);
+    await expect(handlers.readText(event, target, mode)).resolves.toMatchObject({ text, baseline: result.baseline });
+    await expect(handlers.saveText(event, target, { ...original, text: 'stale' })).rejects.toThrow('TXT 文件已变化');
+    await expect(handlers.saveText(event, target, { ...original, ...result, text: 'another save' })).resolves.toHaveProperty('baseline');
+  });
+
+  it('rejects writes from unchosen paths/frames and concurrent saves', async () => {
+    const target = await fixture('editing-auth.txt', 'before');
+    const other = await fixture('editing-unpicked.txt', 'other');
+    const { event, handlers, choose } = setup();
+    await choose(target);
+    const update = { ...await handlers.readText(event, target), text: 'after' };
+    await expect(handlers.saveText(event, other, update)).rejects.toThrow('选择这个 TXT');
+    await expect(handlers.saveText({ ...event, senderFrame: {} }, target, update)).rejects.toThrow('选择这个 TXT');
+    const first = handlers.saveText(event, target, update);
+    await expect(handlers.saveText(event, target, { ...update, text: 'overlap' })).rejects.toThrow('正在保存');
+    await first;
+    expect(await readFile(target, 'utf8')).toBe('after');
+    expect(await readFile(other, 'utf8')).toBe('other');
+  });
+
+  it('keeps newer disk contents, saves a new copy exclusively, and reloads a replaced file', async () => {
+    const target = await fixture('editing-conflict.txt', 'original');
+    const replacement = await fixture('editing-replacement.txt', 'replacement');
+    const copy = path.join(directory, 'editing-copy.txt');
+    const { event, dialog, handlers, choose } = setup();
+    await choose(target);
+    const update = { ...await handlers.readText(event, target), text: 'draft' };
+    await writeFile(target, 'external');
+    await expect(handlers.saveText(event, target, update)).rejects.toThrow('TXT 文件已变化');
+    expect(await readFile(target, 'utf8')).toBe('external');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true });
+    await expect(handlers.saveTextCopy(event, target, update)).resolves.toBeNull();
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: copy });
+    await expect(handlers.saveTextCopy(event, target, update)).resolves.toEqual({ name: path.basename(copy) });
+    expect(await readFile(copy, 'utf8')).toBe('draft');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target });
+    await expect(handlers.saveTextCopy(event, target, update)).rejects.toThrow('所选副本已存在');
+    expect(await readFile(target, 'utf8')).toBe('external');
+    await rename(replacement, target);
+    await expect(handlers.saveText(event, target, update)).rejects.toThrow('TXT 文件已变化');
+    await expect(handlers.readText(event, target, 'auto', true)).resolves.toMatchObject({ text: 'replacement' });
   });
 });

@@ -16,7 +16,7 @@ import type {AboutInfo} from '../../shared/buildInfo';
 import type {DockIconOverrides} from '../../../shared/iconPack.mjs';
 import type {DiskFile} from '../../shared/fileTypes';
 import type {DocumentWrite,DocumentWriteResult} from '../files/writeDocument';
-import type {LocalPlainText,PlainTextEncoding} from '../files/PlainTextView';
+import type {LocalPlainText,LocalPlainTextWrite,PlainTextEncoding} from '../files/plainTextDocument';
 import type {UpdateProgress} from '../settings/updateProgress';
 
 declare global {
@@ -29,7 +29,9 @@ declare global {
     openLocalMarkdown?:(target:string,root:string)=>Promise<{relative:string}|{external:DiskFile}>;
     saveLocalMarkdown?:(document:DocumentWrite)=>Promise<DocumentWriteResult>;
     chooseLocalFile?:()=>Promise<string|null>;
-    readLocalText?:(path:string,encoding?:PlainTextEncoding)=>Promise<LocalPlainText>;
+    readLocalText?:(path:string,encoding?:PlainTextEncoding,refresh?:boolean)=>Promise<LocalPlainText>;
+    saveLocalText?:(path:string,update:LocalPlainTextWrite)=>Promise<{baseline:string}>;
+    saveLocalTextCopy?:(path:string,update:LocalPlainTextWrite)=>Promise<{name:string}|null>;
     releaseLocalText?:(path:string)=>Promise<void>;
     openHiveAgent?:(page:'chat'|'models')=>Promise<{opened:boolean}>;
     openOffice?:(path?:string,workspaceId?:string)=>Promise<OfficeSession|null>;

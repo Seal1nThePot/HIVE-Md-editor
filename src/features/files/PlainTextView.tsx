@@ -1,13 +1,5 @@
-import { useEffect, useState } from 'react';
-import { localDocumentError } from './writeDocument';
+import type { PlainTextDocument, PlainTextReadMode, LocalPlainText } from './plainTextDocument';
 import './plain-text-view.css';
-
-export type PlainTextEncoding = 'utf-8' | 'gb18030';
-export type LocalPlainText = {
-  name: string;
-  text: string;
-  encoding: PlainTextEncoding | 'utf-16le' | 'utf-16be';
-};
 
 const encodingNames: Record<LocalPlainText['encoding'], string> = {
   'utf-8': 'UTF-8',
@@ -16,50 +8,41 @@ const encodingNames: Record<LocalPlainText['encoding'], string> = {
   gb18030: 'GB18030',
 };
 
-type ReadRequest = { encoding: 'auto' | PlainTextEncoding };
-type ReadResult = { path: string; request: ReadRequest } & (
-  { content: LocalPlainText; error?: never } | { error: string; content?: never }
-);
+type PlainTextViewProps = {
+  model: PlainTextDocument;
+  onRead: (encoding: PlainTextReadMode) => void;
+  onSave: (copy?: boolean) => void;
+  onEdit: (value: string) => void;
+  onFocus: () => void;
+};
 
-export default function PlainTextView({ path }: { path: string }) {
-  const [request, setRequest] = useState<ReadRequest>({ encoding: 'auto' });
-  const [result, setResult] = useState<ReadResult>();
-  const current = result?.path === path && result.request === request ? result : undefined;
+export default function PlainTextView({ model, onRead, onSave, onEdit, onFocus }: PlainTextViewProps) {
+  const { path, content, busy, error, notice, request, dirty } = model;
+  const status = busy === 'read' ? '正在读取…' : busy ? '正在保存…' : notice || (dirty ? '有未保存的修改' : '');
 
-  useEffect(() => {
-    let active = true;
-    async function read() {
-      try {
-        const desktop = window.hiveDesktop;
-        if (!desktop?.readLocalText) throw new Error('当前桌面版本无法读取 TXT。');
-        const content = await desktop.readLocalText(path, request.encoding === 'auto' ? undefined : request.encoding);
-        if (active) setResult({ path, request, content });
-      } catch (error) {
-        if (active) setResult({ path, request, error: localDocumentError(error) || '无法读取 TXT 文件。' });
-      }
-    }
-    void read();
-    return () => { active = false; };
-  }, [path, request]);
-
-  return <section className="plain-text-view" aria-label="TXT 只读预览">
+  return <section className="plain-text-view" aria-label="TXT 文档" onFocus={onFocus}>
     <div className="plain-text-heading">
-      <strong title={path}>{current?.content?.name || path.split(/[\\/]/).at(-1)}</strong>
-      <span>只读</span>
+      <strong title={path}>{content?.name || path.split(/[\\/]/).at(-1)}</strong>
       <label>
         编码
-        <select value={request.encoding} onChange={event => setRequest({ encoding: event.target.value as ReadRequest['encoding'] })}>
+        <select value={request} disabled={!!busy} onChange={event => onRead(event.target.value as PlainTextReadMode)}>
           <option value="auto">自动检测</option>
           <option value="utf-8">UTF-8</option>
           <option value="gb18030">GB18030</option>
         </select>
       </label>
-      {current?.content && <output aria-label="当前编码">{encodingNames[current.content.encoding]}</output>}
+      {content && <>
+        <output aria-label="当前编码">{encodingNames[content.encoding]}</output>
+        <button type="button" onClick={() => onSave()} disabled={!dirty || !!busy}>保存</button>
+        <button type="button" onClick={() => onSave(true)} disabled={!!busy}>另存副本</button>
+      </>}
     </div>
-    {current?.content ? <textarea className="plain-text-content" aria-label="TXT 正文" value={current.content.text}
-      readOnly wrap="off" spellCheck={false} /> : current?.error ? <div className="plain-text-state">
-      <p role="alert">{current.error}</p>
-      <button type="button" onClick={() => setRequest({ encoding: request.encoding })}>重试</button>
-    </div> : <p className="plain-text-state" role="status">正在读取 TXT…</p>}
+    {status && <p className="plain-text-status" role="status">{status}</p>}
+    {error && <div className="plain-text-state">
+      <p role="alert">{error}</p>
+      <button type="button" onClick={() => onRead(request)} disabled={!!busy}>重新读取</button>
+    </div>}
+    {content && <textarea key={model.revision} className="plain-text-content" aria-label="TXT 正文" value={model.draft}
+      onChange={event => onEdit(event.target.value)} readOnly={busy === 'read'} wrap="off" spellCheck={false} />}
   </section>;
 }

@@ -41,7 +41,7 @@ type ViewSnapshotsOptions = {
 /** 视图快照的采集与应用：把「当前打开哪些标签、各自滚动到哪」存成可复用的视图预设。 */
 export function useViewSnapshots({ workspace, sessions, activeSession, bindings, activateEditor, api, appearance, statusPreferences, appAlive, viewApplying, switching, fileBusy, filter, setFilter, collapsed, setCollapsed, redraw }: ViewSnapshotsOptions) {
     function captureView(): ViewSnapshot {
-        const transientTabs=new Set([...sessions.current.values()].filter(session=>session.external||session.plainTextPath||session.id===OFFICE_EDITOR).map(session=>session.id));
+        const transientTabs=new Set([...sessions.current.values()].filter(session=>session.external||session.plainText||session.id===OFFICE_EDITOR).map(session=>session.id));
         const layout = omitTransientDocumentTabs(workspace.capture(),transientTabs);
         const activeEditor=sessions.current.get(activeSession.current)?.trashPreview||transientTabs.has(activeSession.current)?
             [...layout.open,...layout.minimized].find(id=>sessions.current.has(id))??'editor':activeSession.current;

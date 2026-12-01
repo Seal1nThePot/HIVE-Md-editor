@@ -129,7 +129,7 @@ export function useFileActions(options: FileActionsOptions) {
     }
     function showFile(data: DiskFile, targetId = activeSession.current) {
         let session=sessions.current.get(targetId);if(!session)return;
-        if(session.trashPreview||session.external||session.plainTextPath){
+        if(session.trashPreview||session.external||session.plainText){
             const parent=targetId;
             targetId='editor:'+uid();
             session={id:targetId,disk:null,state:null,view:null,dirty:false};
@@ -194,7 +194,7 @@ export function useFileActions(options: FileActionsOptions) {
     }
     function openSaveAs(path?: string) {
         const current = sessions.current.get(activeSession.current);
-        if(current?.trashPreview||current?.external||current?.plainTextPath)return;
+        if(current?.trashPreview||current?.external||current?.plainText)return;
         const name = path ?? (current?.imagePath || current?.disk?.path || '未命名.md');
         if (name)
             setDialog({ kind: 'saveAs', title: '另存为 Markdown', value: name.replace(/\.md$/i, '-副本.md') });
@@ -265,7 +265,7 @@ export function useFileActions(options: FileActionsOptions) {
         };
         if(focusExisting())return;
         const active=sessions.current.get(activeSession.current);
-        newTab ||= active?.id===OFFICE_EDITOR||!!(active?.trashPreview||active?.external||active?.plainTextPath);
+        newTab ||= active?.id===OFFICE_EDITOR||!!(active?.trashPreview||active?.external||active?.plainText);
         if(isImagePath(path)){
             const existing=[...sessions.current.values()].find(session=>session.imagePath===path);
             if(existing&&!newTab){workspace.open(existing.id);return;}

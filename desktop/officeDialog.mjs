@@ -48,6 +48,14 @@ export function officeDialogs({ dialog, allowed, parent, service }) {
     }),
     readText: text.read,
     releaseText: text.release,
+    saveText: (event, target, update) => text.write(event, target, update),
+    saveTextCopy: (event, target, update) => select(event, async owner => {
+      const picked = await dialog.showSaveDialog(owner, {
+        title: '另存 TXT 副本', defaultPath: path.join(path.dirname(target), `${path.basename(target, path.extname(target))}-副本.txt`),
+        filters: [{ name: '纯文本', extensions: ['txt'] }],
+      });
+      return picked.canceled || !picked.filePath ? null : text.write(event, target, update, picked.filePath);
+    }),
     open: (event, requestedPath, workspaceId) => select(event, async owner => {
       const approved = selectedOffice;
       selectedOffice = undefined;

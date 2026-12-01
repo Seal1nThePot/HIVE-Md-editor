@@ -1,5 +1,6 @@
 import ImageFileView from '../features/files/ImageFileView';
 import PlainTextView from '../features/files/PlainTextView';
+import { PlainTextDocument, type PlainTextReadMode } from '../features/files/plainTextDocument';
 import { retireDeletedImage } from '../features/files/imageSession';
 import { resolveLinkTarget } from '../features/editor/linkNavigation';
 import { useApplyTheme } from '../features/theme/applyTheme';
@@ -196,7 +197,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   ));
   const sessions = useRef(initialSessions);
   useEffect(() => () => {
-    for (const session of sessions.current.values()) if (session.plainTextPath) releaseLocalText(session.plainTextPath);
+    for (const session of sessions.current.values()) if (session.plainText) releaseLocalText(session.plainText.path);
   }, []);
   const [recentOpen,setRecentOpen]=useState(false),[newNoteBusy,setNewNoteBusy]=useState(false),[renameRequest,setRenameRequest]=useState<{path:string;key:string}>();
   const creatingNote=useRef(false);
@@ -206,7 +207,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
       const placement=workspace.capturePlacement();
       const layout=omitWorkspacePanels(placement.layout,id=>{
         const session=sessions.current.get(id);
-        return id!=='repositories'&&id!==OFFICE_EDITOR&&!id.startsWith(trashPreviewTabPrefix)&&!session?.external&&!session?.plainTextPath;
+        return id!=='repositories'&&id!==OFFICE_EDITOR&&!id.startsWith(trashPreviewTabPrefix)&&!session?.external&&!session?.plainText;
       });
       const openEditors=layout.open.filter(isEditorPanel);
       const primaryTab=findPanelGroup(layout.tree,PRIMARY_EDITOR)?.active??PRIMARY_EDITOR;
@@ -221,7 +222,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   const officeSelected = office.active && activeEditorId === OFFICE_EDITOR;
   const officeActive = officeSelected && activeTextSource.current !== 'scratch';
   const currentSession = active.session;
-  const plainTextSelected = !!currentSession?.plainTextPath;
+  const plainTextSelected = !!currentSession?.plainText;
   const plainTextActive = plainTextSelected && activeTextSource.current !== 'scratch';
   const file = currentSession?.imagePath || currentSession?.disk?.path || "";
   const dirty = currentSession?.dirty ?? false;
@@ -237,7 +238,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   function panelLabel(id:string) {
     if(id===OFFICE_EDITOR)return office.session?.name || 'Office 文档';
     const session=sessions.current.get(id);
-    if(session?.plainTextPath)return pathLeaf(session.plainTextPath);
+    if(session?.plainText)return pathLeaf(session.plainText.path);
     if(session?.trashPreview)return '回收站 · '+(session.trashPreview.path.split('/').at(-1)||session.trashPreview.path);
     if(session)return session.landing?'新标签页':(session.imagePath||session.disk?.path||session.external?.disk.path)?.split('/').at(-1)||'未命名稿';
     return ({files:'文档','quick-open':'快速打开文档',repositories:'仓库管理',conversation:'对话',outline:'大纲',toc:'标题目录',scratch:'草稿',annotations:'标注',basis:'依据',search:'查找替换',trash:'回收站',properties:'笔记属性'} as Record<string,string>)[id]||id;
@@ -328,13 +329,18 @@ function WritingApp({initialPlacement,capturePlacement}:{
     fileBusy,filter,setFilter,collapsed,setCollapsed,redraw,
   });
   const chrome:PanelChrome={workspace,sessions,editorIds,panelLabel,
-    closeEditor:id=>{if(id===OFFICE_EDITOR)void closeOfficeTab();else if(sessions.current.get(id)?.plainTextPath)closePlainTextTab(id);else closeEditor(id);},
+    closeEditor:id=>{if(id===OFFICE_EDITOR)void closeOfficeTab();else if(sessions.current.get(id)?.plainText)closePlainTextTab(id);else closeEditor(id);},
     minimizeEditor,activateEditor,redraw,activeTextSource,ribbonCommand};
   const applyView: typeof applyWorkspaceView = async view => {
     if(openingOffice.current)throw new Error('请等待 Office 文档打开后再应用视图。');
+    const textTabs = [...sessions.current.values()].filter(session => session.plainText);
+    if (textTabs.some(session => session.dirty || session.plainText?.busy))
+      throw new Error('请先保存 TXT 修改或等待读写完成，再应用视图。');
     if (office.active && !await closeOfficeTab()) throw new Error('请先处理 Office 文档的保存状态，再应用视图。');
+    if ([...sessions.current.values()].some(session => session.plainText && (session.dirty || session.plainText.busy)))
+      throw new Error('请先保存 TXT 修改或等待读写完成，再应用视图。');
     await applyWorkspaceView(view);
-    for(const [id,session] of sessions.current)if(session.plainTextPath)discardPlainTextTab(id,session.plainTextPath);
+    for(const [id,session] of sessions.current)if(session.plainText)discardPlainTextTab(id,session.plainText.path);
   };
   const inform = (text: string) => {
     setNotice(text);
@@ -383,11 +389,15 @@ function WritingApp({initialPlacement,capturePlacement}:{
     const path=sessions.current.get(id)?.disk?.path;
     return !!path&&[...sessions.current.values()].some(session=>session.disk?.path===path&&proposalFor(session.id));
   }, [proposalFor]);
-  const {savingPaths,fileConflicts,saveSession,applyDiskFile}=useDocumentPersistence({
+  const {savingPaths,fileConflicts,saveSession:saveMarkdownSession,applyDiskFile}=useDocumentPersistence({
     api, appAlive, workspace: fileWorkspace.info, sessions, switching, structuring,
     fileBusy, tick, autoSave: fileWorkspace.info.autoSave, pendingProposal,
     setFileBusy, setEntries, reportTree, setError, inform, redraw, onStoredChange: handleStoredChange,applyFormatting:applyNoteTransaction,
   });
+  function saveSession(id: string, quiet?: boolean) {
+    const text = sessions.current.get(id)?.plainText;
+    return text ? savePlainTextTab(id) : saveMarkdownSession(id, quiet);
+  }
   const onUpdate = useCallback((update: ViewUpdate) => {
     annotations.map("document", update);
     if(update.selectionSet&&update.view.hasFocus)activeTextSource.current='document';
@@ -425,7 +435,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   }, []);
   function ribbonCommand(command:RibbonCommand,replaceSearch=false){
     const session=sessions.current.get(activeSession.current);
-    if(activeTextSource.current==='document'&&(session?.trashPreview||session?.plainTextPath))return;
+    if(activeTextSource.current==='document'&&(session?.trashPreview||session?.plainText))return;
     if(command==='properties'){workspace.open('properties');return;}
     const source=activeTextSource.current,editor=source==='scratch'?scratchView.current:view.current;
     if(!editor)return;
@@ -490,7 +500,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   };
   function activateEditor(id: string) {
     const next=sessions.current.get(id)!;
-    if((id===OFFICE_EDITOR||next.trashPreview||next.external||next.plainTextPath)&&activeTextSource.current!=='document'){activeTextSource.current='document';if(id===activeSession.current)redraw();}
+    if((id===OFFICE_EDITOR||next.trashPreview||next.external||next.plainText)&&activeTextSource.current!=='document'){activeTextSource.current='document';if(id===activeSession.current)redraw();}
     if (id === activeSession.current) return;
     const previous = sessions.current.get(activeSession.current)!;
     captureEditorView(previous);
@@ -730,6 +740,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     },
     prepareWorkspaceCommit:async()=>{
       if(openingOffice.current)throw new Error('请等待 Office 文档打开后再切换文件夹。');
+      if([...sessions.current.values()].some(session=>session.plainText?.busy))throw new Error('请等待 TXT 读写完成，再切换文件夹。');
       if (office.active && !await closeOfficeTab()) throw new Error('Office 文档仍有未保存的修改，请先处理后再切换文件夹。');
     },
     proposal, undo, dialog, structuring, switching, viewApplying,
@@ -800,7 +811,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     return openMarkdownPath(path);
   }
   function releaseUnusedLocalText(path:string){
-    if(![...sessions.current.values()].some(session=>session.plainTextPath===path))releaseLocalText(path);
+    if(![...sessions.current.values()].some(session=>session.plainText?.path===path))releaseLocalText(path);
   }
   function discardPlainTextTab(id:string,path:string){
     sessions.current.delete(id);
@@ -808,25 +819,54 @@ function WritingApp({initialPlacement,capturePlacement}:{
     redraw();
   }
   function closePlainTextTab(id:string){
-    const path=sessions.current.get(id)?.plainTextPath;
-    if(path&&closeEditor(id))discardPlainTextTab(id,path);
+    const text=sessions.current.get(id)?.plainText;
+    if(!text)return;
+    if(text.busy==='save'||text.busy==='copy'){setError('请等待 TXT 保存完成，再关闭标签页。');return;}
+    const close=()=>{
+      if(sessions.current.get(id)?.plainText===text&&text.busy!=='save'&&text.busy!=='copy'&&closeEditor(id))
+        discardPlainTextTab(id,text.path);
+    };
+    if(text.dirty){setConfirm({text:'这个 TXT 有未保存的修改。可以取消后先保存。',action:close});return;}
+    close();
+  }
+  function readPlainTextTab(id: string, request: PlainTextReadMode) {
+    const text = sessions.current.get(id)?.plainText;
+    if (!text || text.busy || viewApplying.current || switching.current || closing.current) return;
+    const read = () => {
+      if (sessions.current.get(id)?.plainText === text && !viewApplying.current && !switching.current && !closing.current)
+        void text.read(request, true);
+    };
+    if (text.dirty) setConfirm({ text: '重新读取 TXT 会放弃这个标签页的未保存修改。', action: read });
+    else read();
+  }
+  async function savePlainTextTab(id: string, copy = false) {
+    const text = sessions.current.get(id)?.plainText;
+    if (!text || viewApplying.current) return false;
+    if (desktopPanels.isComposing()) { setError('请先完成输入法组词，再保存 TXT。'); return false; }
+    return text.save(copy);
   }
   function openPlainTextTab(path:string){
     if(!window.hiveDesktop?.readLocalText)throw new Error('当前桌面版本无法读取 TXT。');
     if(switching.current||viewApplying.current||structuring.current||closing.current)
       throw new Error('请等待当前文件操作完成，再打开 TXT。');
     if(desktopPanels.isComposing())throw new Error('请先完成输入法组词，再打开 TXT。');
-    const existing=[...sessions.current.values()].find(session=>session.plainTextPath===path);
+    const existing=[...sessions.current.values()].find(session=>session.plainText?.path===path);
     if(existing){workspace.open(existing.id);return;}
     if(workspace.capture().open.filter(id=>sessions.current.has(id)).length>=48)
       throw new Error('打开的文档标签已达 48 个，请先关闭不再使用的标签页。');
     const id='editor:'+uid();
-    sessions.current.set(id,{id,disk:null,state:null,view:null,dirty:false,plainTextPath:path});
+    const text = new PlainTextDocument(path, () => {
+      const session = sessions.current.get(id);
+      if (session?.plainText !== text) return;
+      session.dirty = text.dirty;
+      redraw();
+    });
+    sessions.current.set(id,{id,disk:null,state:null,view:null,dirty:false,plainText:text});
     if(workspace.openDocumentTab(id,activeSession.current)!=='succeeded'){
       sessions.current.delete(id);
       throw new Error('无法打开 TXT，请完成当前窗口操作后重试。');
     }
-    redraw();
+    void text.read('auto');
   }
   const choosingLocalFile=useRef(false);
   async function chooseLocalDocument(){
@@ -915,7 +955,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   async function closeDocumentTab(id:string) {
     if(id===OFFICE_EDITOR){await closeOfficeTab();return;}
     const session=sessions.current.get(id);
-    if(session?.plainTextPath){closePlainTextTab(id);return;}
+    if(session?.plainText){closePlainTextTab(id);return;}
     if(!session||closingDocumentTab.current)return;
     const originalPath=session.disk?.path,originalVersion=session.contentVersion||0,originalProposal=proposalFor(id);
     const valid=()=>sessions.current.get(id)===session&&session.disk?.path===originalPath&&(session.contentVersion||0)===originalVersion&&proposalFor(id)===originalProposal;
@@ -1019,7 +1059,9 @@ function WritingApp({initialPlacement,capturePlacement}:{
       if(matches('save')){
         event.preventDefault();event.stopPropagation();
         if(activeTextSource.current==='scratch')void sessionCallbacks.current.prepareScratch?.();
-        else if(!sessions.current.get(activeSession.current)?.plainTextPath)void save();
+        else if(sessions.current.get(activeSession.current)?.plainText){
+          if(!dialogOpen&&!confirm)void savePlainTextTab(activeSession.current);
+        }else void save();
       }
       if(!hasLocalTarget&&event.shiftKey&&(event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='r')event.preventDefault();
     };
@@ -1042,7 +1084,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
         if(switching.current||structuring.current||viewApplying.current||fileBusy)throw new Error('请等待当前文件操作完成，再退出。');
         if([...sessions.current.values()].some(session=>proposalFor(session.id)))throw new Error('请先处理待审建议，再退出。');
         if(desktopPanels.isComposing()||[...sessions.current.values()].some(session=>session.view?.composing)||scratchView.current?.composing)throw new Error('请先完成当前输入法组词，再退出。');
-        if(savingPaths.current.size)throw new Error('文件正在保存，请稍后重试退出。');
+        if(savingPaths.current.size||[...sessions.current.values()].some(session=>session.plainText?.busy))throw new Error('文件正在读写，请稍后重试退出。');
         const prepare=async()=>{
           if(!await office.prepareExit())throw new Error('Office 文档未能保存。请处理当前修改后再退出。');
           await fileWorkspace.flush();
@@ -1186,7 +1228,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
             title={documentPanel.primary?'正文主版面 · 位置固定':documentPanel.lockHint}
             data-position-fixed={!documentPanel.movable||undefined}
           >
-            <div className="document-tab" data-document-tab={id} data-tab-detachable={canDetachDocumentTab||undefined} title={`${session.plainTextPath?'只读 · '+session.plainTextPath:session.trashPreview?'只读 · '+session.trashPreview.path:session.landing?'新标签页':session.imagePath||documentPath||'未命名稿'}${canDetachDocumentTab?' · 拖动移出此标签':''}`} onPointerDown={event=>{
+            <div className="document-tab" data-document-tab={id} data-tab-detachable={canDetachDocumentTab||undefined} title={`${session.plainText?.path||(session.trashPreview?'只读 · '+session.trashPreview.path:session.landing?'新标签页':session.imagePath||documentPath||'未命名稿')}${canDetachDocumentTab?' · 拖动移出此标签':''}`} onPointerDown={event=>{
               if(!canDetachDocumentTab)return;event.stopPropagation();workspace.beginTabDrag(id,event,{fromTab:true,onFinish:()=>{}});
             }}>
               <span>{panelLabel(id)}</span>
@@ -1200,8 +1242,11 @@ function WritingApp({initialPlacement,capturePlacement}:{
           </div>
           {documentPath&&fileConflicts[documentPath]&&<div className="file-conflict" role="alert"><span>{fileConflicts[documentPath]}</span><button type="button" onClick={()=>reloadFromDisk(id)}>重新读取磁盘</button>{!external&&<button type="button" onClick={()=>{activateEditor(id);openSaveAs(documentPath);}}>另存本地副本</button>}</div>}
           {id===OFFICE_EDITOR?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} editable={office.editable} status={office.status} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty} canSave={office.canSave}
-              save={()=>void office.save()} close={()=>void closeOfficeTab()}/>}{office.surface}</>:session.plainTextPath?<>
-          <PlainTextView path={session.plainTextPath}/>{emptyPanelFooter('TXT 只读预览')}
+              save={()=>void office.save()} close={()=>void closeOfficeTab()}/>}{office.surface}</>:session.plainText?<>
+            <PlainTextView model={session.plainText} onRead={encoding=>readPlainTextTab(id,encoding)} onSave={copy=>void savePlainTextTab(id,copy)}
+              onEdit={value=>{if(!viewApplying.current&&!committingWorkspace.current&&!closing.current)session.plainText?.edit(value);}}
+              onFocus={()=>activateEditor(id)}/>
+            {emptyPanelFooter('TXT 纯文本')}
           </>:external?<><div className="external-document-bar">
             <span title={external.disk.path}>{external.editable?'仓库外文稿':'仓库外 · 只读预览'} · {external.disk.path}</span>
             {external.editable?<button type="button" disabled={!session.dirty||fileBusy} onClick={()=>void saveSession(id)}>保存到原文件</button>:
