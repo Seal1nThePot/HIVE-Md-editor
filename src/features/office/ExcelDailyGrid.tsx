@@ -3,6 +3,8 @@ import { formulaTooltip } from './ExcelPreview';
 import type { ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, type ExcelPosition, type ExcelRange } from './excelSelection';
 import { EXCEL_COLUMNS, EXCEL_ROWS, type ExcelTrack, type excelAxisView } from './excelVirtualGeometry';
+import { useExcelTrackSizing, type ExcelTrackSizing } from './useExcelTrackSizing';
+import './excel-sizing.css';
 
 type AxisView = ReturnType<typeof excelAxisView>;
 
@@ -58,6 +60,7 @@ function clip(top: number, left: number) {
 
 type GridRow = {
   headingSelected: boolean;
+  sizingEnabled: boolean;
   model: ExcelGridModel; sheet: ExcelDailySheet; row: number; selection?: ExcelRange; cut?: ExcelRange; active?: ExcelPosition; id: string;
   filter?: GridFilter;
   validation?: GridValidation;
@@ -68,13 +71,19 @@ type GridRow = {
 };
 type GridFilter = { row: number; first: number; last: number; expanded?: number; run: (column: number, anchor: HTMLButtonElement) => void };
 type GridValidation = { expanded: boolean; run: (anchor: HTMLButtonElement) => void };
+function TrackDivider({ axis, index }: { axis: ExcelAxis; index: number }) {
+  return <span className="excel-track-divider" data-excel-resize-axis={axis} data-excel-resize-index={index}
+    aria-hidden="true" title={axis === 'row' ? '拖动调整行高，双击自动适应' : '拖动调整列宽，双击自动适应'}/>;
+}
 const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id, headingSelected, filter, validation,
-  rowTrack, vertical, horizontal, ready }: GridRow) {
+  sizingEnabled, rowTrack, vertical, horizontal, ready }: GridRow) {
   return <tr role="row" aria-rowindex={row} style={{ height: rowTrack.size }}>
     <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row}
       data-excel-axis-selected={headingSelected || undefined}
       title="双击自动行高，拖动移动，Alt+拖动交换" style={{ left: 0, top: rowTrack.start, width: horizontal.header,
-        height: rowTrack.size, zIndex: rowTrack.frozen ? 6 : 5, clipPath: clip(rowTrack.cut, 0) }}>{row}</th>
+        height: rowTrack.size, zIndex: rowTrack.frozen ? 6 : 5, clipPath: clip(rowTrack.cut, 0) }}>{row}
+      {sizingEnabled && <TrackDivider axis="row" index={row}/>}
+    </th>
     {horizontal.tracks.map(columnTrack => {
       const column = columnTrack.index;
       const cellKey = key(row, column);
@@ -131,7 +140,8 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
 }, (previous, next) => previous.id === next.id && previous.sheet === next.sheet && previous.model === next.model &&
   previous.horizontal === next.horizontal && previous.vertical === next.vertical && previous.ready === next.ready &&
   previous.filter === next.filter && previous.validation === next.validation &&
-  previous.row === next.row && previous.headingSelected === next.headingSelected && previous.active?.row === next.active?.row && previous.active?.column === next.active?.column &&
+  previous.row === next.row && previous.headingSelected === next.headingSelected && previous.sizingEnabled === next.sizingEnabled &&
+  previous.active?.row === next.active?.row && previous.active?.column === next.active?.column &&
   previous.selection?.left === next.selection?.left && previous.selection?.right === next.selection?.right &&
   previous.selection?.top === next.selection?.top && previous.selection?.bottom === next.selection?.bottom &&
   previous.cut?.left === next.cut?.left && previous.cut?.right === next.cut?.right &&
@@ -157,16 +167,25 @@ type ExcelGridProps = {
   id: string;
   root: RefObject<HTMLDivElement | null>;
   panning: boolean;
+  sizing?: ExcelTrackSizing;
   events: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' |
     'onPointerLeave' | 'onLostPointerCapture' | 'onDoubleClick' | 'onScroll'>;
   children: ReactNode;
 };
 
 export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort, filter, validation,
-  vertical, horizontal, bounds, ready, panning }: ExcelGridProps) {
+  vertical, horizontal, bounds, ready, panning, sizing }: ExcelGridProps) {
+  const resize = useExcelTrackSizing(sheet.id, vertical, horizontal, bounds, axisSelection, sizing);
   const axisSelected = (axis: ExcelAxis, index: number) => axisSelection?.axis === axis &&
     index >= axisSelection.start && index < axisSelection.start + axisSelection.count;
-  return <div className="excel-preview-scroll excel-daily-grid" data-panning={panning || undefined} ref={root} {...events}>
+  return <div className="excel-preview-scroll excel-daily-grid" data-panning={panning || undefined} data-excel-resizing={resize.guide?.axis}
+    ref={root} {...events} onPointerDown={event => { if (!resize.start(event)) events.onPointerDown?.(event); }}
+    onPointerMove={event => { if (!resize.move(event)) events.onPointerMove?.(event); }}
+    onPointerUp={event => { if (!resize.end(event)) events.onPointerUp?.(event); }}
+    onPointerCancel={event => { if (!resize.end(event)) events.onPointerCancel?.(event); }}
+    onPointerLeave={event => { if (!resize.leave(event)) events.onPointerLeave?.(event); }}
+    onLostPointerCapture={event => { if (!resize.end(event)) events.onLostPointerCapture?.(event); }}
+    onDoubleClick={event => { if (!resize.fit(event)) events.onDoubleClick?.(event); }}>
     <div className="excel-virtual-spacer" style={{ width: horizontal.extent, height: vertical.extent }}>
     <div className="excel-virtual-stage" style={{ width: bounds.width, height: bounds.height,
       '--excel-grid-scale': horizontal.scale, '--excel-grid-font': 13 * horizontal.scale + 'px' } as CSSProperties}>
@@ -186,12 +205,14 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
               title={'按 ' + excelColumnName(column) + ' 列排序 ' + quickSort.label + '，保留首行标题'}
               aria-label={'按 ' + excelColumnName(column) + ' 列' + (quickSort.column === column && !quickSort.descending ? '降序' : '升序') + '排序选区'}
               onClick={() => quickSort.run(column)}>{quickSort.column === column ? quickSort.descending ? '↓' : '↑' : '⇅'}</button>}
+          {resize.enabled && <TrackDivider axis="column" index={column}/>}
         </th>;
       })}</tr></thead>
       <tbody>{vertical.tracks.map(track => {
         const row = track.index;
         return <ExcelGridRow key={row} id={id} row={row} rowTrack={track} vertical={vertical} horizontal={horizontal}
           ready={ready} model={model} sheet={sheet} headingSelected={axisSelected('row', row)}
+          sizingEnabled={resize.enabled}
           filter={filter?.row === row ? filter : undefined} validation={row === (gridMerge(model, active)?.displayed.row ?? active.row) ? validation : undefined}
           selection={row >= selection.top && row <= selection.bottom ? selection : undefined}
           cut={cut && row >= cut.top && row <= cut.bottom ? cut : undefined}
@@ -200,6 +221,13 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
     </table>
     {axisGuide && <div className="excel-axis-guide" data-axis={axisGuide.axis} data-mode={axisGuide.mode}
       data-target={axisGuide.target} aria-hidden="true" style={axisGuide.style}/>}
+    {resize.guide && <>
+      <div className="excel-track-resize-guide" data-axis={resize.guide.axis} aria-hidden="true"
+        style={resize.guide.axis === 'row' ? { top: resize.guide.edge } : { left: resize.guide.edge }}/>
+      <div className="excel-track-resize-measure" aria-hidden="true" style={{ top: resize.guide.top, left: resize.guide.left }}>
+        {resize.guide.axis === 'row' ? `行高 ${resize.guide.size} 磅` : `列宽 ${resize.guide.size} 字符`} · {Math.round(resize.guide.pixels)} px
+      </div>
+    </>}
     {children}
     </div>
     </div>

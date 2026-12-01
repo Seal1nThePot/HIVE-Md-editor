@@ -3,7 +3,7 @@ import { localDocumentError } from '../files/writeDocument';
 import { officePreviewPath, requireOfficeResponse, type OfficeSession } from './officeSession';
 import { OfficePreview } from './OfficePreview';
 import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
-  type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
+  type ExcelFitSource, type ExcelFitSourceRequest, type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import './office.css';
 
@@ -207,6 +207,24 @@ export function useOffice(onFocus?: () => void) {
     }
   }, []);
 
+  const excelFitSource = useCallback(async (request: ExcelFitSourceRequest, signal?: AbortSignal) => {
+    const owner = active.current;
+    if (!owner?.excel) return null;
+    const generation = owner.excel.generation;
+    try {
+      const response = await requireOfficeResponse(await fetch(officePreviewPath(owner.session) + '/excel/fit-source', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal,
+      }));
+      const result = await response.json() as ExcelFitSource;
+      return active.current === owner && result.sheetId === request.sheetId && result.axis === request.axis &&
+        result.generation === generation && result.generation === owner.excel.generation && result.revision === owner.session.revision
+        ? result : null;
+    } catch (failure) {
+      if (signal?.aborted) return null;
+      throw failure;
+    }
+  }, []);
+
   async function excelAction(kind: ExcelActionKind, sheetId?: string, args?: object) {
     const owner = active.current;
     const excel = owner?.excel;
@@ -285,7 +303,8 @@ export function useOffice(onFocus?: () => void) {
     busy, generation: document.excel.generation, revision: document.session.revision,
     dirty: document.dirty, canUndo: document.excel.canUndo, canRedo: document.excel.canRedo,
     currentGeneration: () => active.current?.excel?.generation ?? -1,
-    action: excelAction, viewport: excelViewport, setDraftState: setExcelDraftState, registerDraftCommit: registerExcelDraftCommit,
+    action: excelAction, viewport: excelViewport, fitSource: excelFitSource, setDraftState: setExcelDraftState,
+    registerDraftCommit: registerExcelDraftCommit,
   } : undefined;
   const surface = document && <section className="office-panel" aria-label={excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
     onFocusCapture={onFocus}>

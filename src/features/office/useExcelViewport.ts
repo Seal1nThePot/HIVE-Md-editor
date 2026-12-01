@@ -53,7 +53,7 @@ export function excelViewportKey(rows: ExcelTrack[], columns: ExcelTrack[], ...p
 
 type Cache = Map<string, ExcelViewport>;
 type Geometry = Pick<ExcelViewport, 'widths' | 'heights' | 'defaultWidth' | 'defaultHeight' | 'freeze'> & {
-  hiddenRows: Set<number>; hiddenColumns: Set<number>;
+  hiddenRows: Set<number>; hiddenColumns: Set<number>; manualRows: Set<number>;
 };
 
 function rememberGeometry(previous: Geometry | undefined, windows: ExcelViewport[]): Geometry {
@@ -62,13 +62,15 @@ function rememberGeometry(previous: Geometry | undefined, windows: ExcelViewport
   const widths = { ...previous?.widths };
   const hiddenRows = new Set(previous?.hiddenRows);
   const hiddenColumns = new Set(previous?.hiddenColumns);
+  const manualRows = new Set(previous?.manualRows);
   for (const window of windows) {
     Object.assign(heights, window.heights);
     Object.assign(widths, window.widths);
     for (const index of window.hiddenRows) hiddenRows.add(index);
     for (const index of window.hiddenColumns) hiddenColumns.add(index);
+    for (const index of window.manualRows ?? []) manualRows.add(index);
   }
-  return { heights, widths, hiddenRows, hiddenColumns, defaultHeight: source?.defaultHeight ?? previous?.defaultHeight,
+  return { heights, widths, hiddenRows, hiddenColumns, manualRows, defaultHeight: source?.defaultHeight ?? previous?.defaultHeight,
     defaultWidth: source?.defaultWidth ?? previous?.defaultWidth, freeze: source?.freeze ?? previous?.freeze };
 }
 
@@ -135,6 +137,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
     const cells = new Map(sheet.cells.map(cell => [cell.row + ':' + cell.column, cell]));
     const widths = { ...sheet.widths, ...source?.widths };
     const heights = { ...sheet.heights, ...source?.heights };
+    const manualRows = new Set([...(sheet.manualRows ?? []), ...(source?.manualRows ?? [])]);
     const hiddenRows = new Set([...sheet.hiddenRows, ...(source?.hiddenRows ?? [])]);
     const hiddenColumns = new Set([...sheet.hiddenColumns, ...(source?.hiddenColumns ?? [])]);
     const blocked: ExcelViewport['merges'] = [];
@@ -143,7 +146,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
       for (const cell of window.cells) cells.set(cell.row + ':' + cell.column, cell);
       if (window.blocked) blocked.push(...window.blocked);
     }
-    return { sheet: { ...sheet, cells: [...cells.values()], merges: [...merged.values()], widths, heights, hiddenRows: [...hiddenRows],
+    return { sheet: { ...sheet, cells: [...cells.values()], merges: [...merged.values()], widths, heights, manualRows: [...manualRows], hiddenRows: [...hiddenRows],
       hiddenColumns: [...hiddenColumns], freeze: source?.freeze ?? sheet.freeze, defaultWidth, defaultHeight }, defaultWidth, defaultHeight, blocked, cells };
   }, [sheet, windows, scope]);
 

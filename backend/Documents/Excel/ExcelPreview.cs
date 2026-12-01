@@ -13,7 +13,7 @@ sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
     Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns,
     string Id, bool Editable, ExcelFreeze? Freeze, ExcelFilterView? Filter, ExcelValidationView[]? Validations,
-    ExcelConditionalView[]? ConditionalFormats);
+    ExcelConditionalView[]? ConditionalFormats, int[]? ManualRows);
 sealed record ExcelFreeze(int Rows, int Columns);
 sealed record ExcelCell(int Row, int Column, string Text, string? Formula, string? Cache, bool Numeric, CellStyle? Style,
     string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason, bool Editable, ExcelRawCell? Raw,
@@ -145,6 +145,7 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         var merges = new List<ExcelMerge>();
         var widths = new Dictionary<int, double>();
         var heights = new Dictionary<int, double>();
+        var manualRows = new List<int>();
         var hiddenRows = new List<int>();
         var hiddenColumns = new HashSet<int>();
         var occupied = new HashSet<(int Row, int Column)>();
@@ -184,7 +185,11 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
                 clipped |= row.Child("c") != null;
                 continue;
             }
-            if (row.Attr("ht").Number() is double rowHeight) heights[rowNumber] = RowHeight(rowHeight);
+            if (row.Attr("ht").Number() is double rowHeight)
+            {
+                heights[rowNumber] = RowHeight(rowHeight);
+                if (row.Attr("customHeight") is not ("0" or "false")) manualRows.Add(rowNumber);
+            }
             var hidden = row.Attr("hidden") is "1" or "true";
             if (hidden) hiddenRows.Add(rowNumber);
             hidden |= defaultHidden && row.Attr("ht") == null;
@@ -254,7 +259,8 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         var validations = ExcelDailyEdit.ReadValidations(sheet, strings, sheetEditable);
         var conditions = conditional.Views;
         return new(name, rowCount, columnCount, cells, merges, widths, heights, hiddenRows, hiddenColumns.Order().ToList(),
-            id, sheetEditable, freeze, filter, validations.Length == 0 ? null : validations, conditions.Length == 0 ? null : conditions);
+            id, sheetEditable, freeze, filter, validations.Length == 0 ? null : validations, conditions.Length == 0 ? null : conditions,
+            manualRows.Count == 0 ? null : manualRows.ToArray());
     }
 
     static void MarkFormulaRange(int[,] ranges, string? reference)

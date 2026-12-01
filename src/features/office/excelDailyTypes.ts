@@ -31,6 +31,7 @@ export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {
   freeze?: { rows: number; columns: number };
   defaultWidth?: number;
   defaultHeight?: number;
+  manualRows?: number[];
   filter?: ExcelFilter;
   validations?: ExcelValidation[];
   conditionalFormats?: ExcelConditionalRule[];
@@ -41,6 +42,13 @@ export type ExcelAxis = 'row' | 'column';
 export type ExcelAxisMode = 'move' | 'swap';
 export type ExcelAxisBlock = { axis: ExcelAxis; start: number; count: number };
 export type ExcelAutoFit = { axis: ExcelAxis; sizes: { index: number; size: number }[] };
+export type ExcelFitSourceRequest = { sheetId: string; axis: ExcelAxis; indices: readonly number[] };
+export type ExcelFitTrack = { index: number; pixels: number };
+export type ExcelFitEntry = {
+  index: number; text: string; wrap: boolean; bold: boolean; italic: boolean; columnWidth?: number;
+};
+export type ExcelFitSource = { sheetId: string; axis: ExcelAxis; generation: number; revision: number; defaultPixels: number;
+  tracks: ExcelFitTrack[]; entries: ExcelFitEntry[] };
 
 export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
   'merge' | 'split' | 'sort' | 'filter' | 'find' | 'replace' | 'insertRows' | 'deleteRows' | 'insertColumns' |
@@ -60,7 +68,7 @@ export type ExcelViewport = ExcelRange & {
   sheetId: string; generation: number; revision: number; editable: boolean;
   cells: ExcelDailyCell[]; merges: ExcelSheet['merges']; blocked?: ExcelSheet['merges'];
   widths: Record<number, number>; heights: Record<number, number>; hiddenRows: number[]; hiddenColumns: number[];
-  freeze?: ExcelDailySheet['freeze']; defaultWidth?: number; defaultHeight?: number; filterColumn?: ExcelFilterColumn;
+  freeze?: ExcelDailySheet['freeze']; defaultWidth?: number; defaultHeight?: number; filterColumn?: ExcelFilterColumn; manualRows?: number[];
 };
 export type ExcelDraftState = { dirty: boolean; composing: boolean };
 export type ExcelEditorModel = {
@@ -73,6 +81,7 @@ export type ExcelEditorModel = {
   canRedo: boolean;
   action: (kind: ExcelActionKind, sheetId?: string, args?: object) => Promise<ExcelEditorResult | null>;
   viewport: (request: ExcelViewportRequest, signal?: AbortSignal) => Promise<ExcelViewport | null>;
+  fitSource: (request: ExcelFitSourceRequest, signal?: AbortSignal) => Promise<ExcelFitSource | null>;
   setDraftState: (state: ExcelDraftState) => void;
   registerDraftCommit: (commit: () => Promise<boolean>) => () => void;
 };

@@ -19,10 +19,10 @@ internal static partial class ExcelDailyEdit
             SetRowHeight(grid.Row(rowNumber), size);
     }
 
-    static void SetRowHeight(XElement row, double size)
+    static void SetRowHeight(XElement row, double size, bool manual = true)
     {
         row.SetAttributeValue("ht", size.ToString("R", CultureInfo.InvariantCulture));
-        row.SetAttributeValue("customHeight", "1");
+        row.SetAttributeValue("customHeight", manual ? "1" : "0");
     }
 
     readonly record struct ColumnInterval(int Start, int End, XElement Node);
@@ -114,7 +114,7 @@ internal static partial class ExcelDailyEdit
         if (rows)
         {
             var grid = new Grid(sheet);
-            foreach (var (index, size) in sizes) SetRowHeight(grid.Row(index), size);
+            foreach (var (index, size) in sizes) SetRowHeight(grid.Row(index), size, manual: false);
         }
         else
         {

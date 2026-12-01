@@ -47,7 +47,7 @@ sealed record ExcelViewportRequest(string SheetId, int Top, int Left, int Bottom
 sealed record ExcelViewport(string SheetId, int Top, int Left, int Bottom, int Right, int Generation, int Revision,
     bool Editable, List<ExcelCell> Cells, List<ExcelMerge> Merges, ExcelMerge[] Blocked, Dictionary<int, double> Widths,
     Dictionary<int, double> Heights, int[] HiddenRows, int[] HiddenColumns, ExcelFreeze? Freeze, double? DefaultWidth,
-    double? DefaultHeight, ExcelFilterColumn? FilterColumn);
+    double? DefaultHeight, ExcelFilterColumn? FilterColumn, int[] ManualRows);
 
 sealed class ExcelViewportCache
 {
@@ -103,6 +103,7 @@ sealed partial class ExcelPreview
         var filterScope = ExcelDailyEdit.ViewportFilterScope(layout.Filter, request.FilterColumn);
         var widths = new Dictionary<int, double>();
         var heights = new Dictionary<int, double>();
+        var manualRows = new HashSet<int>();
         var hiddenColumns = new HashSet<int>();
         var hiddenRows = layout.ZeroHeight ? Enumerable.Range(request.Top, request.Bottom - request.Top + 1).ToHashSet() : [];
         foreach (var column in layout.Columns)
@@ -114,7 +115,7 @@ sealed partial class ExcelPreview
             }
         }
 
-        var data = ReadWindowData(path, bounds, layout.ZeroHeight, anchors, filterScope, heights, hiddenRows, cache, cancel);
+        var data = ReadWindowData(path, bounds, layout.ZeroHeight, anchors, filterScope, heights, manualRows, hiddenRows, cache, cancel);
         ReadWindowStrings(data.Cells.Values.Select(cell => cell.Content), cancel);
         var styles = ReadRelated("styles");
         ReadStyles(styles);
@@ -143,7 +144,7 @@ sealed partial class ExcelPreview
             data.Cells.Where(item => Contains(filterScope, item.Key)).Select(item => item.Value.Content), strings, FilterLabel);
         return new(request.SheetId, request.Top, request.Left, request.Bottom, request.Right, generation, revision, editable, cells,
             layout.Merges, data.Blocked.ToArray(), widths, heights, hiddenRows.Order().ToArray(), hiddenColumns.Order().ToArray(),
-            layout.Freeze, layout.DefaultWidth, layout.DefaultHeight, filterColumn);
+            layout.Freeze, layout.DefaultWidth, layout.DefaultHeight, filterColumn, manualRows.Order().ToArray());
     }
 
     string FilterLabel(XElement cell, string value)
@@ -189,7 +190,8 @@ sealed partial class ExcelPreview
         return XElement.Load(subtree, LoadOptions.PreserveWhitespace);
     }
 
-    WindowLayout ReadWindowLayout(string path, ExcelMerge bounds, bool wantFilter, CancellationToken cancel)
+    WindowLayout ReadWindowLayout(string path, ExcelMerge bounds, bool wantFilter, CancellationToken cancel,
+        Func<ExcelMerge, bool>? fitMerge = null)
     {
         using var reader = OpenWorksheet(path);
         var ns = reader.NamespaceURI;
@@ -232,7 +234,8 @@ sealed partial class ExcelPreview
                             while (merges.Read())
                             {
                                 if (merges.NodeType == XmlNodeType.Element && merges.Depth == 1 && merges.LocalName == "mergeCell" &&
-                                    ParseRectangle(merges.GetAttribute("ref")) is { } rectangle && Intersects(rectangle, bounds))
+                                    ParseRectangle(merges.GetAttribute("ref")) is { } rectangle &&
+                                    (fitMerge?.Invoke(rectangle) ?? Intersects(rectangle, bounds)))
                                 {
                                     Require(result.Merges.Count < ExcelViewportRequest.MaxCells, "Excel 视口包含过多合并单元格。", 413);
                                     result.Merges.Add(rectangle);
@@ -240,10 +243,10 @@ sealed partial class ExcelPreview
                             }
                         break;
                     case "conditionalFormatting":
-                        if (IntersectsScope(reader.GetAttribute("sqref"), bounds, result.Merges))
+                        if (fitMerge == null && IntersectsScope(reader.GetAttribute("sqref"), bounds, result.Merges))
                             result.Conditions.Add(ReadElement(reader));
                         break;
-                    case "extLst":
+                    case "extLst" when fitMerge == null:
                         using (var extensions = reader.ReadSubtree())
                         {
                             var extensionRules = new XElement(XName.Get("extLst", ns));
@@ -268,7 +271,7 @@ sealed partial class ExcelPreview
     }
 
     (Dictionary<Point, WindowCell> Cells, HashSet<ExcelMerge> Blocked) ReadWindowData(string path, ExcelMerge bounds, bool zeroHeight,
-        HashSet<Point> anchors, ExcelMerge? filter, Dictionary<int, double> heights, HashSet<int> hiddenRows, ExcelViewportCache cache,
+        HashSet<Point> anchors, ExcelMerge? filter, Dictionary<int, double> heights, HashSet<int> manualRows, HashSet<int> hiddenRows, ExcelViewportCache cache,
         CancellationToken cancel)
     {
         var cells = new Dictionary<Point, WindowCell>();
@@ -306,7 +309,11 @@ sealed partial class ExcelPreview
                     hidden = XmlFlag(data.GetAttribute("hidden")) || zeroHeight && height == null;
                     if (row >= bounds.Row && row <= bounds.LastRow)
                     {
-                        if (height is double size) heights[row] = RowHeight(size);
+                        if (height is double size)
+                        {
+                            heights[row] = RowHeight(size);
+                            if (data.GetAttribute("customHeight") is not ("0" or "false")) manualRows.Add(row);
+                        }
                         if (hidden) hiddenRows.Add(row);
                         else hiddenRows.Remove(row);
                     }
