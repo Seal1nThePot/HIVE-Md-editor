@@ -9,7 +9,8 @@ sealed record WordSection(PageLayout Layout, List<WordBlock> Blocks);
 sealed record PageLayout(double Width, double Height, double Top, double Right, double Bottom, double Left);
 sealed record WordBlock(WordParagraph? Paragraph = null, WordTable? Table = null, string? PageBreak = null);
 sealed record WordParagraph(List<WordRun> Runs, int Heading, string? Align, double Before, double After, double Left,
-    double Right, double FirstLine, double? LineHeight, bool FixedLineHeight, bool KeepNext, double FontSize, int? EditIndex = null);
+    double Right, double FirstLine, double? LineHeight, bool FixedLineHeight, bool KeepNext, double FontSize, int? EditIndex = null,
+    string? EditAddress = null, string? EditText = null, string? ReadOnlyReason = null);
 sealed record WordRun(string? Text = null, RunStyle? Style = null, string? Image = null, double? Width = null,
     double? Height = null, string? Alt = null, bool LineBreak = false, bool PageBreak = false);
 sealed record RunStyle(string? Font, double FontSize, bool Bold, bool Italic, bool Underline, bool Strike, string? Color);
@@ -19,6 +20,7 @@ sealed record WordCell(int Span, string? Fill, List<WordParagraph> Paragraphs);
 
 sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
 {
+    public const int ParagraphLimit = 3000;
     readonly Dictionary<string, XElement> styles = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> images = new(StringComparer.Ordinal);
     readonly Dictionary<string, string> usedImages = new(StringComparer.Ordinal);
@@ -34,7 +36,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
 
     public WordDocument Read()
     {
-        var document = package.RequiredXml(package.MainPart, "document");
+        var document = package.DocumentForEdit(package.MainPart, "document").Root!;
         var stylePart = package.PartOfType(package.MainPart, "styles");
         var root = stylePart == null ? null : package.Xml(stylePart);
         defaults = root.Child("docDefaults");
@@ -46,21 +48,17 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
             if (style.Attr("type") == "paragraph") defaultParagraph = id;
             if (style.Attr("type") == "character") defaultCharacter = id;
         }
-        var body = document.Child("body");
+        var body = document.Element(document.Name.Namespace + "body");
         Require(body != null, "Word 文件缺少正文。", 422);
         var blocks = new List<WordBlock>();
         var sections = new List<WordSection>();
-        var editAllowed = offerEdits && !WordLocalEdit.IsProtected(package);
-        var index = 0;
-        var fieldDepth = 0;
+        var targets = new WordEditTargets(package, body, offerEdits);
         foreach (var item in body.Elements())
         {
             switch (item.Name.LocalName)
             {
                 case "p":
-                    var ordinal = item.Name == document.Name.Namespace + "p" ? index++ : (int?)null;
-                    var canEdit = editAllowed && fieldDepth == 0 && WordLocalEdit.PlainText(item) is { } text && WordLocalEdit.SingleLine(text.Value);
-                    AppendParagraph(item, blocks, canEdit ? ordinal : null);
+                    AppendParagraph(item, blocks, targets);
                     if (item.Child("pPr").Child("sectPr") is { } end)
                     {
                         sections.Add(Section(end, blocks));
@@ -68,7 +66,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
                     }
                     break;
                 case "tbl":
-                    blocks.Add(new(Table: Table(item)));
+                    blocks.Add(new(Table: Table(item, targets)));
                     break;
                 case "sectPr":
                     sections.Add(Section(item, blocks));
@@ -77,17 +75,6 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
                 default:
                     package.Warnings.Add("部分 Word 正文对象未显示。");
                     break;
-            }
-            if (editAllowed)
-            {
-                var ns = document.Name.Namespace;
-                foreach (var field in item.Descendants(ns + "fldChar"))
-                    fieldDepth = field.Attribute(ns + "fldCharType")?.Value switch
-                    {
-                        "begin" => fieldDepth + 1,
-                        "end" => Math.Max(0, fieldDepth - 1),
-                        _ => fieldDepth,
-                    };
             }
         }
         if (blocks.Count > 0 || sections.Count == 0) sections.Add(Section(null, blocks));
@@ -112,9 +99,9 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
         return new(layout, blocks);
     }
 
-    void AppendParagraph(XElement element, List<WordBlock> blocks, int? editIndex)
+    void AppendParagraph(XElement element, List<WordBlock> blocks, WordEditTargets targets)
     {
-        var paragraph = Paragraph(element, true, out var breakBefore) with { EditIndex = editIndex };
+        var paragraph = targets.Annotate(element, Paragraph(element, true, out var breakBefore));
         if (breakBefore) blocks.Add(new(PageBreak: "before"));
         var start = 0;
         for (var index = 0; index < paragraph.Runs.Count; index++)
@@ -131,7 +118,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
 
     WordParagraph Paragraph(XElement node, bool usePageBreaks, out bool breakBefore)
     {
-        Require(++paragraphs <= 3000, "Word 正文段落超过当前预览上限。", 413);
+        Require(++paragraphs <= ParagraphLimit, "Word 正文段落超过当前预览上限。", 413);
         var properties = node.Child("pPr");
         var style = properties.Child("pStyle").Attr("val") ?? defaultParagraph;
         var chain = StyleChain(style);
@@ -247,7 +234,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
             Height: height == null ? null : Math.Clamp(height.Value / 9525, 1, 2000), Alt: docPr.Attr("descr") ?? "文档图片");
     }
 
-    WordTable Table(XElement element)
+    WordTable Table(XElement element, WordEditTargets targets)
     {
         var columns = element.Child("tblGrid").Children("gridCol").Select(col => Measure(col.Attr("w"), 0, 0, 2000)).ToArray();
         var rows = new List<WordRow>();
@@ -261,7 +248,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
                 var props = cell.Child("tcPr");
                 if (props.Child("vMerge") != null || cell.Child("tbl") != null)
                     package.Warnings.Add("Word 表格中的纵向合并或嵌套表格按基础布局显示。");
-                var content = cell.Children("p").Select(p => Paragraph(p, false, out _)).ToList();
+                var content = cell.Children("p").Select(p => targets.Annotate(p, Paragraph(p, false, out _))).ToList();
                 Require(cells.Count < 100, "Word 表格列数超过当前预览上限。", 413);
                 cells.Add(new(Math.Clamp(props.Child("gridSpan").Attr("val").Integer(1), 1, 100),
                     XmlValues.Hex(props.Child("shd").Attr("fill")), content));

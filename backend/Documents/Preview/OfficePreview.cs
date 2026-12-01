@@ -12,7 +12,7 @@ using static Hive.J;
 
 namespace Hive.Documents.Preview;
 
-sealed class OfficePreview(string scratch) : IDisposable
+sealed partial class OfficePreview(string scratch) : IDisposable
 {
     const string Prefix = "/office-preview/";
     const string WordContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
@@ -60,6 +60,8 @@ sealed class OfficePreview(string scratch) : IDisposable
         public ExcelFormulaEdit? LastCalculation { get; set; }
         public ExcelWorkingHistory? Excel { get; set; }
         public ExcelWorkingCopy? ExcelView { get; set; }
+        public WordWorkingHistory? Word { get; set; }
+        public WordWorkingCopy? WordView { get; set; }
         public ExcelViewportCache Viewport { get; } = new();
 
         public void ReleaseExcelView()
@@ -73,6 +75,15 @@ sealed class OfficePreview(string scratch) : IDisposable
         {
             Excel?.Dispose();
             ReleaseExcelView();
+            Word?.Dispose();
+            ReleaseWordView();
+        }
+
+        public void ReleaseWordView()
+        {
+            if (WordView is not { } copy) return;
+            WordView = null;
+            RemoveFile(copy.Path);
         }
     }
 
@@ -101,7 +112,8 @@ sealed class OfficePreview(string scratch) : IDisposable
             var content = Read(package, type, !package.Signed && CanEditPath(path));
             var data = Serialize(content, ContentLimit);
             var targets = EditableTargets.From(content);
-            var editable = targets.Any || content is ExcelDocument { Editable: true };
+            var editable = targets.Any || content is ExcelDocument { Editable: true } ||
+                content is WordDocument word && WordHasEditableParagraphs(word);
             var baseline = editable ? await package.HashAsync(cancellation) : null;
             var session = new Session(editable ? path : null, type, baseline, targets, data);
             if (type == ExcelContentType && !editable)
@@ -109,6 +121,12 @@ sealed class OfficePreview(string scratch) : IDisposable
                 viewPath = WorkingPath();
                 var length = await package.CopySnapshot(viewPath, cancellation);
                 session.ExcelView = new(viewPath, "", length, null);
+            }
+            else if (type == WordContentType && editable)
+            {
+                viewPath = WorkingPath(".docx");
+                var length = await package.CopySnapshot(viewPath, cancellation);
+                session.WordView = new(viewPath, baseline!, length);
             }
             var id = RandomNumberGenerator.GetHexString(48, lowercase: true);
             cancellation.ThrowIfCancellationRequested();
@@ -186,6 +204,7 @@ sealed class OfficePreview(string scratch) : IDisposable
             session = current;
         }
         Require(session.Excel == null, "请通过 Excel 工作区保存当前修改。", 409);
+        Require(session.Word == null, "请通过 Word 工作区保存当前修改。", 409);
         var target = session.Target!;
         var replay = edit == session.LastEdit;
         if (!replay && edit.Revision != session.Revision)
@@ -241,6 +260,7 @@ sealed class OfficePreview(string scratch) : IDisposable
             session.LastEdit = edit;
             session.LastCalculation = calculation;
             session.ReleaseExcelView();
+            session.ReleaseWordView();
             return response;
         }
         catch (Exception error) when (error is InvalidDataException or XmlException or EndOfStreamException)
@@ -256,11 +276,11 @@ sealed class OfficePreview(string scratch) : IDisposable
         finally { RemoveFile(candidate); }
     }
 
-    string WorkingPath()
+    string WorkingPath(string extension = ".xlsx")
     {
         Directory.CreateDirectory(staging);
         CheckCanonical(staging);
-        return Path.Combine(staging, RandomNumberGenerator.GetHexString(24, lowercase: true) + ".xlsx");
+        return Path.Combine(staging, RandomNumberGenerator.GetHexString(24, lowercase: true) + extension);
     }
 
     async Task<ExcelWorkingCopy> ExcelBase(Session session, CancellationToken cancel)
@@ -462,18 +482,22 @@ sealed class OfficePreview(string scratch) : IDisposable
         Require(HttpMethods.IsGet(request.Method) || HttpMethods.IsDelete(request.Method) || HttpMethods.IsPost(request.Method),
             "不支持这个预览请求。", 405);
         const string excelSuffix = "/excel";
+        const string wordSuffix = "/word";
         const string viewportSuffix = "/excel/viewport";
         const string fitSuffix = "/excel/fit-source";
         var excel = route.EndsWith(excelSuffix, StringComparison.Ordinal);
+        var word = route.EndsWith(wordSuffix, StringComparison.Ordinal);
         var viewport = route.EndsWith(viewportSuffix, StringComparison.Ordinal);
         var fit = route.EndsWith(fitSuffix, StringComparison.Ordinal);
         Require(!excel && !viewport && !fit || HttpMethods.IsPost(request.Method), "Excel 操作需要 POST 请求。", 405);
-        var suffix = viewport ? viewportSuffix.Length : fit ? fitSuffix.Length : excel ? excelSuffix.Length : 0;
+        Require(!word || !HttpMethods.IsDelete(request.Method), "Word 工作区支持 GET 和 POST 请求。", 405);
+        var suffix = viewport ? viewportSuffix.Length : fit ? fitSuffix.Length : excel ? excelSuffix.Length : word ? wordSuffix.Length : 0;
         var id = route[Prefix.Length..^suffix];
         Require(id.Length == 48 && id.All(Uri.IsHexDigit), "预览会话无效。", 404);
 
         byte[] data;
-        if (HttpMethods.IsGet(request.Method)) data = TakePreview(id);
+        var get = HttpMethods.IsGet(request.Method);
+        if (get && !word) data = TakePreview(id);
         else
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
@@ -483,12 +507,14 @@ sealed class OfficePreview(string scratch) : IDisposable
             ExcelDailyRequest? excelEdit = null;
             ExcelViewportRequest? excelViewport = null;
             ExcelFitSourceRequest? fitSource = null;
+            WordWorkingRequest? wordEdit = null;
             try
             {
                 if (viewport) excelViewport = ExcelViewportRequest.Read(await readJson(context, 4096));
                 else if (fit) fitSource = ExcelFitSourceRequest.Read(await readJson(context, 8192));
                 else if (excel) excelEdit = ExcelDailyRequest.Read(await readJson(context, 4 * 1024 * 1024));
-                else if (!deletion) edit = OfficeEditRequest.Read(await readJson(context, 256 * 1024));
+                else if (word && !get) wordEdit = WordWorkingRequest.Read(await readJson(context, 256 * 1024));
+                else if (!deletion && !get) edit = OfficeEditRequest.Read(await readJson(context, 256 * 1024));
             }
             catch (InvalidOperationException) { throw new ApiException("Office 编辑参数中的 Unicode 文本无效。"); }
             await gate.WaitAsync(cancel);
@@ -507,7 +533,8 @@ sealed class OfficePreview(string scratch) : IDisposable
                     reader.ReadViewport(excelViewport, generation, revision, cache, cancel), cancel) :
                     fitSource != null ? await ReadExcelSession(id, (reader, generation, revision, _) =>
                         reader.ReadFitSource(fitSource, generation, revision, cancel), cancel) :
-                    excelEdit != null ? await EditExcel(id, excelEdit, cancel) : await Save(id, edit!, cancel);
+                    excelEdit != null ? await EditExcel(id, excelEdit, cancel) :
+                    word ? await WorkOnWord(id, wordEdit, cancel) : await Save(id, edit!, cancel);
             }
             finally { gate.Release(); }
         }
