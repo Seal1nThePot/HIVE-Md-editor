@@ -4,19 +4,21 @@ import { usePanelDocument } from '../../shared/panelDocument';
 import { useShortcutPreferences } from '../settings/ShortcutPreferences';
 import { matchesShortcut, shortcutLabel } from '../settings/shortcuts';
 import type { PageLayout, WordBlock, WordDocument, WordParagraph, WordSection, WordStory, WordStoryRegion, WordStorySlot } from './previewTypes';
-import { WordInlineEditor, wordInputIsComposing, wordSelection } from './WordInlineEditor';
+import { selectWordText, WordInlineEditor, wordInputIsComposing, wordSelection } from './WordInlineEditor';
 import { WordToolbar } from './WordToolbar';
 import { WordFindBar } from './WordFindBar';
 import type { WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
 import type { WordParagraphSide } from './wordSession';
 import { wordPageStorySlot, wordStoryAt, wordStoryBand, wordStoryImages } from './wordPageStories';
 import { wordFindIndex, wordFindMatches, type WordFindTarget } from './wordFind';
+import { isWordSplitOffset } from './wordSplit';
 
 const fonts = '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 
 type WordParagraphActions = {
   editor: WordEditorModel;
   selected?: string;
+  resume?: {address:string; offset:number};
   select: (paragraph: WordParagraph, element?: HTMLElement) => void;
   begin: (paragraph: WordParagraph, selection?: WordSelection) => void;
 };
@@ -79,7 +81,8 @@ function Paragraph({ paragraph, images, actions, findCurrent }: {
     onKeyDown={begin ? event => {
       if (event.key !== 'Enter' || event.repeat || wordInputIsComposing(event, !!editable?.editor.composing)) return;
       event.preventDefault();
-      begin();
+      const resume = editable?.resume;
+      begin(resume && resume.address===address ? {start:resume.offset,end:resume.offset} : undefined);
     } : undefined}>
     {editing ? <WordInlineEditor editor={editable.editor}>{children}</WordInlineEditor> :
       <>{children}{(!children || paragraph.editText?.endsWith('\n')) && <br aria-hidden="true"/>}</>}
@@ -223,6 +226,8 @@ export function WordPreview({ document, editor }: {
   const [zoom, setZoom] = useState(100);
   const [selected, setSelected] = useState<WordParagraph>();
   const currentSelection = useRef<{ paragraph: WordParagraph; offsets?: WordSelection } | undefined>(undefined);
+  const splitResume = useRef<{paragraph:WordParagraph; offset:number} | undefined>(undefined);
+  const [splitOffset,setSplitOffset] = useState<number>();
   const lastDraft = useRef<{address: string; ownerEpoch: number} | undefined>(undefined);
   const handledFocus = useRef<WordFocusUpdate | undefined>(undefined);
   const ownerEpoch = useRef(0);
@@ -250,6 +255,7 @@ export function WordPreview({ document, editor }: {
 
   function select(paragraph: WordParagraph, element?: HTMLElement) {
     if (editor.needsResync || awaitingFocus()) return;
+    splitResume.current = undefined;
     currentSelection.current = { paragraph, offsets: element ? wordSelection(element) : undefined };
     setSelected(paragraph);
   }
@@ -258,6 +264,7 @@ export function WordPreview({ document, editor }: {
 
   function clearSelection() {
     currentSelection.current = undefined;
+    splitResume.current = undefined;
     setSelected(undefined);
   }
 
@@ -265,6 +272,7 @@ export function WordPreview({ document, editor }: {
     const { editAddress: address, editText } = paragraph;
     if (address === undefined || editText === undefined || editor.busy || editor.composing || editor.retryPending ||
       editor.needsResync || awaitingFocus()) return;
+    splitResume.current = undefined;
     if (editor.draft) {
       if (editor.draft.address === address) return;
       void editor.apply().then(applied => {
@@ -297,6 +305,28 @@ export function WordPreview({ document, editor }: {
     const address = paragraph?.editAddress;
     if (!address || paragraph.paragraphInsertion?.[side] !== true) return;
     void withFocus(() => editor.insertParagraph({sessionId:editor.sessionId, generation:editor.generation, address, side}));
+  }
+
+  function readSplitOffset() {
+    const draft = editor.draft;
+    if (!visible || !draft || editor.busy || editor.retryPending || editor.needsResync || editor.composing ||
+      addresses.get(draft.address)?.canSplit!==true) return;
+    const inline = selectedParagraph(draft.address)?.querySelector<HTMLElement>('.word-inline-editor');
+    const owner = inline?.ownerDocument;
+    const active = owner?.activeElement;
+    const control = root.current?.querySelector('[data-word-retain-caret]');
+    if (!inline || inline.textContent!==draft.original || (active!==inline && active!==control)) return;
+    const selection = owner?.getSelection();
+    if (selection?.rangeCount!==1 || !selection.isCollapsed) return;
+    const offset = wordSelection(inline)?.start;
+    if (offset!==undefined && isWordSplitOffset(draft.original,offset)) return offset;
+  }
+
+  function splitSelected() {
+    const offset = readSplitOffset();
+    const address = editor.draft?.address;
+    if (offset===undefined || !address) return;
+    void withFocus(() => editor.splitParagraph({sessionId:editor.sessionId,generation:editor.generation,address,offset}));
   }
 
   function withFocus(action: () => Promise<boolean>) {
@@ -442,6 +472,27 @@ export function WordPreview({ document, editor }: {
   }, [ownerDocument, visible]);
 
   useLayoutEffect(() => {
+    const sync = () => setSplitOffset(readSplitOffset());
+    sync();
+    const surface = root.current;
+    const view = ownerDocument.defaultView;
+    const blur = () => setSplitOffset(undefined);
+    if (!editor.draft || !visible || editor.busy || editor.retryPending || editor.needsResync) return;
+    ownerDocument.addEventListener('selectionchange',sync);
+    ownerDocument.addEventListener('focusin',sync,true);
+    surface?.addEventListener('input',sync,true);
+    view?.addEventListener('blur',blur);
+    view?.addEventListener('focus',sync);
+    return () => {
+      ownerDocument.removeEventListener('selectionchange',sync);
+      ownerDocument.removeEventListener('focusin',sync,true);
+      surface?.removeEventListener('input',sync,true);
+      view?.removeEventListener('blur',blur);
+      view?.removeEventListener('focus',sync);
+    };
+  }, [addresses, editor.busy, editor.composing, editor.draft, editor.needsResync, editor.retryPending, ownerDocument, pages, visible]);
+
+  useLayoutEffect(() => {
     const element = ruler.current;
     if (!element) return;
     const measure = () => setMeasured({source:document, pages:paginate(document, element)});
@@ -501,12 +552,15 @@ export function WordPreview({ document, editor }: {
       if (ownsFocus && !editor.draft && focused?.closest('[data-edit-paragraph]')) container?.focus({preventScroll:true});
       return;
     }
-    currentSelection.current = {paragraph};
-    setSelected(paragraph);
+    const caret = update.caret===undefined ? undefined : {start:update.caret,end:update.caret};
     if (ownsFocus) {
       element.focus({preventScroll:true});
       element.scrollIntoView({block:'nearest', inline:'nearest'});
+      if (caret) selectWordText(element,caret);
     }
+    currentSelection.current = {paragraph,offsets:caret};
+    splitResume.current = ownsFocus && update.caret!==undefined ? {paragraph,offset:update.caret} : undefined;
+    setSelected(paragraph);
   }, [addresses, editor.draft, editor.focusUpdate, editor.generation, editor.sessionId, pages, visible]);
 
   useLayoutEffect(() => {
@@ -520,13 +574,17 @@ export function WordPreview({ document, editor }: {
   }, [editor.draft, pages]);
 
   const paragraph = currentParagraph();
-  const actions = editor.editable ? { editor, selected: paragraph?.editAddress, select, begin } : undefined;
+  const resumed = splitResume.current;
+  const resume = resumed && resumed.paragraph===paragraph && paragraph?.editAddress ?
+    {address:paragraph.editAddress,offset:resumed.offset} : undefined;
+  const actions = editor.editable ? { editor, selected: paragraph?.editAddress, resume, select, begin } : undefined;
   const insertion = paragraph ? paragraph.paragraphInsertion : hasInsertion ? {before:false, after:false} : undefined;
   return <div ref={root} className="word-document" onKeyDown={documentShortcut}>
     <WordToolbar editor={editor} hasSelection={!!paragraph} insertion={insertion} begin={beginSelected}
       insert={insertSelected} history={direction => void withFocus(direction === 'undo' ? editor.undo : editor.redo)}
       retry={() => void withFocus(editor.retry)} zoom={zoom} setZoom={setZoom}
-      find={{visible:findOpen,id:findId,shortcut:shortcutLabel(bindings,'find'),toggle:findOpen ? closeFind : openFind}}/>
+      find={{visible:findOpen,id:findId,shortcut:shortcutLabel(bindings,'find'),toggle:findOpen ? closeFind : openFind}}
+      split={{enabled:splitOffset!==undefined,run:splitSelected}}/>
     {findOpen && <WordFindBar id={findId} input={findInput} query={findQuery} count={found.targets.length} active={foundIndex} limited={found.limited}
       composing={findComposing} onQuery={changeFindQuery} move={moveFind} close={closeFind}/>}
     {editor.error && <p className="office-error" role="alert">{editor.error}</p>}

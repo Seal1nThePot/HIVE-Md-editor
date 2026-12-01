@@ -21,7 +21,7 @@ function offsetsIn(element: HTMLElement, range: AbstractRange): WordSelection | 
   return { start, end: prefix.toString().length };
 }
 
-function selectText(element: HTMLElement, offsets?: WordSelection) {
+export function selectWordText(element: HTMLElement, offsets?: WordSelection) {
   const document = element.ownerDocument;
   const range = document.createRange();
   range.selectNodeContents(element);
@@ -55,7 +55,7 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
     const field = element.current;
     if (!field) return;
     field.focus({ preventScroll: true });
-    selectText(field, initialSelection.current);
+    selectWordText(field, initialSelection.current);
     const beforeInput = (event: InputEvent) => {
       if (inserting.current) return;
       if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {

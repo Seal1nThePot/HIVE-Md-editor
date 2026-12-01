@@ -32,6 +32,7 @@ export type WordParagraph = {
   editAddress?: string;
   editText?: string;
   paragraphInsertion?: { before: boolean; after: boolean };
+  canSplit?: boolean;
   readOnlyReason?: 'document' | 'field' | 'link' | 'revision' | 'protected' | 'structure';
   runs: WordRun[];
   heading: number;

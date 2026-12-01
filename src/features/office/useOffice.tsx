@@ -7,7 +7,8 @@ import { ExcelFitLimitError, isExcelDailyDocument, type ExcelActionKind, type Ex
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import type { WordDraft, WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
 import { readWordState, sendWordRequest, wordChange, WordActionError, type WordHistoryAction, type WordOperation,
-  type WordParagraphInsert, type WordRequest, type WordResult } from './wordSession';
+  type WordParagraphInsert, type WordParagraphSplit, type WordRequest, type WordResult } from './wordSession';
+import { isWordSplitOffset, wordBodyParagraph, wordSplitCaretMatches } from './wordSplit';
 import './office.css';
 
 const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
@@ -260,11 +261,11 @@ export function useOffice(onFocus?: () => void) {
       if (!stillWaiting()) return false;
       word.pending = undefined;
       const delta = countBodyParagraphs(state.content) - countBodyParagraphs(owner.preview);
-      const target = transition && delta === transition.delta && state.content.sections.some(section =>
-        section.blocks.some(block => block.paragraph?.editAddress === transition.focusAddress));
-      word.focusUpdate = target && transition ? {sessionId, generation: state.generation, address: transition.focusAddress} :
+      const target = transition && delta === transition.delta && wordBodyParagraph(state.content,transition.focusAddress) &&
+        wordSplitCaretMatches(transition,owner.preview,state.content);
+      word.focusUpdate = target && transition ? {sessionId, generation:state.generation, address:transition.focusAddress, caret:transition.caret} :
         unsafeTransition || transition || delta !== 0 || request.kind === 'discard' ? {sessionId, generation: state.generation} : undefined;
-      if (request.kind === 'edit' || request.kind === 'discard') word.draft = undefined;
+      if (request.kind === 'edit' || request.kind === 'discard' || request.kind === 'splitParagraph') word.draft = undefined;
       if (request.kind === 'save' || request.kind === 'discard') word.conflict = false;
       applyWordState(owner, word, state);
       setStatus(request.kind === 'save' ? '已保存' : request.kind === 'discard' ? '已放弃未保存修改' : '');
@@ -326,9 +327,21 @@ export function useOffice(onFocus?: () => void) {
     if (!owner?.session.editable || !word || target.sessionId !== owner.session.sessionId || target.generation !== word.generation ||
       word.pending || word.needsResync || word.draft || owner.composing || operation.current || owner.preview.kind !== 'word')
       return Promise.resolve(false);
-    if (!owner.preview.sections.some(section => section.blocks.some(({paragraph}) =>
-      paragraph?.editAddress === target.address && paragraph.paragraphInsertion?.[target.side] === true))) return Promise.resolve(false);
+    if (wordBodyParagraph(owner.preview,target.address)?.paragraphInsertion?.[target.side] !== true) return Promise.resolve(false);
     return run(() => performWordAction(owner, word, {kind:'insertParagraph', args:{address:target.address, side:target.side}}));
+  }
+
+  function splitWordParagraph(target: WordParagraphSplit & {sessionId: string; generation: number}) {
+    const owner = active.current;
+    const word = owner?.word;
+    const draft = word?.draft;
+    if (!owner?.session.editable || !word || target.sessionId!==owner.session.sessionId || target.generation!==word.generation ||
+      word.pending || word.needsResync || owner.composing || operation.current || !draft || draft.address!==target.address ||
+      draft.value!==draft.original) return Promise.resolve(false);
+    const paragraph = wordBodyParagraph(owner.preview,target.address);
+    if (paragraph?.canSplit!==true || paragraph.editText!==draft.original || !isWordSplitOffset(draft.original,target.offset))
+      return Promise.resolve(false);
+    return run(() => performWordAction(owner,word,{kind:'splitParagraph',args:{address:target.address,offset:target.offset}}));
   }
 
   function requireCleanPreview(owner: ActiveOffice) {
@@ -491,7 +504,7 @@ export function useOffice(onFocus?: () => void) {
       wordState.needsResync ? '等待重新读取 Word 状态' : wordState.conflict ? '磁盘文件有外部修改' : document.dirty ? '有未保存的修改' : status || '可编辑',
     error: error || (wordState.conflict ? wordConflictMessage : ''),
     begin: beginWordEdit, change: changeWordEdit, compose: composeWordEdit, cancel: cancelWordEdit,
-    insertParagraph: insertWordParagraph, resync: () => wordCommand('resync'),
+    insertParagraph: insertWordParagraph, splitParagraph: splitWordParagraph, resync: () => wordCommand('resync'),
     apply: () => wordCommand('apply'), save: () => wordCommand('save'),
     undo: () => wordCommand('undo'), redo: () => wordCommand('redo'), discard: () => wordCommand('discard'),
     retryPending: !!wordState.pending && !busy, retry: () => wordCommand('retry'),

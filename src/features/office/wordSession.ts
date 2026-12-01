@@ -4,8 +4,10 @@ import type { WordDraft } from './wordEditorTypes';
 export type WordChange = { address: string; value: string; start?: number; end?: number };
 export type WordParagraphSide = 'before' | 'after';
 export type WordParagraphInsert = { address: string; side: WordParagraphSide };
+export type WordParagraphSplit = { address: string; offset: number };
 export type WordHistoryAction = 'undo' | 'redo' | 'save' | 'discard';
 export type WordOperation = { kind: 'edit'; args: WordChange } | { kind: 'insertParagraph'; args: WordParagraphInsert } |
+  { kind: 'splitParagraph'; args: WordParagraphSplit } |
   { kind: WordHistoryAction; args?: undefined };
 export type WordRequest = WordOperation & { generation: number; actionId: string };
 export type WordResult = {
@@ -16,9 +18,10 @@ export type WordResult = {
   canUndo: boolean;
   canRedo: boolean;
 };
-type WordParagraphTransition = {
+export type WordParagraphTransition = {
   actionId: string; fromGeneration: number; toGeneration: number; previousFocusAddress: string;
   focusAddress: string; insertedIndex: number; delta: 1 | -1;
+  previousCaret?: number; caret?: number;
 };
 
 export class WordActionError extends Error {
@@ -53,7 +56,7 @@ function bodyIndex(address: string | undefined) {
 }
 
 export function parseWordTransition(raw: string | null, request: WordRequest, generation: number): WordParagraphTransition | undefined {
-  if (!raw || raw.length > 512 || !['insertParagraph', 'undo', 'redo'].includes(request.kind)) return;
+  if (!raw || raw.length > 512 || !['insertParagraph', 'splitParagraph', 'undo', 'redo'].includes(request.kind)) return;
   let value: Partial<WordParagraphTransition> | null;
   try { value = JSON.parse(raw); } catch { return; }
   if (!value || value.actionId !== request.actionId || value.fromGeneration !== request.generation ||
@@ -65,8 +68,14 @@ export function parseWordTransition(raw: string | null, request: WordRequest, ge
   const anchor = value.delta === -1 ? next : previous;
   const blank = value.delta === -1 ? previous : next;
   if (blank !== inserted || anchor < 0 || (anchor !== inserted && anchor !== inserted - 1)) return;
-  if (request.kind === 'insertParagraph' && (value.previousFocusAddress !== request.args.address ||
+  const hasCaret = value.previousCaret !== undefined || value.caret !== undefined;
+  if (hasCaret && (anchor !== inserted - 1 || typeof value.previousCaret !== 'number' || typeof value.caret !== 'number' ||
+    !Number.isSafeInteger(value.previousCaret) || !Number.isSafeInteger(value.caret) ||
+    (value.delta === -1 ? value.previousCaret !== 0 || value.caret <= 0 : value.previousCaret <= 0 || value.caret !== 0))) return;
+  if (request.kind === 'insertParagraph' && (hasCaret || value.previousFocusAddress !== request.args.address ||
     inserted !== anchor + (request.args.side === 'after' ? 1 : 0))) return;
+  if (request.kind === 'splitParagraph' && (!hasCaret || value.previousFocusAddress !== request.args.address ||
+    value.previousCaret !== request.args.offset)) return;
   return value as WordParagraphTransition;
 }
 
@@ -87,7 +96,8 @@ export async function sendWordRequest(url: string, action: WordRequest) {
     if (isWordResult(body) && body.generation === action.generation + 1) {
       const raw = response.headers.get(transitionHeader);
       const transition = parseWordTransition(raw, action, body.generation);
-      return { state: body, transition, unsafeTransition: !transition && (raw !== null || action.kind === 'insertParagraph') };
+      return { state: body, transition, unsafeTransition: !transition && (raw !== null ||
+        action.kind === 'insertParagraph' || action.kind === 'splitParagraph') };
     }
   }
   throw new WordActionError('无法确认 Word 操作是否成功。请重试上一次操作。', undefined, true);

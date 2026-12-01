@@ -13,6 +13,7 @@ const icons = {
   retry: <><path d="M18.5 8a7 7 0 1 0 .3 7M19 4v5h-5"/><path d="M19 4v5h-5" stroke={accent}/></>,
   insertBefore: <><path d="M5 14h14M5 19h10"/><path d="M12 3v7M8.5 6.5h7" stroke={accent}/></>,
   insertAfter: <><path d="M5 5h14M5 10h10"/><path d="M12 14v7M8.5 17.5h7" stroke={accent}/></>,
+  split: <><path d="M4 5h15M4 9h8M11 16h9M11 20h9"/><path d="M8 12v8m-3-3 3 3 3-3" stroke={accent}/></>,
   find: <><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5 5" stroke={accent}/></>,
   minus: <path d="M5 12h14"/>,
   plus: <path d="M5 12h14M12 5v14"/>,
@@ -20,24 +21,27 @@ const icons = {
 
 export const wordZoomLevels = [50, 65, 80, 100, 125, 150, 175, 200];
 
-function Command({ icon, label, shortLabel = label, shortcut, disabled, iconOnly, expanded, controls, onClick }: {
+function Command({ icon, label, shortLabel = label, shortcut, disabled, iconOnly, expanded, controls, retainCaret, onClick }: {
   icon: keyof typeof icons; label: string; shortLabel?: string; shortcut?: string; disabled?: boolean; iconOnly?: boolean; onClick: () => void;
   expanded?: boolean; controls?: string;
+  retainCaret?: boolean;
 }) {
   return <button type="button" aria-label={label} title={shortcut ? `${label} · ${shortcut}` : label}
     aria-keyshortcuts={shortcut?.replace(/\s/g,'').replace('Ctrl+', 'Control+')} aria-expanded={expanded} aria-controls={controls}
-    disabled={disabled} onClick={onClick}>
+    disabled={disabled} data-word-retain-caret={retainCaret || undefined}
+    onPointerDown={retainCaret ? event => { if (event.button===0) event.preventDefault(); } : undefined} onClick={onClick}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
       strokeLinejoin="round" focusable="false" aria-hidden="true">{icons[icon]}</svg>
     {!iconOnly && <span>{shortLabel}</span>}
   </button>;
 }
 
-export function WordToolbar({ editor, hasSelection, insertion, begin, insert, history, retry, zoom, setZoom, find }: {
+export function WordToolbar({ editor, hasSelection, insertion, begin, insert, history, retry, zoom, setZoom, find, split }: {
   editor: WordEditorModel; hasSelection: boolean; insertion?: {before:boolean; after:boolean}; begin: () => void;
   insert: (side:WordParagraphSide) => void; history: (direction:'undo'|'redo') => void; retry: () => void;
   zoom: number; setZoom: (zoom: number) => void;
   find: { visible:boolean; id:string; shortcut:string; toggle:()=>void };
+  split: { enabled:boolean; run:()=>void };
 }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const inputBlocked = editor.busy || editor.composing || editor.retryPending;
@@ -59,6 +63,7 @@ export function WordToolbar({ editor, hasSelection, insertion, begin, insert, hi
         {editor.draft ? <>
           <Command icon="apply" label="应用段落" shortcut="Enter" disabled={blocked} onClick={() => void editor.apply()}/>
           <Command icon="cancel" label="取消段落编辑" shortcut="Escape" disabled={inputBlocked} onClick={editor.cancel}/>
+          <Command icon="split" label="拆分段落" disabled={blocked || !split.enabled} retainCaret onClick={split.run}/>
         </> : <Command icon="edit" label="编辑段落" disabled={blocked || !hasSelection} onClick={begin}/>}
       </div>
       {insertion && <div className="word-toolbar-group" role="group" aria-label="插入段落">
