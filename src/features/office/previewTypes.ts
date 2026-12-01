@@ -18,6 +18,9 @@ export type PageLayout = {
 export type WordBlock = { paragraph?: WordParagraph; table?: WordTable; pageBreak?: 'before' | 'explicit' };
 export type WordParagraph = {
   editIndex?: number;
+  editAddress?: string;
+  editText?: string;
+  readOnlyReason?: 'document' | 'field' | 'link' | 'revision' | 'protected' | 'structure';
   runs: WordRun[];
   heading: number;
   align?: 'center' | 'right' | 'justify';

@@ -1,0 +1,108 @@
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import type { WordEditorModel, WordSelection } from './wordEditorTypes';
+
+export function wordInputIsComposing(event: KeyboardEvent, composing: boolean) {
+  return composing || event.nativeEvent.isComposing || event.keyCode === 229;
+}
+
+export function wordSelection(element: HTMLElement): WordSelection | undefined {
+  const selection = element.ownerDocument.getSelection();
+  if (!selection?.rangeCount) return;
+  return offsetsIn(element, selection.getRangeAt(0));
+}
+
+function offsetsIn(element: HTMLElement, range: AbstractRange): WordSelection | undefined {
+  if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
+  const prefix = element.ownerDocument.createRange();
+  prefix.selectNodeContents(element);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const start = prefix.toString().length;
+  prefix.setEnd(range.endContainer, range.endOffset);
+  return { start, end: prefix.toString().length };
+}
+
+function selectText(element: HTMLElement, offsets?: WordSelection) {
+  const document = element.ownerDocument;
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  if (offsets) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const end = offset + (node.textContent?.length ?? 0);
+      if (offsets.start >= offset && offsets.start <= end) range.setStart(node, offsets.start - offset);
+      if (offsets.end <= end) {
+        range.setEnd(node, Math.max(0, offsets.end - offset));
+        break;
+      }
+      offset = end;
+    }
+  }
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+export function WordInlineEditor({ editor, children }: { editor: WordEditorModel; children: ReactNode }) {
+  const element = useRef<HTMLSpanElement>(null);
+  const composing = useRef(false);
+  const original = useRef(children);
+  const initialSelection = useRef(editor.draft?.selection);
+  const inputRange = useRef<WordSelection | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const field = element.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    selectText(field, initialSelection.current);
+    const beforeInput = (event: InputEvent) => {
+      if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
+        if (!event.isComposing) event.preventDefault();
+        return;
+      }
+      if (inputRange.current && composing.current) return;
+      const range = event.getTargetRanges()[0];
+      inputRange.current = range ? offsetsIn(field, range) : undefined;
+    };
+    field.addEventListener('beforeinput', beforeInput);
+    return () => field.removeEventListener('beforeinput', beforeInput);
+  }, []);
+
+  const locked = editor.busy || editor.retryPending;
+  return <span ref={element} className="word-inline-editor" role="textbox" aria-label="段落文本"
+    aria-keyshortcuts="Enter Escape" aria-readonly={locked || undefined} tabIndex={0}
+    contentEditable={locked ? false : 'plaintext-only'} suppressContentEditableWarning
+    onCompositionStart={() => { composing.current = true; editor.compose(true); }}
+    onCompositionEnd={event => {
+      composing.current = false;
+      editor.compose(false, event.currentTarget.textContent ?? '', inputRange.current);
+      inputRange.current = undefined;
+    }}
+    onInput={event => {
+      if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) {
+        editor.change(event.currentTarget.textContent ?? '', inputRange.current);
+        inputRange.current = undefined;
+      }
+    }}
+    onKeyDown={event => {
+      if (wordInputIsComposing(event, composing.current || editor.composing)) return;
+      if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.shiftKey && !event.repeat) void editor.apply();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        editor.cancel();
+      }
+    }}
+    onPaste={event => {
+      const text = event.clipboardData.getData('text/plain');
+      if (!/[\r\n\t]/.test(text)) return;
+      event.preventDefault();
+      if (!composing.current && !locked) {
+        event.currentTarget.ownerDocument.execCommand('insertText', false, text.replace(/[\r\n\t]+/g, ' '));
+      }
+    }}
+    onDrop={event => event.preventDefault()}>{original.current}</span>;
+}

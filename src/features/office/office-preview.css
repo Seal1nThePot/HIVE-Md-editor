@@ -78,6 +78,60 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
   color: var(--office-preview-ink);
 }
 
+.word-document {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.word-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3em;
+  padding: .35em .6em;
+  border-bottom: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-ribbon-title-bg, #282c33);
+  color: var(--hive-ribbon-title-text, #f3f4f6);
+  font-size: calc(11px * var(--text-scale, 1));
+}
+
+.word-toolbar-group, .word-toolbar-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .2em;
+}
+
+.word-toolbar-group { padding-inline-end: .4em; border-inline-end: 1px solid var(--hive-ribbon-border); }
+.word-toolbar-view { flex-wrap: nowrap; }
+.word-toolbar-status { margin-inline: .3em; }
+.word-toolbar-confirm { flex-basis: 100%; padding: .25em .4em; }
+.word-toolbar-confirm span { margin-inline-end: .25em; }
+
+.word-toolbar button, .word-toolbar select {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
+  min-height: calc(27px * var(--ui-scale, 1));
+  padding: .2em .42em;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.word-toolbar button svg { width: 1.45em; height: 1.45em; }
+.word-toolbar select option { background: var(--hive-popup-bg, #282c33); color: var(--hive-popup-text, #f3f4f6); }
+.word-toolbar button:hover:not(:disabled), .word-toolbar select:hover { background: var(--hive-selection-bg); color: var(--hive-selection-text); }
+.word-toolbar :is(button, select):focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
+.word-toolbar button:disabled { opacity: .55; }
+
 .word-preview-pages {
   display: flex;
   flex-direction: column;
@@ -116,6 +170,9 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
 }
 
 .word-preview-paragraph img { max-width: 100%; height: auto; vertical-align: middle; object-fit: contain; }
+.word-preview-paragraph[data-word-selected] { box-shadow: inset 2px 0 var(--hive-accent); }
+.word-inline-editor { display: block; min-width: 0; white-space: inherit; overflow-wrap: inherit; outline: none; }
+.word-inline-editor[aria-readonly=true] { cursor: wait; }
 .word-preview-table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; }
 .word-preview-table td { border: 1px solid var(--office-preview-table-border); padding: 4px 6px; vertical-align: top; }
 

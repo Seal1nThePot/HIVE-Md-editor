@@ -5,9 +5,12 @@ import { OfficePreview } from './OfficePreview';
 import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
   type ExcelFitSource, type ExcelFitSourceRequest, type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
+import type { WordDraft, WordEditorModel, WordSelection } from './wordEditorTypes';
+import { sendWordRequest, wordChange, WordActionError, type WordAction, type WordChange, type WordRequest } from './wordSession';
 import './office.css';
 
 const message = (error: unknown) => error instanceof Error ? localDocumentError(error) : String(error);
+const wordConflictMessage = '磁盘上的文件已更改。当前标签页保留了本地修改。可复制需要保留的内容，再放弃修改并重新打开文件。';
 
 type PreviewSave = { revision: number; content: PreviewContent };
 type ExcelOfficeState = {
@@ -19,10 +22,20 @@ type ExcelOfficeState = {
   commitDraft?: () => Promise<boolean>;
   pending?: { payload: string; id: string };
 };
+type WordOfficeState = {
+  generation: number;
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  conflict: boolean;
+  draft?: WordDraft;
+  pending?: WordRequest;
+};
 type ActiveOffice = {
   session: OfficeSession;
   preview: PreviewContent;
   excel?: ExcelOfficeState;
+  word?: WordOfficeState;
   draft?: OfficeEditDraft;
   editElement?: HTMLElement;
   dirty: boolean;
@@ -59,6 +72,9 @@ export function useOffice(onFocus?: () => void) {
         session, preview: content, dirty: false, composing: false,
         excel: session.format === 'xlsx' && isExcelDailyDocument(content)
           ? { generation: 0, dirty: false, draftDirty: false, canUndo: false, canRedo: false }
+          : undefined,
+        word: content.kind === 'word'
+          ? { generation: 0, dirty: false, canUndo: false, canRedo: false, conflict: false }
           : undefined,
       };
       setStatus('');
@@ -158,9 +174,109 @@ export function useOffice(onFocus?: () => void) {
     return true;
   }
 
+  function publishWord(owner: ActiveOffice, word: WordOfficeState) {
+    owner.dirty = word.dirty || !!word.draft && word.draft.original !== word.draft.value;
+    publish();
+  }
+
+  function beginWordEdit(address: string, value: string, selection?: WordSelection) {
+    const owner = active.current;
+    const word = owner?.word;
+    if (!owner?.session.editable || !word || word.draft || word.pending || owner.composing || operation.current) return;
+    word.draft = { address, original: value, value, selection };
+    setError('');
+    publishWord(owner, word);
+  }
+
+  function changeWordEdit(value: string, range?: WordSelection) {
+    const owner = active.current;
+    const word = owner?.word;
+    const draft = word?.draft;
+    if (!owner || !word || !draft || draft.value === value || word.pending || operation.current) return;
+    const replacementRange = value === draft.original ? undefined :
+      draft.value === draft.original ? range : draft.replacementRange;
+    word.draft = { ...draft, value, replacementRange };
+    if (owner.dirty !== (word.dirty || value !== draft.original)) {
+      setStatus('');
+      publishWord(owner, word);
+    }
+  }
+
+  function composeWordEdit(composing: boolean, value?: string, range?: WordSelection) {
+    const owner = active.current;
+    if (!owner?.word?.draft) return;
+    owner.composing = composing;
+    if (value !== undefined) changeWordEdit(value, range);
+    publish();
+  }
+
+  function cancelWordEdit() {
+    const owner = active.current;
+    const word = owner?.word;
+    if (!owner || !word || word.pending || owner.composing || operation.current) return;
+    word.draft = undefined;
+    setError('');
+    publishWord(owner, word);
+  }
+
+  async function performWordAction(owner: ActiveOffice, word: WordOfficeState, kind: WordAction, args?: WordChange) {
+    const request = word.pending ?? { generation: word.generation, actionId: crypto.randomUUID(), kind, args };
+    word.pending = request;
+    try {
+      const result = await sendWordRequest(officePreviewPath(owner.session) + '/word', request);
+      word.pending = undefined;
+      word.generation = result.generation;
+      word.dirty = result.dirty;
+      word.canUndo = result.canUndo;
+      word.canRedo = result.canRedo;
+      if (request.kind === 'edit' || request.kind === 'discard') word.draft = undefined;
+      if (request.kind === 'save' || request.kind === 'discard') word.conflict = false;
+      owner.session = { ...owner.session, revision: result.revision, dirty: result.dirty };
+      owner.preview = result.content;
+      setStatus(request.kind === 'save' ? '已保存' : request.kind === 'discard' ? '已放弃未保存修改' : '');
+      publishWord(owner, word);
+    } catch (failure) {
+      if (!(failure instanceof WordActionError && failure.requestUncertain)) word.pending = undefined;
+      if (failure instanceof WordActionError && failure.code === 'OFFICE_DISK_CONFLICT') word.conflict = true;
+      publishWord(owner, word);
+      if (failure instanceof WordActionError && failure.code === 'OFFICE_DISK_CONFLICT') throw new Error(wordConflictMessage);
+      throw failure;
+    }
+  }
+
+  async function applyWordDraft(owner: ActiveOffice, word: WordOfficeState) {
+    if (!word.draft) return;
+    if (word.draft.original !== word.draft.value) {
+      await performWordAction(owner, word, 'edit', wordChange(word.draft));
+    } else {
+      word.draft = undefined;
+      publishWord(owner, word);
+    }
+  }
+
+  function wordCommand(kind: 'apply' | 'retry' | Exclude<WordAction, 'edit'>) {
+    const owner = active.current;
+    const word = owner?.word;
+    if (!owner?.session.editable || !word || owner.composing || operation.current) return Promise.resolve(false);
+    if (word.pending ? kind !== 'retry' : kind === 'retry') return Promise.resolve(false);
+    return run(async () => {
+      if (kind === 'apply' || kind === 'save') {
+        await applyWordDraft(owner, word);
+        if (kind === 'save' && word.dirty) await performWordAction(owner, word, 'save');
+      } else if (kind === 'retry') {
+        await performWordAction(owner, word, word.pending!.kind);
+      } else {
+        if ((kind === 'undo' || kind === 'redo') && word.draft) return false;
+        await performWordAction(owner, word, kind);
+      }
+      return true;
+    });
+  }
+
   function requireCleanPreview(owner: ActiveOffice) {
     if (owner.composing) throw new Error('请先完成当前 Office 输入。');
     if (owner.excel?.pending) throw new Error('请先重试上一次 Excel 操作，确认它是否已应用。');
+    if (owner.word?.pending) throw new Error('请先重试上一次 Word 操作，确认它是否已应用。');
     if (owner.dirty) throw new Error('Office 文档有未保存的修改。请保存或放弃修改后重试。');
     return true;
   }
@@ -279,6 +395,7 @@ export function useOffice(onFocus?: () => void) {
     const owner = active.current;
     if (!owner) return Promise.resolve(true);
     if (owner.excel) return saveExcel(owner);
+    if (owner.word) return wordCommand('save');
     return owner.session.editable ? run(() => savePreview(owner)) : Promise.resolve(false);
   }
 
@@ -299,6 +416,19 @@ export function useOffice(onFocus?: () => void) {
   }
 
   const editable = !!document?.session.editable;
+  const wordState = document?.word;
+  const word: WordEditorModel | undefined = wordState ? {
+    editable, busy, composing: document.composing, dirty: document.dirty, draft: wordState.draft,
+    canUndo: wordState.canUndo, canRedo: wordState.canRedo,
+    canSave: document.dirty && !wordState.pending, canDiscard: wordState.dirty,
+    status: wordState.pending ? '操作待确认' : busy ? '处理中…' : !editable ? '只读预览' :
+      wordState.conflict ? '磁盘文件有外部修改' : document.dirty ? '有未保存的修改' : status || '可编辑',
+    error: error || (wordState.conflict ? wordConflictMessage : ''),
+    begin: beginWordEdit, change: changeWordEdit, compose: composeWordEdit, cancel: cancelWordEdit,
+    apply: () => wordCommand('apply'), save: () => wordCommand('save'),
+    undo: () => wordCommand('undo'), redo: () => wordCommand('redo'), discard: () => wordCommand('discard'),
+    retryPending: !!wordState.pending && !busy, retry: () => wordCommand('retry'),
+  } : undefined;
   const excel: ExcelEditorModel | undefined = document?.excel ? {
     busy, generation: document.excel.generation, revision: document.session.revision,
     dirty: document.dirty, canUndo: document.excel.canUndo, canRedo: document.excel.canRedo,
@@ -306,10 +436,10 @@ export function useOffice(onFocus?: () => void) {
     action: excelAction, viewport: excelViewport, fitSource: excelFitSource, setDraftState: setExcelDraftState,
     registerDraftCommit: registerExcelDraftCommit,
   } : undefined;
-  const surface = document && <section className="office-panel" aria-label={excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
+  const surface = document && <section className="office-panel" aria-label={word ? 'Word 文档' : excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
     onFocusCapture={onFocus}>
-    {error && <p className="office-error" role="alert">{error}</p>}
-    <OfficePreview key={document.session.sessionId} content={document.preview} excel={excel} editing={editable && !excel ? {
+    {!word && error && <p className="office-error" role="alert">{error}</p>}
+    <OfficePreview key={document.session.sessionId} content={document.preview} excel={excel} word={word} editing={editable && !excel && !word ? {
       draft: document.draft, busy, composing: document.composing, begin: beginPreviewEdit,
       change: updatePreviewEdit, compose: composePreviewEdit, cancel: cancelPreviewEdit,
     } : undefined}/>
@@ -318,7 +448,7 @@ export function useOffice(onFocus?: () => void) {
   return {
     open, save, close, surface, prepareExit,
     active: !!document, session: document?.session ?? null, ready: !!document, dirty: !!document?.dirty, status,
-    canSave: !!document?.dirty && !busy && !document.composing,
+    canSave: !!document?.dirty && !busy && !document.composing && !wordState?.pending,
     busy, editable, composing: !!document?.composing, openError: !document ? error : '',
   };
 }
