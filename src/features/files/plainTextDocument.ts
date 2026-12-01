@@ -35,7 +35,16 @@ export function updatePlainText(previous: string, raw: string, next: string, pre
   while (newBreaks.length < inserted) newBreaks.push(preferred);
   const updated = [...breaks.slice(0, leading), ...newBreaks, ...breaks.slice(leading + replaced)];
   let index = 0;
-  return next.replace(/\n/g, () => updated[index++]);
+  let previousOffset = -2;
+  let previousEnding = '';
+  return next.replace(/\n/g, (_match, offset: number) => {
+    let ending = updated[index++];
+    // Adjacent standalone CR and LF would otherwise become a single CRLF.
+    if (offset === previousOffset + 1 && previousEnding === '\r' && ending === '\n') ending = '\r\n';
+    previousOffset = offset;
+    previousEnding = ending;
+    return ending;
+  });
 }
 
 export class PlainTextDocument {
