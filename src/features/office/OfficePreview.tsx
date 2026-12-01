@@ -4,6 +4,7 @@ import { ExcelPreview } from './ExcelPreview';
 import { isExcelDailyDocument, type ExcelEditorModel } from './excelDailyTypes';
 import { WordPreview } from './WordPreview';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
+import type { WordEditorModel } from './wordEditorTypes';
 import './office-preview.css';
 
 type PreviewEditing = {
@@ -51,26 +52,23 @@ function DraftEditor({ editing, draft }: { editing: PreviewEditing; draft: Offic
   </div>;
 }
 
-export function OfficePreview({ content, editing, excel }: {
-  content: PreviewContent; editing?: PreviewEditing; excel?: ExcelEditorModel;
+export function OfficePreview({ content, editing, excel, word }: {
+  content: PreviewContent; editing?: PreviewEditing; excel?: ExcelEditorModel; word?: WordEditorModel;
 }) {
+  if (content.kind === 'word') return word && <WordPreview document={content} editor={word}/>;
   const draft = editing?.draft;
   const target = draft?.target;
-  const calculation = content.kind === 'cell' ? content.formulaCalculation : undefined;
+  const calculation = content.formulaCalculation;
   const warnings = excel ? content.warnings.filter(warning => warning !== '每张工作表显示前 300 行、前 60 列。') : content.warnings;
   return <>
-    {editing && <p className="office-preview-notice">
-      {content.kind === 'word' ? '双击可编辑的段落，或选中后按 Enter。' : '双击或按 Enter 编辑单元格。保存时重算受影响且受支持的公式。'}
-    </p>}
+    {editing && <p className="office-preview-notice">双击或按 Enter 编辑单元格。保存时重算受影响且受支持的公式。</p>}
     {calculation && <p className="office-preview-notice" role="status">{calculation.limited ? '工作簿超过当前重算容量，已保存输入。' :
       `本次重算 ${calculation.recalculated} 个公式，${calculation.skipped} 个公式未重算。`}</p>}
     {warnings.length > 0 && <ul className="office-preview-notice" aria-label="Office 预览提示">
       {warnings.map(warning => <li key={warning}>{warning}</li>)}
     </ul>}
     {editing && draft && <DraftEditor editing={editing} draft={draft}/>}
-    {content.kind === 'word' ? <WordPreview document={content} onEdit={editing?.begin}
-      editing={target && 'paragraph' in target ? target.paragraph : undefined}/> :
-      excel && isExcelDailyDocument(content) ? <ExcelDailyEditor document={content} editor={excel}/> : <ExcelPreview document={content}
+    {excel && isExcelDailyDocument(content) ? <ExcelDailyEditor document={content} editor={excel}/> : <ExcelPreview document={content}
       onEdit={editing?.begin} editing={target && 'sheet' in target ? target.address : undefined}/>}
   </>;
 }

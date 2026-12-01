@@ -15,7 +15,8 @@ type OfficeDocumentBarProps = {
 };
 
 export default function OfficeDocumentBar({ kind, editable, status, ready, busy, composing, dirty, canSave, save, close }: OfficeDocumentBarProps) {
-  return <div className="office-document-bar" data-office-kind={kind} aria-label={`${kind === 'word' ? 'Word' : 'Excel'} 文档操作`}>
+  if (kind === 'word') return null;
+  return <div className="office-document-bar" data-office-kind={kind} aria-label="Excel 文档操作">
     <div className="office-document-files" role="group" aria-label="文件操作">
       {editable && <button type="button" onClick={save} disabled={!canSave}><Save size={14}/><span>保存</span></button>}
       <button type="button" onClick={close} disabled={busy || composing}><X size={14}/><span>关闭</span></button>
