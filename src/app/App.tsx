@@ -434,9 +434,11 @@ function WritingApp({initialPlacement,capturePlacement}:{
     runEditorCommand(command,{target,onDialog:setDialog,onError:setError,openSearch:()=>{workspace.open('search');requestAnimationFrame(()=>{const owner=desktopPanels.windows.get('search')?.document||document;const input=owner.querySelector<HTMLInputElement>(replaceSearch?'[data-replace-input]':'[data-find-input]');input?.focus();input?.select();});}});
   }
   sessionCallbacks.current.ready = (id, next) => {
-    const session = sessions.current.get(id)!;
-    if (!next && session.view) captureEditorView(session);
+    const session = sessions.current.get(id);
+    if (!next && session) captureEditorView(session);
     sessionScrollBindings.current.get(id)?.();sessionScrollBindings.current.delete(id);
+    // The editor may unmount after its transient tab has removed the session.
+    if (!session) return;
     session.view = next;
     if(next)session.state=next.state;
     if(next){
@@ -459,7 +461,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
     }
   };
   sessionCallbacks.current.update = (id, update) => {
-    const session = sessions.current.get(id)!;
+    const session = sessions.current.get(id);
+    if (!session) return;
     if(update.docChanged&&session.disk?.path&&!syncingSessions.current)
       for(const transaction of update.transactions)humanHistory.track(id,session.disk.path,transaction);
     session.state = update.state;
