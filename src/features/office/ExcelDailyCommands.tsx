@@ -259,7 +259,7 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
           readOnly={!!sheet.filter} required/></label>
         <div className="excel-daily-command-row">
           {sheet.filter
-            ? <button type="button" disabled={readOnly || !sheet.filter.editable} onClick={() => void update('filter', { clear: true })}>关闭筛选</button>
+            ? <button type="button" disabled={readOnly || !(sheet.filter.canClear ?? sheet.filter.editable)} onClick={() => void update('filter', { clear: true })}>关闭筛选</button>
             : <button type="submit" disabled={readOnly}>启用筛选</button>}
           {sheet.filter && !sheet.filter.editable && <span>该工作表的筛选为只读</span>}
         </div>

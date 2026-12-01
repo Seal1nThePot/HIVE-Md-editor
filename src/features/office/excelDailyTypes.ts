@@ -4,7 +4,7 @@ export type ExcelScalarType = 'number' | 'text' | 'boolean' | 'blank' | 'formula
 export type ExcelScalar = { type: ExcelScalarType; value: string };
 export type ExcelChange = ExcelScalar & { address: string };
 export type ExcelFilterColumn = { column: number; selected: string[] | null; options: { value: string; label: string }[] };
-export type ExcelFilter = { range: string; editable: boolean; columns: ExcelFilterColumn[] };
+export type ExcelFilter = { range: string; editable: boolean; canClear?: boolean; columns: ExcelFilterColumn[] };
 export type ExcelValidationOption = { type: 'text' | 'number' | 'boolean'; value: string };
 export type ExcelValidation = {
   ranges: string[]; values?: string[]; sourceRange?: string; allowBlank: boolean; options: ExcelValidationOption[]; editable: boolean;
