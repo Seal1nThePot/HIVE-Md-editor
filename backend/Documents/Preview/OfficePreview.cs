@@ -110,7 +110,7 @@ sealed partial class OfficePreview(string scratch) : IDisposable
             var type = extension == ".docx" ? WordContentType : ExcelContentType;
             using var package = new OpenXmlPackage(path, type);
             var content = Read(package, type, !package.Signed && CanEditPath(path));
-            var data = Serialize(content, ContentLimit);
+            var data = content is WordDocument wordPreview ? SerializeWord(wordPreview, ContentLimit, document => document) : Serialize(content, ContentLimit);
             var targets = EditableTargets.From(content);
             var editable = targets.Any || content is ExcelDocument { Editable: true } ||
                 content is WordDocument word && WordHasEditableParagraphs(word);
@@ -249,7 +249,8 @@ sealed partial class OfficePreview(string scratch) : IDisposable
                 var content = Read(package, session.ContentType, offerEdits: true, calculation);
                 targets = EditableTargets.From(content);
                 Require(targets.Allows(edit) && SavedValueMatches(content, edit), "无法验证保存后的 Office 修改，已保留原文件。", 422);
-                response = Serialize(new { revision, content }, ContentLimit + 128);
+                response = content is WordDocument wordPreview ? SerializeWord(wordPreview, ContentLimit + 128, document => new { revision, content = document }) :
+                    Serialize(new { revision, content }, ContentLimit + 128);
                 if (replay) return response;
                 baseline = await package.HashAsync(cancel);
             }

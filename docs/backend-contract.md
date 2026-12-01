@@ -14,6 +14,12 @@ Electron 私有通道在用户选择本地文件或从仓库文件树打开时�
 
 旧单段落客户端仍可使用预览根路径的单行写入请求。进入 Word 工作区后，提交使用 Word 工作区接口。
 
+Word 页眉页脚只读预览原型使用可选的文档 `stories: { [id]: { blocks, images? } }`，每个不同的内部部件仅出现一次。段落沿用正文的样式和文本结构，块内可引用该 story 自己的图片键，且不含编辑地址。
+
+分节 `stories` 可包含 `titlePage`、`evenAndOddPages`、`header` 和 `footer` 各自的 `default`、`first`、`even` 数据 ID，以及 `headerDistance`、`footerDistance` 两项 CSS 像素距离。显示顺序为已验证的首页、偶数页、普通页。仅当各自开关开启且已知当前页类型时使用特殊槽。选中的槽缺失时按空白显示，未开启特殊槽时使用 `default`。各角色及槽沿用上一节对应槽。有效空部件保留一个空 `blocks` 指向，选择后可覆盖继承内容。无效引用清除对应槽，并在警告中提示。
+
+遇到连续分节、奇偶页分节或页码重设等无法准确判断页型的场景，响应以 `pageVariantsReliable: false` 标记相关节，省略不确定的特殊槽，供消费者提示预览限制。普通静态内容仍可查阅。页眉页脚只显示包内的普通文本、样式与限额内的普通行内图片。字段缓存、表格、浮动对象和外部资源省略，保存正文时原部件及关系继续原样保留。
+
 ### Excel 工作区
 
 Excel 工作簿编辑使用 `POST /api/office-preview/{id}/excel`。请求字段为 `generation`、`actionId`、`kind`、可选 `sheetId` 和 `args`。`sheetId` 使用 OOXML 工作表 ID 的字符串形式，在工作表移动和重命名后仍可使用。响应包含 `content`、`generation`、磁盘 `revision`、`dirty`、`canUndo` 和 `canRedo`。查找另返回 `matches`。
