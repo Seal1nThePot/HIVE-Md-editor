@@ -6,9 +6,20 @@ export type BeginOfficeEdit = (target: OfficeEditTarget, value: string, element:
 
 export type WordDocument = {
   kind: 'word';
-  sections: { layout: PageLayout; blocks: WordBlock[] }[];
+  sections: WordSection[];
   images: Record<string, string>;
   warnings: string[];
+  stories?: Record<string, WordStory>;
+};
+
+export type WordSection = { layout: PageLayout; blocks: WordBlock[]; stories?: WordSectionStories };
+export type WordStory = { blocks: WordBlock[]; images?: Record<string, string> };
+export type WordStorySlot = 'default' | 'first' | 'even';
+export type WordStoryRegion = 'header' | 'footer';
+export type WordSectionStories = {
+  titlePage: boolean; evenAndOddPages: boolean;
+  header?: Partial<Record<WordStorySlot, string>>; footer?: Partial<Record<WordStorySlot, string>>;
+  headerDistance: number; footerDistance: number; pageVariantsReliable?: false;
 };
 
 export type PageLayout = {

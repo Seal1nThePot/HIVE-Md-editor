@@ -1,11 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { usePanelActivity } from '../../shared/panelActivity';
 import { usePanelDocument } from '../../shared/panelDocument';
-import type { PageLayout, WordBlock, WordDocument, WordParagraph } from './previewTypes';
+import type { PageLayout, WordBlock, WordDocument, WordParagraph, WordSection, WordStory, WordStoryRegion, WordStorySlot } from './previewTypes';
 import { WordInlineEditor, wordInputIsComposing, wordSelection } from './WordInlineEditor';
 import { WordToolbar } from './WordToolbar';
 import type { WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
 import type { WordParagraphSide } from './wordSession';
+import { wordPageStorySlot, wordStoryAt, wordStoryBand, wordStoryImages } from './wordPageStories';
 
 const fonts = '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 
@@ -50,8 +51,9 @@ function Paragraph({ paragraph, images, actions }: {
   const begin = editable && !editing ? (selection?: WordSelection) => editable.begin(paragraph, selection) : undefined;
   const children = !blank && paragraph.runs.length ? paragraph.runs.map((run, index) => {
       if (run.lineBreak) return address === undefined ? <br key={index}/> : <span key={index}>{'\n'}</span>;
-      if (run.image !== undefined) return <img key={index} src={images[run.image]} alt={run.alt ?? '文档图片'}
-        style={{ width: run.width, aspectRatio: run.width && run.height ? run.width + ' / ' + run.height : undefined }}/>;
+      if (run.image !== undefined) return Object.hasOwn(images, run.image) ?
+        <img key={index} src={images[run.image]} alt={run.alt ?? '文档图片'}
+          style={{ width: run.width, aspectRatio: run.width && run.height ? run.width + ' / ' + run.height : undefined }}/> : null;
       const style = run.style;
       return <span key={index} style={style && {
         color: style.color, fontSize: style.fontSize, fontWeight: style.bold ? 700 : undefined,
@@ -99,7 +101,8 @@ function Block({ block, images, actions }: {
   </table>;
 }
 
-type Pages = { items: { section: number; blocks: number[] }[]; oversized: boolean };
+type Page = { section: number; blocks: number[]; first: boolean; oversized: boolean; parityKnown: boolean };
+type Pages = { items: Page[]; oversized: boolean };
 
 function paginate(document: WordDocument, measurements: HTMLElement): Pages {
   const items: Pages['items'] = [];
@@ -110,8 +113,13 @@ function paginate(document: WordDocument, measurements: HTMLElement): Pages {
       element => element.getBoundingClientRect().height);
     let page: number[] = [];
     let height = 0;
+    let first = true;
+    let pageOversized = false;
     const nextPage = () => {
-      items.push({ section, blocks: page });
+      items.push({ section, blocks: page, first, oversized: pageOversized, parityKnown: !oversized });
+      oversized ||= pageOversized;
+      first = false;
+      pageOversized = false;
       page = [];
       height = 0;
     };
@@ -126,7 +134,7 @@ function paginate(document: WordDocument, measurements: HTMLElement): Pages {
       if (page.length && height + (required <= limit ? required : blockHeight) > limit + .5) nextPage();
       page.push(index);
       height += blockHeight;
-      oversized ||= blockHeight > limit + .5;
+      pageOversized ||= blockHeight > limit + .5;
     });
     nextPage();
   });
@@ -135,6 +143,54 @@ function paginate(document: WordDocument, measurements: HTMLElement): Pages {
 
 function paperStyle(layout: PageLayout): CSSProperties {
   return { width: layout.width, minHeight: layout.height, padding: [layout.top, layout.right, layout.bottom, layout.left].map(px => px + 'px').join(' ') };
+}
+
+const regions: WordStoryRegion[] = ['header', 'footer'];
+
+function pageStories(section: WordSection, slot: WordStorySlot | undefined, stories: WordDocument['stories']) {
+  if (!slot || !section.stories) return [];
+  const options = section.stories;
+  return regions.flatMap(region => {
+    const story = wordStoryAt(stories, options[region]?.[slot]);
+    const distance = region === 'header' ? options.headerDistance : options.footerDistance;
+    const style = wordStoryBand(section.layout, region, distance);
+    return story?.blocks.length && style ? [{ region, story, style }] : [];
+  });
+}
+
+function StoryBand({ region, story, slot, style }: {
+  region: WordStoryRegion; story: WordStory; slot: WordStorySlot; style: CSSProperties;
+}) {
+  const images = useMemo(() => wordStoryImages(story.images), [story.images]);
+  return <div className="word-preview-story" data-word-story-region={region} data-word-story-slot={slot} style={style}
+    role="group" aria-label={region === 'header' ? '页眉，只读' : '页脚，只读'}>
+    {story.blocks.map((block, index) => <div className="word-preview-block" key={index}><Block block={block} images={images}/></div>)}
+  </div>;
+}
+
+function useVisibleStoryPages(scroll: { readonly current: HTMLElement | null }, owner: Document, pages: Pages | undefined,
+  enabled: boolean) {
+  const [near, setNear] = useState<ReadonlySet<number> | null>(() => new Set());
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    const Observer = owner.defaultView?.IntersectionObserver;
+    if (!enabled || !pages || !container) return;
+    if (!Observer) { setNear(null); return; }
+    const observer = new Observer(entries => {
+      setNear(previous => {
+        const next = new Set(previous);
+        for (const entry of entries) {
+          const page = Number(entry.target.getAttribute('data-word-story-page'));
+          if (entry.isIntersecting) next.add(page);
+          else next.delete(page);
+        }
+        return next;
+      });
+    }, { root: container, rootMargin: '900px 0px' });
+    container.querySelectorAll('[data-word-story-page]').forEach(page => observer.observe(page));
+    return () => observer.disconnect();
+  }, [enabled, owner, pages, scroll]);
+  return near;
 }
 
 export function WordPreview({ document, editor }: {
@@ -147,6 +203,15 @@ export function WordPreview({ document, editor }: {
   const ownerDocument = usePanelDocument();
   const [measured, setMeasured] = useState<{ source: WordDocument; pages: Pages }>();
   const pages = measured?.source === document ? measured.pages : undefined;
+  const storySlots = useMemo(() => pages?.items.map(({ section, ...page }, index) => {
+    const stories = document.sections[section]?.stories;
+    return stories && wordPageStorySlot(stories, { ...page, number: index + 1 });
+  }), [document, pages]);
+  const uncertainStories = pages?.oversized && pages.items.some((page, index) => {
+    const story = document.sections[page.section]?.stories;
+    return story && story.pageVariantsReliable !== false && (story.header || story.footer) && !storySlots?.[index];
+  });
+  const storyPagesInView = useVisibleStoryPages(scroll, ownerDocument, pages, visible && !!document.stories);
   const [zoom, setZoom] = useState(100);
   const [selected, setSelected] = useState<WordParagraph>();
   const currentSelection = useRef<{ paragraph: WordParagraph; offsets?: WordSelection } | undefined>(undefined);
@@ -351,14 +416,21 @@ export function WordPreview({ document, editor }: {
     }}>
       <div ref={ruler} className="word-preview-measure" aria-hidden="true">{measureBlocks}</div>
       {pages?.oversized && <p className="office-preview-notice" role="status">超长段落或表格连续显示，页长可能超过原稿。</p>}
+      {uncertainStories && <p className="office-preview-notice" role="status">正文分页超长，相关首页或奇偶页的页眉页脚留空。</p>}
       <div className="word-preview-pages" style={{ zoom: zoom / 100 }}>
         {pages?.items.map(({ section, blocks }, index) => {
           const source = document.sections[section];
           if (!source) return null;
-          return <article key={index} className="word-preview-page" style={paperStyle(source.layout)} aria-label={'第 ' + (index + 1) + ' 页'}>
+          const slot = storySlots?.[index];
+          const bands = pageStories(source, slot, document.stories);
+          const showStories = visible && slot && (!storyPagesInView || storyPagesInView.has(index));
+          return <article key={index} className="word-preview-page" style={paperStyle(source.layout)} aria-label={'第 ' + (index + 1) + ' 页'}
+            data-word-story-page={bands.length ? index : undefined}>
+            {showStories && bands.filter(band => band.region === 'header').map(band => <StoryBand key={band.region} {...band} slot={slot}/>)}
             {blocks.map(block => source.blocks[block] && <div className="word-preview-block" key={block}>
               <Block block={source.blocks[block]} images={document.images} actions={actions}/>
             </div>)}
+            {showStories && bands.filter(band => band.region === 'footer').map(band => <StoryBand key={band.region} {...band} slot={slot}/>)}
           </article>;
         })}
       </div>

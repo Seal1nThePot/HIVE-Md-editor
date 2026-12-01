@@ -153,10 +153,18 @@ ul.office-preview-notice { padding-inline-start: 1.6rem; }
 }
 
 .word-preview-page {
+  position: relative;
   flex: none;
   box-sizing: border-box;
   background: var(--office-preview-paper);
   box-shadow: 0 2px 7px var(--office-preview-paper-shadow);
+}
+
+.word-preview-story {
+  position: absolute;
+  overflow: hidden;
+  contain: layout paint;
+  pointer-events: none;
 }
 
 .word-preview-block { display: flow-root; }
