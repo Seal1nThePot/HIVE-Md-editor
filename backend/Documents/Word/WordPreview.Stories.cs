@@ -97,11 +97,13 @@ sealed partial class WordPreview
             var section = properties[index];
             priorHeader = ReadSlots(section, "header", priorHeader);
             priorFooter = ReadSlots(section, "footer", priorFooter);
-            ambiguousPages |= section?.Element(ns + "pgNumType")?.Attribute(ns + "start") != null ||
+            var columns = section?.Element(ns + "cols");
+            ambiguousPages |= columns.Attr("num").Integer(1) > 1 || columns?.Elements(ns + "col").Skip(1).Any() == true ||
+                section?.Element(ns + "pgNumType")?.Attribute(ns + "start") != null ||
                 section?.Element(ns + "type")?.Attribute(ns + "val")?.Value is "continuous" or "oddPage" or "evenPage" or "nextColumn";
             var titlePage = StoryFlag(section?.Element(ns + "titlePg"), ns);
             var unreliable = !settingsReliable || ambiguousPages && (titlePage || evenOdd);
-            if (unreliable) source.Warnings.Add("Word 分节方式或页码编号使首页和奇偶页页眉页脚无法准确预览。");
+            if (unreliable) source.Warnings.Add("Word 分栏、分节方式或页码编号使首页和奇偶页页眉页脚无法准确预览。");
             var margins = section?.Element(ns + "pgMar");
             var maxDistance = sections[index].Layout.Height / 3;
             var header = VisibleSlots(priorHeader, unreliable);
