@@ -14,6 +14,8 @@ Excel 功能区试用入口为 `D:\HIVE context\.work\027-excel-ribbon\integrati
 
 Word、Excel、Markdown 和 TXT 合并试用入口为 `D:\HIVE context\.work\027-office-preview\integration\Start HIVE Office Preview Trial.cmd`。试用工作树为 `0.2.7-office-preview`，使用独立资料目录。应用包版本沿用 `0.2.6`。
 
+更新的本地 Office 试用入口为 `D:\HIVE context\.work\027-office-local-next\Start HIVE Office Local Next Trial.cmd`，使用同级 `office-local-next-trial-profile`。这份试用包含 Word 软换行，以及读取草稿和保存时的预览复用。应用包版本沿用 `0.2.6`。
+
 ### Hive-agent 配对
 
 - 启动器从 `K:\Hive-Core\Hive-agent` 构建 UI 和后端。产物写入 0.2.6 的外置构建目录。可通过 `HIVE_CONTEXT_AGENT_SOURCE` 指定其他源目录。首次使用先在两份源码各运行一次 `npm ci`。
@@ -76,7 +78,7 @@ npm run verify:package  # 校验 ASAR、C# 运行时和资源文件
 ### Word 局部编辑
 
 - 从左侧打开 `.docx` 后，双击可编辑段落或聚焦后按 Enter。可在同一段内替换正文或普通表格单元格的文字。按 Enter 或点「应用段落」更新工作副本并重排页面，按 Esc 或点「取消段落编辑」可放弃当前段的输入。
-- 在软换行候选中，编辑时用 Shift+Enter 在当前段内换行。粘贴的 CRLF 和 CR 会转换成段内软换行。带显式分页或分节标记的段落沿用单行写入方式。
+- 在更新的本地试用中，编辑时用 Shift+Enter 在当前段内换行。粘贴的 CRLF 和 CR 会转换成段内软换行。带显式分页或分节标记的段落沿用单行写入方式。
 - 使用文档内「撤销」「重做」或 Ctrl+Z、Ctrl+Y 恢复已应用的修改。点击「保存文档」或按 Ctrl+S 写回原文件。保存冲突时，外部文件和当前草稿都会保留。确认放弃草稿后，关闭再重开可读取磁盘上的版本。
 - 支持 50% 至 200% 的页面缩放。受保护文档以及包含字段、链接、修订或其他不支持结构的段落以只读预览显示。跨段编辑和页面结构编辑留待后续版本。
 
