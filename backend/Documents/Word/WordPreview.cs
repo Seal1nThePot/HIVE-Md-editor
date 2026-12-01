@@ -21,7 +21,7 @@ sealed record WordParagraphInsertionOptions(bool Before, bool After);
 sealed record WordParagraph(List<WordRun> Runs, int Heading, string? Align, double Before, double After, double Left,
     double Right, double FirstLine, double? LineHeight, bool FixedLineHeight, bool KeepNext, double FontSize, int? EditIndex = null,
     string? EditAddress = null, string? EditText = null, string? ReadOnlyReason = null,
-    WordParagraphInsertionOptions? ParagraphInsertion = null);
+    WordParagraphInsertionOptions? ParagraphInsertion = null, bool? CanSplit = null);
 sealed record WordRun(string? Text = null, RunStyle? Style = null, string? Image = null, double? Width = null,
     double? Height = null, string? Alt = null, bool LineBreak = false, bool PageBreak = false);
 sealed record RunStyle(string? Font, double FontSize, bool Bold, bool Italic, bool Underline, bool Strike, string? Color);

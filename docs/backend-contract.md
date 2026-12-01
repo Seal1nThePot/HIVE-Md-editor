@@ -21,6 +21,13 @@ Electron 私有通道在用户选择本地文件或从仓库文件树打开时�
 成功插入及跨过该插入的撤销、重做响应发出 `X-Hive-Word-Paragraph-Transition` 响应头，内容为 JSON 对象 `{actionId,fromGeneration,toGeneration,previousFocusAddress,focusAddress,insertedIndex,delta}`。响应正文沿用既有状态格式。`delta` 为 `1` 时，旧 `p/N` 在 `N >= insertedIndex` 时把编号加一，操作完成后聚焦新空段落。`delta` 为 `-1` 时，旧 `p/insertedIndex` 消失，较大编号减一，并聚焦原锚段。表格地址保持原值。相等的地址字符串可在不同代指向不同 XML 节点。`previousFocusAddress` 表示该动作的原侧焦点，应用应使用 `focusAddress` 重新定位到更新后的预览。
 
 客户端仅在当前文档仍为发起文档且仍在等待该动作时应用此映射。成功 POST 的响应头 `actionId` 和 `fromGeneration` 须与发出的操作匹配，`toGeneration` 须与响应正文的代相符，应用也须尚未处理更高的代。同一请求可用原 UUID、原代及原参数重放。`GET`、保存、放弃、普通文本撤销和普通文本重做均无此头。转移信息与可复用的状态正文分开存放。过期请求或丢弃草稿后应清除指向旧 `p/N` 的焦点和待提交选择，读取当前状态并让使用者重新选择。过期请求的地址不得自动与新代一起提交。
+
+#### 按光标拆分普通段落
+
+`kind: "splitParagraph"` 接收 `args: { address: "p/N", offset }`。当前工作副本中允许拆分的直属正文段落带有可选 `canSplit: true`。`offset` 是该代 `editText` 的 UTF-16 光标位置，段内软换行占一个 LF。只接受段落内部的 Unicode 文本元素边界。工具栏需要以已提交文字和当前代的单个折叠光标调用，遇到未提交草稿、非折叠选择或无法换算到 `editText` 的页面片段时应禁用。支持普通段落样式、已识别的行内格式和软换行。标题、列表、字段、链接、表格、受保护范围及未知格式拒绝。该原型未接入快捷键或界面。
+
+成功拆分和跨过拆分的撤销、重做使用同一个 `X-Hive-Word-Paragraph-Transition` 映射。`insertedIndex` 是右段编号。响应头额外带 `previousCaret` 和 `caret`，单位同请求。拆分及重做从原偏移转到右段开头 `0`，撤销将右段的开头映射到合并后原来的偏移。通过响应头确认代与动作匹配后，客户端才能重新定位。保存及状态读取无此头。
+
 #### 页眉页脚只读预览
 
 Word 页眉页脚使用可选的文档 `stories: { [id]: { blocks, images? } }`，每个不同的内部部件仅出现一次。段落沿用正文的样式和文本结构，块内可引用该 story 自己的图片键，且不含编辑地址。

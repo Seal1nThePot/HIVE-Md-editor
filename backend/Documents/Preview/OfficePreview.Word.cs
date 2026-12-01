@@ -188,8 +188,12 @@ sealed partial class OfficePreview
                     Require(await Snapshot(current.Path, candidate, cancel) == current.Hash, "Word 工作副本已变化。", 409);
                     WordMutation? edit;
                     using (var package = new OpenXmlPackage(candidate, WordContentType))
-                        edit = action.Paragraph is { } insert ? WordLocalEdit.InsertParagraph(package, insert) :
-                            WordLocalEdit.Apply(package, action.Edit!);
+                        edit = action.Kind switch
+                        {
+                            "insertParagraph" => WordLocalEdit.InsertParagraph(package, action.Paragraph!),
+                            "splitParagraph" => WordLocalEdit.SplitParagraph(package, action.Split!),
+                            _ => WordLocalEdit.Apply(package, action.Edit!),
+                        };
                     if (edit == null)
                     {
                         response = WordResponse(current, generation, revision, dirty, state.CanUndo, state.CanRedo);
