@@ -44,7 +44,7 @@ sealed partial class OfficePreview
         return WordResponse(package, generation, revision, dirty, canUndo, canRedo);
     }
 
-    async Task<byte[]> WorkOnWord(string id, WordWorkingRequest? action, CancellationToken cancel)
+    async Task<(byte[] Data, WordParagraphTransition? Transition)> WorkOnWord(string id, WordWorkingRequest? action, CancellationToken cancel)
     {
         Session session;
         lock (sessions)
@@ -60,9 +60,15 @@ sealed partial class OfficePreview
         {
             if (action != null)
             {
-                if (session.Word?.Replay(action) is { } replay)
+                if (session.Word is { } history && history.Replay(action) is { } replay)
                 {
                     if (action.Kind == "save") await CheckWordBaseline(session, target, cancel);
+                    if (replay.Transition != null)
+                    {
+                        var frame = history.Current;
+                        using var package = new OpenXmlPackage(frame.Path, WordContentType);
+                        await CheckWordWorkingCopy(package, frame, cancel);
+                    }
                     return replay;
                 }
                 if (action.Generation != (session.Word?.Generation ?? 0))
@@ -78,12 +84,13 @@ sealed partial class OfficePreview
                 using var package = new OpenXmlPackage(current.Path, WordContentType);
                 // The last action already serialized this generation. Verify the opened copy before reusing it.
                 if (state.CurrentResponse is { } retained && await package.HashAsync(cancel) == current.Hash)
-                    return retained;
-                return WordResponse(package, state.Generation, revision, dirty, state.CanUndo, state.CanRedo);
+                    return (retained, null);
+                return (WordResponse(package, state.Generation, revision, dirty, state.CanUndo, state.CanRedo), null);
             }
 
             var generation = checked(state.Generation + 1);
             byte[] response;
+            WordParagraphTransition? transition = null;
             switch (action.Kind)
             {
                 case "undo":
@@ -91,8 +98,19 @@ sealed partial class OfficePreview
                     var direction = action.Kind == "undo" ? -1 : 1;
                     var selected = state.Find(direction);
                     Require(selected != null, direction < 0 ? "没有可撤销的 Word 操作。" : "没有可重做的 Word 操作。", 409);
-                    response = WordResponse(selected, generation, revision, selected.Hash != session.Baseline,
-                        state.Find(direction - 1) != null, state.Find(direction + 1) != null);
+                    var insertion = (direction < 0 ? current : selected).Insertion;
+                    using (var destination = new OpenXmlPackage(selected.Path, WordContentType))
+                    {
+                        if (insertion != null)
+                        {
+                            using var source = new OpenXmlPackage(current.Path, WordContentType);
+                            await CheckWordWorkingCopy(source, current, cancel);
+                            await CheckWordWorkingCopy(destination, selected, cancel);
+                            transition = insertion.Transition(action, generation, reverse: direction < 0);
+                        }
+                        response = WordResponse(destination, generation, revision, selected.Hash != session.Baseline,
+                            state.Find(direction - 1) != null, state.Find(direction + 1) != null);
+                    }
                     state.Move(direction);
                     break;
                 case "discard":
@@ -104,7 +122,7 @@ sealed partial class OfficePreview
                     Require(CanEditPath(target), "Word 原文件暂不可写，请检查文件的属性和位置。", 409);
                     using (var package = new OpenXmlPackage(current.Path, WordContentType))
                     {
-                        Require(await package.HashAsync(cancel) == current.Hash, "Word 工作副本已变化。", 409);
+                        await CheckWordWorkingCopy(package, current, cancel);
                         if (dirty) revision = checked(revision + 1);
                         response = WordResponse(package, generation, revision, false, state.CanUndo, state.CanRedo);
                         if (dirty) await Publish(current.Path, target, session.Baseline, backups, cancel);
@@ -119,7 +137,8 @@ sealed partial class OfficePreview
                     Require(await Snapshot(current.Path, candidate, cancel) == current.Hash, "Word 工作副本已变化。", 409);
                     WordMutation? edit;
                     using (var package = new OpenXmlPackage(candidate, WordContentType))
-                        edit = WordLocalEdit.Apply(package, action.Edit!);
+                        edit = action.Paragraph is { } insert ? WordLocalEdit.InsertParagraph(package, insert) :
+                            WordLocalEdit.Apply(package, action.Edit!);
                     if (edit == null)
                     {
                         response = WordResponse(current, generation, revision, dirty, state.CanUndo, state.CanRedo);
@@ -130,15 +149,16 @@ sealed partial class OfficePreview
                     using (var package = new OpenXmlPackage(candidate, WordContentType))
                     {
                         edit.Validate(package);
-                        copy = new(candidate, await package.HashAsync(cancel), new FileInfo(candidate).Length);
+                        copy = new(candidate, await package.HashAsync(cancel), new FileInfo(candidate).Length, edit.Insertion);
                         response = WordResponse(package, generation, revision, copy.Hash != session.Baseline, true, false);
                     }
                     state.Push(copy);
+                    transition = edit.Insertion?.Transition(action, generation, reverse: false);
                     candidate = null;
                     break;
             }
-            state.Remember(action, response, generation);
-            return response;
+            state.Remember(action, response, generation, transition);
+            return (response, transition);
         }
         catch (Exception error) when (error is InvalidDataException or XmlException or EndOfStreamException)
         {
@@ -150,6 +170,9 @@ sealed partial class OfficePreview
         { throw new ApiException("Word 文件暂不可操作。请检查文件权限或关闭占用文件的软件后重试。", 409, "OFFICE_TARGET_BUSY"); }
         finally { if (candidate != null) RemoveFile(candidate); }
     }
+
+    static async Task CheckWordWorkingCopy(OpenXmlPackage package, WordWorkingCopy copy, CancellationToken cancel) =>
+        Require(await package.HashAsync(cancel) == copy.Hash, "Word 工作副本已变化。", 409);
 
     static async Task CheckWordBaseline(Session session, string target, CancellationToken cancel)
     {

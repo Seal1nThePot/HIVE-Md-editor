@@ -99,14 +99,7 @@ sealed class WordEditTargets
             if (item.Name.Namespace == ns && (item.Name.LocalName is "fldChar" or "permStart" or "permEnd") &&
                 !InsideSeparateStory(item, ns))
             {
-                if (item.Name == ns + "fldChar")
-                    fieldDepth = item.Attribute(ns + "fldCharType")?.Value switch
-                    {
-                        "begin" => fieldDepth + 1,
-                        "separate" => Math.Max(1, fieldDepth),
-                        "end" => Math.Max(0, fieldDepth - 1),
-                        _ => fieldDepth,
-                    };
+                if (item.Name == ns + "fldChar") fieldDepth = FieldDepth(item, ns, fieldDepth);
                 else if (item.Name == ns + "permStart") permissionRanges.Add(item.Attribute(ns + "id")?.Value ?? "");
                 else permissionRanges.Remove(item.Attribute(ns + "id")?.Value ?? "");
             }
@@ -130,6 +123,77 @@ sealed class WordEditTargets
     {
         if (byAddress.TryGetValue(address, out var target) && target.ReadOnlyReason == null) return target;
         throw new ApiException("这个 Word 段落目前只能预览。", 409, "OFFICE_EDIT_UNSUPPORTED");
+    }
+
+    public WordEditTarget RequireInsertion(WordParagraphInsertRequest request)
+    {
+        var target = RequireEditable(request.Address);
+        var anchor = target.Paragraph;
+        var ns = anchor.Name.Namespace;
+        var body = anchor.Parent;
+        var properties = anchor.Element(ns + "pPr");
+        const string unsupported = "只能在普通正文段落前后插入空段落。";
+        if (body?.Name != ns + "body" || !target.AllowsSoftBreaks || properties?.Element(ns + "numPr") != null ||
+            target.Fragments.Any(fragment => fragment.Name != ns + "t"))
+            throw new ApiException(unsupported, 409, "OFFICE_EDIT_UNSUPPORTED");
+
+        var sections = body.Elements(ns + "sectPr").Take(2).ToArray();
+        if (sections.Length > 1 || sections.Length == 1 && sections[0] != body.Elements().Last())
+            throw new ApiException(unsupported, 409, "OFFICE_EDIT_UNSUPPORTED");
+        if (ScopedInsertionGap(anchor, request.Before))
+            throw new ApiException("不能在书签、批注、域或受保护的 Word 范围内插入段落。", 409, "OFFICE_EDIT_UNSUPPORTED");
+        Require(byAddress.Count < WordPreview.ParagraphLimit, "Word 正文段落超过当前预览上限。", 413);
+        return target;
+    }
+
+    static bool ScopedInsertionGap(XElement anchor, bool before)
+    {
+        var ns = anchor.Name.Namespace;
+        var previous = anchor.ElementsBeforeSelf();
+        if (!before) previous = previous.Append(anchor);
+        var ranges = new HashSet<(string Kind, string Id)>();
+        var fields = 0;
+        foreach (var node in previous.SelectMany(element => element.DescendantsAndSelf()))
+        {
+            if (node.Name == ns + "fldChar" && !InsideSeparateStory(node, ns)) fields = FieldDepth(node, ns, fields);
+            else if (InsertionRangeOf(node, ns) is { } marker && !InsideSeparateStory(node, ns))
+            {
+                var id = node.Attribute(node.Name.Namespace + "id")?.Value ?? node.Attribute(ns + "id")?.Value ?? "";
+                if (marker.Begins)
+                {
+                    if (!ranges.Add((marker.Range, id))) return true;
+                }
+                else ranges.Remove((marker.Range, id));
+            }
+        }
+        return fields > 0 || ranges.Count > 0;
+    }
+
+    static int FieldDepth(XElement marker, XNamespace ns, int depth) => marker.Attribute(ns + "fldCharType")?.Value switch
+    {
+        "begin" => depth + 1,
+        "separate" => Math.Max(1, depth),
+        "end" => Math.Max(0, depth - 1),
+        _ => depth,
+    };
+
+    static (string Range, bool Begins)? InsertionRangeOf(XElement node, XNamespace ns)
+    {
+        if (node.Name.Namespace == ns)
+        {
+            var wordRange = node.Name.LocalName switch
+            {
+                "bookmarkStart" => ("bookmark", true),
+                "bookmarkEnd" => ("bookmark", false),
+                "commentRangeStart" => ("comment", true),
+                "commentRangeEnd" => ("comment", false),
+                "permStart" => ("permission", true),
+                "permEnd" => ("permission", false),
+                _ => ((string, bool)?)null,
+            };
+            if (wordRange.HasValue) return wordRange;
+        }
+        return RevisionRangeOf(node, ns);
     }
 
     static string? DocumentReason(OpenXmlPackage package)

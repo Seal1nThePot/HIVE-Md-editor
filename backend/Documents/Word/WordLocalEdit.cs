@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
 using Hive.Documents.Preview;
@@ -20,14 +21,20 @@ sealed record WordTextEdit(string Address, string Value, int? Start = null, int?
     }
 }
 
-sealed record WordMutation(OfficePartEdit Part, string Address, string ExpectedText)
+sealed record WordMutation(OfficePartEdit Part, string Address, string ExpectedText, WordParagraphInsertion? Insertion = null)
 {
     public void Validate(OpenXmlPackage package)
     {
         var actual = package.DocumentForEdit(Part.Path, "document");
         Require(XNode.DeepEquals(actual, Part.Document), "无法验证 Word 工作副本的 XML 修改。", 422);
-        var target = WordLocalEdit.Targets(package, actual).RequireEditable(Address);
+        var targets = WordLocalEdit.Targets(package, actual);
+        var target = targets.RequireEditable(Address);
         Require(target.Value == ExpectedText, "无法验证 Word 工作副本的文本修改。", 422);
+        if (Insertion is { } insertion)
+        {
+            Require(!target.Paragraph.HasAttributes && !target.Paragraph.Nodes().Any(), "无法验证新增的空段落。", 422);
+            targets.RequireEditable(insertion.SourceAfter);
+        }
     }
 }
 
@@ -90,6 +97,17 @@ static class WordLocalEdit
             ReplaceRange(target.Fragments, start, end, replacement);
         }
         return new(new(package.MainPart, document), edit.Address, expected);
+    }
+
+    public static WordMutation InsertParagraph(OpenXmlPackage package, WordParagraphInsertRequest request)
+    {
+        var document = package.DocumentForEdit(package.MainPart, "document");
+        var anchor = Targets(package, document).RequireInsertion(request);
+        var insertion = new WordParagraphInsertion(int.Parse(anchor.Address.AsSpan(2), CultureInfo.InvariantCulture), request.Before);
+        var blank = new XElement(anchor.Paragraph.Name);
+        if (request.Before) anchor.Paragraph.AddBeforeSelf(blank);
+        else anchor.Paragraph.AddAfterSelf(blank);
+        return new(new(package.MainPart, document), insertion.Inserted, "", insertion);
     }
 
     static (int Start, int End, string Replacement) ChangedRange(string original, string updated)
