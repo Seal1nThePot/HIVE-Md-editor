@@ -12,7 +12,6 @@ export type WordEditorModel = {
   editable: boolean;
   busy: boolean;
   composing: boolean;
-  dirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
   draft?: WordDraft;

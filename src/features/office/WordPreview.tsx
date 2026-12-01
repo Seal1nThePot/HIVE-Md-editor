@@ -138,8 +138,7 @@ export function WordPreview({ document, editor }: {
 }) {
   const ruler = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const [pagination, setPagination] = useState<{ content: WordDocument; pages: Pages }>();
-  const pages = pagination?.content === document ? pagination.pages : undefined;
+  const [pages, setPages] = useState<Pages>();
   const [zoom, setZoom] = useState(100);
   const [selected, setSelected] = useState<WordParagraph>();
   const currentSelection = useRef<{ paragraph: WordParagraph; offsets?: WordSelection } | undefined>(undefined);
@@ -174,9 +173,19 @@ export function WordPreview({ document, editor }: {
 
   function beginSelected() {
     const selected = currentSelection.current;
-    if (selected?.paragraph.editAddress === undefined) return;
-    const paragraph = addresses.get(selected.paragraph.editAddress);
-    if (paragraph) begin(paragraph, paragraph === selected.paragraph ? selected.offsets : undefined);
+    const focused = scroll.current?.ownerDocument.activeElement?.closest<HTMLElement>('[data-edit-paragraph]');
+    const address = focused && scroll.current?.contains(focused) ? focused.dataset.editParagraph : selected?.paragraph.editAddress;
+    const paragraph = address === undefined ? undefined : addresses.get(address);
+    if (paragraph) begin(paragraph, paragraph === selected?.paragraph ? selected.offsets : undefined);
+  }
+
+  function refocusParagraph(address: string) {
+    const owner = scroll.current?.ownerDocument;
+    const paragraph = selectedParagraph(address);
+    if (paragraph && owner && owner.activeElement === owner.body) {
+      paragraph.focus({ preventScroll: true });
+      paragraph.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
   function historyShortcut(event: KeyboardEvent) {
@@ -189,14 +198,18 @@ export function WordPreview({ document, editor }: {
     event.preventDefault();
     event.stopPropagation();
     if (editor.busy || editor.retryPending || editor.draft || event.repeat) return;
-    if (undo && editor.canUndo) void editor.undo();
-    if (redo && editor.canRedo) void editor.redo();
+    if ((undo && editor.canUndo) || (redo && editor.canRedo)) {
+      const address = (event.target as HTMLElement).closest<HTMLElement>('[data-edit-paragraph]')?.dataset.editParagraph;
+      void (undo ? editor.undo() : editor.redo()).then(applied => {
+        if (applied && address !== undefined) scroll.current?.ownerDocument.defaultView?.requestAnimationFrame(() => refocusParagraph(address));
+      });
+    }
   }
 
   useLayoutEffect(() => {
     const element = ruler.current;
     if (!element) return;
-    const measure = () => setPagination({ content: document, pages: paginate(document, element) });
+    const measure = () => setPages(paginate(document, element));
     measure();
     const observer = new ResizeObserver(measure);
     for (const section of element.children) observer.observe(section);
@@ -211,13 +224,8 @@ export function WordPreview({ document, editor }: {
     if (editor.draft) {
       lastDraft.current = editor.draft.address;
     } else if (pages && lastDraft.current !== undefined) {
-      const paragraph = selectedParagraph(lastDraft.current);
+      refocusParagraph(lastDraft.current);
       lastDraft.current = undefined;
-      const owner = scroll.current?.ownerDocument;
-      if (paragraph && owner?.activeElement === owner?.body) {
-        paragraph.focus({ preventScroll: true });
-        paragraph.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
     }
   }, [editor.draft, pages]);
 
@@ -233,12 +241,15 @@ export function WordPreview({ document, editor }: {
       <div ref={ruler} className="word-preview-measure" aria-hidden="true">{measureBlocks}</div>
       {pages?.oversized && <p className="office-preview-notice" role="status">超长段落或表格连续显示，页长可能超过原稿。</p>}
       <div className="word-preview-pages" style={{ zoom: zoom / 100 }}>
-        {pages?.items.map(({ section, blocks }, index) => <article key={index} className="word-preview-page"
-          style={paperStyle(document.sections[section].layout)} aria-label={'第 ' + (index + 1) + ' 页'}>
-          {blocks.map(block => <div className="word-preview-block" key={block}>
-            <Block block={document.sections[section].blocks[block]} images={document.images} actions={actions}/>
-          </div>)}
-        </article>)}
+        {pages?.items.map(({ section, blocks }, index) => {
+          const source = document.sections[section];
+          if (!source) return null;
+          return <article key={index} className="word-preview-page" style={paperStyle(source.layout)} aria-label={'第 ' + (index + 1) + ' 页'}>
+            {blocks.map(block => source.blocks[block] && <div className="word-preview-block" key={block}>
+              <Block block={source.blocks[block]} images={document.images} actions={actions}/>
+            </div>)}
+          </article>;
+        })}
       </div>
     </div>
   </div>;

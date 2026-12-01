@@ -20,7 +20,7 @@ function Command({ icon, label, shortcut, disabled, iconOnly, onClick }: {
   icon: keyof typeof icons; label: string; shortcut?: string; disabled?: boolean; iconOnly?: boolean; onClick: () => void;
 }) {
   return <button type="button" aria-label={label} title={shortcut ? `${label} · ${shortcut}` : label}
-    aria-keyshortcuts={shortcut} disabled={disabled} onClick={onClick}>
+    aria-keyshortcuts={shortcut?.replace('Ctrl+', 'Control+')} disabled={disabled} onClick={onClick}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
       strokeLinejoin="round" focusable="false" aria-hidden="true">{icons[icon]}</svg>
     {!iconOnly && <span>{label}</span>}

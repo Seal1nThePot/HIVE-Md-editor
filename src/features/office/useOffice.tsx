@@ -418,7 +418,7 @@ export function useOffice(onFocus?: () => void) {
   const editable = !!document?.session.editable;
   const wordState = document?.word;
   const word: WordEditorModel | undefined = wordState ? {
-    editable, busy, composing: document.composing, dirty: document.dirty, draft: wordState.draft,
+    editable, busy, composing: document.composing, draft: wordState.draft,
     canUndo: wordState.canUndo, canRedo: wordState.canRedo,
     canSave: document.dirty && !wordState.pending, canDiscard: wordState.dirty,
     status: wordState.pending ? '操作待确认' : busy ? '处理中…' : !editable ? '只读预览' :
