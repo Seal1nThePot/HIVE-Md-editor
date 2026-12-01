@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createLocalTextPreview } from './localText.mjs';
 
 export function officeDialogs({ dialog, allowed, parent, service }) {
   const word = ['docx'];
@@ -9,6 +10,7 @@ export function officeDialogs({ dialog, allowed, parent, service }) {
     { name: 'Word', extensions: word },
     { name: 'Excel', extensions: excel },
   ];
+  const text = createLocalTextPreview(allowed);
   let selecting = false;
   let selectedOffice;
 
@@ -25,8 +27,9 @@ export function officeDialogs({ dialog, allowed, parent, service }) {
     pick: event => select(event, async owner => {
       selectedOffice = undefined;
       const filters = [
-        { name: '本地文档', extensions: ['md', ...supported] },
+        { name: '本地文档', extensions: ['md', 'txt', ...supported] },
         { name: 'Markdown', extensions: ['md'] },
+        { name: '纯文本', extensions: ['txt'] },
         ...formats,
         { name: '所有文件', extensions: ['*'] },
       ];
@@ -35,13 +38,16 @@ export function officeDialogs({ dialog, allowed, parent, service }) {
       if (selection.canceled || !target || !allowed(event)) return null;
       const suffix = path.extname(target).slice(1).toLowerCase();
       if (suffix === 'md') return target;
+      if (suffix === 'txt') return text.select(event, target);
       if (suffix === 'doc' || suffix === 'xls') {
         throw new Error('Office 支持 .docx 和 .xlsx。旧格式请先转换。');
       }
-      if (!supported.includes(suffix)) throw new Error('支持 Markdown（.md）、Word（.docx）和 Excel（.xlsx）文档。');
+      if (!supported.includes(suffix)) throw new Error('支持 Markdown（.md）、纯文本（.txt）、Word（.docx）和 Excel（.xlsx）文档。');
       selectedOffice = { path: target, frame: event.senderFrame, validUntil: Date.now() + 120000 };
       return target;
     }),
+    readText: text.read,
+    releaseText: text.release,
     open: (event, requestedPath, workspaceId) => select(event, async owner => {
       const approved = selectedOffice;
       selectedOffice = undefined;

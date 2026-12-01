@@ -204,6 +204,8 @@ ipcMain.handle('hive:agent-open', (event, page) => {
   return requestDocument(event, 'agent-integration.open', { page });
 });
 ipcMain.handle('hive:choose-local-file', office.pick);
+ipcMain.handle('hive:read-local-text', office.readText);
+ipcMain.handle('hive:release-local-text', office.releaseText);
 ipcMain.handle('hive:office-open', office.open);
 ipcMain.handle('hive:open-app-data-directory', async event => {
   if (!isMainFrame(event)) throw new Error('无权执行此操作');

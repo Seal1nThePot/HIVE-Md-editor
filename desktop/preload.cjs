@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('hiveDesktop', Object.freeze({
     openHiveAgent: page => ipcRenderer.invoke('hive:agent-open', page),
   } : {}),
   chooseLocalFile: () => ipcRenderer.invoke('hive:choose-local-file'),
+  readLocalText: (path, encoding) => ipcRenderer.invoke('hive:read-local-text', path, encoding),
+  releaseLocalText: path => ipcRenderer.invoke('hive:release-local-text', path),
   openOffice: (path, workspaceId) => ipcRenderer.invoke('hive:office-open', path, workspaceId),
   getUpdateMode: () => ipcRenderer.invoke('hive:update-available'),
   setUpdateSource: source => ipcRenderer.invoke('hive:update-source', source),
