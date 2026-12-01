@@ -252,7 +252,7 @@
 .excel-ribbon-group:last-child { border-inline-end: 0; }
 .excel-ribbon-stack { display: flex; flex-direction: column; align-items: stretch; align-self: center; gap: 3px; }
 .excel-ribbon-row { display: flex; align-items: center; gap: 2px; }
-.excel-daily-actions .excel-ribbon-button, .excel-ribbon-color {
+.excel-daily-actions .excel-ribbon-button, .excel-ribbon-color-picker {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -267,7 +267,7 @@
   background: transparent;
   white-space: nowrap;
 }
-.excel-daily-actions .excel-ribbon-button:not(:disabled):hover, .excel-ribbon-color:not(:has(:disabled)):hover {
+.excel-daily-actions .excel-ribbon-button:not(:disabled):hover, .excel-ribbon-color-picker:not(:has(:disabled)):hover {
   border-color: var(--hive-ribbon-border);
   background: var(--hive-popup-bg);
 }
@@ -283,10 +283,12 @@
 .excel-ribbon-icon { display: block; width: 22px; height: 22px; flex: none; }
 .excel-ribbon-icon-small { width: 15px; height: 15px; }
 .excel-ribbon-caret .excel-ribbon-icon { width: 10px; height: 10px; }
-.excel-ribbon-color { box-sizing: border-box; cursor: pointer; }
-.excel-ribbon-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
-.excel-ribbon-color:focus-within { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
-.excel-ribbon-color:has(input:disabled) { opacity: .5; cursor: default; }
+.excel-ribbon-color { display: flex; align-items: center; }
+.excel-ribbon-color-picker { box-sizing: border-box; cursor: pointer; min-width: 11px; padding-inline: 0 !important; }
+.excel-ribbon-color-picker .excel-ribbon-icon { width: 9px; height: 9px; }
+.excel-ribbon-color-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.excel-ribbon-color-picker:focus-within { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
+.excel-ribbon-color-picker:has(input:disabled) { opacity: .5; cursor: default; }
 .excel-ribbon-select { position: relative; display: block; padding: 0 !important; font: inherit !important; }
 .excel-ribbon-select select { appearance: none; width: 100%; height: 24px; padding: 0 16px 0 5px; border: 1px solid var(--hive-ribbon-border);
   border-radius: 4px; color: inherit; background: var(--hive-popup-bg); font: inherit; }

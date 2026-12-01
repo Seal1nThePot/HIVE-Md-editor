@@ -41,6 +41,7 @@ type Gesture = {
   initialPointer: number;
   initialEdge: number;
   moved: boolean;
+  removeCancel: () => void;
 };
 type Guide = { axis: ExcelAxis; edge: number; pixels: number; size: number; top: number; left: number };
 
@@ -50,6 +51,22 @@ function divider(target: EventTarget | null) {
 
 function coordinate(axis: ExcelAxis, event: GridPointer) {
   return axis === 'row' ? event.clientY : event.clientX;
+}
+
+export function bindResizeCancel(owner: Pick<Window, 'addEventListener' | 'removeEventListener'> | null, cancel: () => void) {
+  if (!owner) return () => {};
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    cancel();
+  };
+  owner.addEventListener('keydown', escape, true);
+  owner.addEventListener('blur', cancel);
+  return () => {
+    owner.removeEventListener('keydown', escape, true);
+    owner.removeEventListener('blur', cancel);
+  };
 }
 
 export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizontal: AxisView, bounds: { width: number; height: number },
@@ -65,26 +82,12 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     const gesture = active.current;
     active.current = null;
     if (!gesture) return;
+    gesture.removeCancel();
     setGuide(null);
     if (gesture.grid.hasPointerCapture(gesture.pointer)) gesture.grid.releasePointerCapture(gesture.pointer);
   }
 
-  useEffect(() => {
-    function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || !active.current) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      clear();
-    }
-    const blur = () => clear();
-    window.addEventListener('keydown', escape, true);
-    window.addEventListener('blur', blur);
-    return () => {
-      window.removeEventListener('keydown', escape, true);
-      window.removeEventListener('blur', blur);
-      clear();
-    };
-  }, [sheetId, horizontal.scale, enabled]);
+  useEffect(() => clear, [sheetId, horizontal.scale, enabled]);
 
   function start(event: GridPointer) {
     const handle = divider(event.target);
@@ -95,10 +98,12 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     const track = view.tracks.find(item => item.index === index);
     if (!track) return false;
     const header = handle.parentElement!.getBoundingClientRect();
+    clear();
     active.current = {
       pointer: event.pointerId, grid: event.currentTarget, block: resizeBlock(axis, index, selection), pane: track.frozen ? 'fixed' : 'body',
       scale: view.scale, initialPixels: view.axis.size(index), initialPointer: coordinate(axis, event),
       initialEdge: axis === 'row' ? header.bottom : header.right, moved: false,
+      removeCancel: bindResizeCancel(event.currentTarget.ownerDocument.defaultView, clear),
     };
     event.preventDefault();
     return true;

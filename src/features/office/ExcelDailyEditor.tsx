@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
-import { fitTracks } from './excelAutoFit';
+import { autoFitIndices, fitTracks, fitWorksheetTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
@@ -65,6 +65,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const space = useRef<{ used: boolean } | null>(null);
   const scrollFrame = useRef<number | null>(null);
   const filterRequest = useRef<AbortController | null>(null);
+  const fitRequest = useRef<AbortController | null>(null);
   const syncScroll = useRef(false);
 
   const summary = document.sheets.find(candidate => candidate.id === sheetId) ?? document.sheets[document.active] ?? document.sheets[0];
@@ -382,6 +383,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       element.ownerDocument.defaultView?.removeEventListener('blur', release);
       if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
       filterRequest.current?.abort();
+      fitRequest.current?.abort();
     };
   }, []);
 
@@ -569,14 +571,31 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
 
   async function autoFit(axis: ExcelAxis, indices?: number[]) {
     if (!sheetWritable || editor.busy || composing.current || !await commitDraft() || !scroll.current) return false;
-    const tracks = axis === 'row' ? model.rows : model.columns;
-    const selected = indices ?? tracks.filter(index => axis === 'row' ? index >= range.top && index <= range.bottom
-      : index >= range.left && index <= range.right);
-    const dimensions = fitTracks(scroll.current.ownerDocument, sheet, axis, selected);
-    if (!dimensions.sizes.length) return false;
-    const result = await editor.action('autoFit', sheet.id, dimensions);
-    if (result) focusGrid();
-    return !!result;
+    const owner = scroll.current.ownerDocument;
+    fitRequest.current?.abort();
+    const controller = new AbortController();
+    fitRequest.current = controller;
+    const generation = editor.currentGeneration();
+    try {
+      const selected = indices ?? autoFitIndices(axis, axis === 'row' ? range.top : range.left,
+        axis === 'row' ? range.bottom : range.right);
+      const dimensions = await fitWorksheetTracks(owner, sheet, editor, axis, selected, controller.signal);
+      if (controller.signal.aborted || generation !== editor.currentGeneration()) return false;
+      const applied = !dimensions.sizes.length || !!await editor.action('autoFit', sheet.id, dimensions);
+      if (applied) { setNotice(''); focusGrid(); }
+      return applied;
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      if (fitRequest.current === controller) fitRequest.current = null;
+    }
+  }
+
+  async function resizeTracks(axis: ExcelAxis, start: number, end: number, size: number) {
+    if (!sheetWritable || editor.busy || composing.current) return;
+    const result = await editor.action(axis === 'row' ? 'resizeRows' : 'resizeColumns', sheet.id, { start, end, size });
+    if (result) { setNotice(''); focusGrid(); }
   }
 
   async function toggleWrap() {
@@ -996,6 +1015,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (composing.current || editor.busy || !await commitDraft()) return false;
     if (scrollFrame.current !== null) { cancelAnimationFrame(scrollFrame.current); scrollFrame.current = null; }
     filterRequest.current?.abort();
+    fitRequest.current?.abort();
     setSheetId(next);
     setCellMenu(null);
     setAddressDraft(null);
@@ -1096,6 +1116,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     </p>}
     <ExcelDailyGrid sheet={sheet} model={model} selection={range} axisSelection={view.axis} axisGuide={axisGuide}
       vertical={vertical} horizontal={horizontal} bounds={bounds} ready={viewport.knowsCell} panning={panning}
+      sizing={{ disabled: !sheetWritable || editor.busy || composing.current, before: commitDraft, notice: setNotice,
+        skipPointer: () => !!space.current, commit: resizeTracks, fit: autoFit }}
       filter={filterRange ? { row: filterRange.top, first: filterRange.left, last: filterRange.right, expanded: openMenu?.kind === 'filter' ? openMenu.column : undefined,
         run: (column, anchor) => void openFilter(column, anchor) } : undefined}
       validation={validation && canWrite(active) ? { expanded: openMenu?.kind === 'validation', run: openValidation } : undefined}

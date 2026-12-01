@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { autoFitIndices, fitTracks, fitWorksheetTracks } from './excelAutoFit';
 import type { ExcelDailySheet, ExcelEditorModel } from './excelDailyTypes';
-import { resizeBlock, trackDimensions } from './useExcelTrackSizing';
+import { bindResizeCancel, resizeBlock, trackDimensions } from './useExcelTrackSizing';
 
 function measurementDocument() {
   const ruler = { style: {}, textContent: '', offsetWidth: 164, offsetHeight: 63, remove: vi.fn() };
@@ -30,6 +30,24 @@ describe('Excel track sizing', () => {
     expect(resizeBlock('column', 802, selected)).toBe(selected);
     expect(resizeBlock('column', 803, selected)).toEqual({ axis: 'column', start: 803, count: 1 });
     expect(resizeBlock('row', 802, selected)).toEqual({ axis: 'row', start: 802, count: 1 });
+  });
+
+  it('only cancels from the window that owns the dragged worksheet', () => {
+    const original = new EventTarget();
+    const detached = new EventTarget();
+    const cancel = vi.fn();
+    const remove = bindResizeCancel(detached as unknown as Window, cancel);
+    const key = (key: string) => Object.assign(new Event('keydown', { cancelable: true }), { key });
+    original.dispatchEvent(key('Escape'));
+    original.dispatchEvent(new Event('blur'));
+    detached.dispatchEvent(key('Enter'));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(detached.dispatchEvent(key('Escape'))).toBe(false);
+    detached.dispatchEvent(new Event('blur'));
+    expect(cancel).toHaveBeenCalledTimes(2);
+    remove();
+    detached.dispatchEvent(new Event('blur'));
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 
   it('bounds full-range AutoFit without substituting the visible subset', () => {

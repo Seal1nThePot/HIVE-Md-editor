@@ -69,9 +69,12 @@ function RibbonColor({ icon, label, value, disabled, change }: {
     element.addEventListener('change', apply);
     return () => element.removeEventListener('change', apply);
   }, [value]);
-  return <label className="excel-ribbon-color" title={label} style={{ '--ribbon-ink': value } as CSSProperties}>
-    <ExcelRibbonIcon name={icon} small/><input key={value} type="color" ref={input} defaultValue={value} aria-label={label} disabled={disabled}/>
-  </label>;
+  return <div className="excel-ribbon-color" style={{ '--ribbon-ink': value } as CSSProperties}>
+    <RibbonButton icon={icon} label={'应用' + label} disabled={disabled} iconOnly press={() => change(value)}/>
+    <label className="excel-ribbon-color-picker" title={'选择' + label}>
+      <ExcelRibbonIcon name="arrow" small/><input key={value} type="color" ref={input} defaultValue={value} aria-label={label} disabled={disabled}/>
+    </label>
+  </div>;
 }
 
 export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDefaultRange, merge, cell, disabled, structureEditable,
@@ -106,13 +109,14 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
     const observer = new ResizeObserver(place);
     observer.observe(owner);
     return () => observer.disconnect();
-  }, [open, home, insert]);
+  }, [open, home, insert, width]);
 
   useEffect(() => {
     const owner = root.current?.ownerDocument;
     if (!owner || !open) return;
     function outside(event: Event) {
-      if (!root.current?.contains(event.target as Node)) setOpen(null);
+      const trigger = root.current?.querySelector('.excel-daily-menu > button[aria-expanded=true]');
+      if (!trigger?.parentElement?.contains(event.target as Node)) setOpen(null);
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
