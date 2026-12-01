@@ -32,7 +32,7 @@ export type PanelChrome = {
     activateEditor: (id: string) => void;
     redraw: () => void;
     activeTextSource: RefObject<AnnotationSource>;
-    ribbonCommand: (command: RibbonCommand) => void;
+    ribbonCommand: (id: string, command: RibbonCommand) => void;
 };
 
 export const emptyPanelFooter = (title: string) => <div className="panel-status-footer panel-status-footer-empty" aria-label={`${title}底栏`} />;
@@ -64,7 +64,9 @@ export function PanelControls({ chrome, id, groupMembers }: { chrome: PanelChrom
             { label: '打开当前窗口并停靠', disabled: panel.primary || !panel.canDock, run: panel.openDocked },
         ] : undefined}
         actions={[...(detached?nativeWindowActions(desktop.owner(id)):[]),...(isEditor&&!hideMarkdownControls&&!office ? [
-            { label: '插入笔记属性', icon: <NoteProperties size={14} />, disabled: !sessions.current.get(id)?.view, run: () => { activateEditor(id); activeTextSource.current = 'document'; ribbonCommand('properties'); } },
+            { label: '插入笔记属性', icon: <NoteProperties size={14} />,
+              disabled: !sessions.current.get(id)?.view || !!sessions.current.get(id)?.view?.state.readOnly || sessions.current.get(id)?.external?.editable===false,
+              run: () => { activateEditor(id); activeTextSource.current = 'document'; ribbonCommand(id,'properties'); } },
             { label: '标题目录', icon: <ContentsPanel size={14} />, checked: workspace.isOpen('toc'), run: () => { activateEditor(id); workspace.toggle('toc'); } },
         ] : [])]} detached={detached} />;
     return isEditor&&!hideMarkdownControls&&!office

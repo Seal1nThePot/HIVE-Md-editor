@@ -20,7 +20,7 @@ import ShortcutSettings from './ShortcutSettings';
 import './settings.css';
 
 const sections=[
-  {id:'appearance',label:'界面',description:'顶部编辑栏、文字、正文排版与底部栏',Icon:LayoutPanelTop},
+  {id:'appearance',label:'界面',description:'文档编辑栏、文字、正文排版与底部栏',Icon:LayoutPanelTop},
   {id:'appearance-reserved',label:'外观',description:'外观设置',Icon:Palette},
   {id:'features',label:'功能',description:'标注、面板与历史记录',Icon:SlidersHorizontal},
   {id:'shortcuts',label:'快捷键',description:'编辑与面板操作',Icon:Keyboard},

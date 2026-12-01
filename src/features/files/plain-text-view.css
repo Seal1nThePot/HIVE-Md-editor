@@ -20,14 +20,6 @@
   font-size:calc(12px * var(--text-scale, 1));
 }
 
-.plain-text-heading strong {
-  flex:1 1 120px;
-  min-width:0;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-
 .plain-text-heading label {
   display:inline-flex;
   align-items:center;
@@ -49,9 +41,10 @@
   opacity:.55;
 }
 
+.plain-text-heading button {display:inline-flex; align-items:center; gap:4px;}
+
 .plain-text-status {
-  margin:0;
-  padding:4px 12px;
+  margin-left:auto;
   font-size:calc(12px * var(--text-scale, 1));
 }
 

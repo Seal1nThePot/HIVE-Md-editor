@@ -36,4 +36,10 @@ Excel 实时编辑试用在现有会话内增加表头多列值筛选、手动�
 
 历史验收曾使用 0.2.1 留存样本；0.2.5 及以后不得运行旧版作新验收对标。后续验收以独立预期和自研实现证据为准。来自互联网评论的问题先登记为待验证线索，后续可按可复现样本提升优先级。
 
+### Word 文档标签接入准备
+
+左侧「打开本地文件」由 `desktop/officeDialog.mjs` 核对实际 Office 类型，工作区按解析后的文档类型投递给 `src/features/office/OfficePreview.tsx`。Word 继续使用 `WordPreview.tsx`、`useOffice.tsx` 与 `backend/Documents/Word/WordPreview.cs`、`WordLocalEdit.cs` 的现有预览和局部编辑。后续 Word 编辑栏放在持有该 Office 会话的文档标签中，复用 `OfficeDocumentBar` 的 `kind="word"` 分支。命令须携带相应会话 ID，弹层和快捷键使用标签节点所属的文档与窗口。
+
+启用新命令前，须以普通、受保护及扩展名与内容不符的合成 `.docx` 样本验证打开和权限，覆盖分栏、浮动后命令定位、临时草稿、撤销、保存与重开，并检查不支持的 OOXML 内容、关系和样式继续保留。
+
 历史验收报告：`D:\HIVE context\.work\021-office-ribbon-theme\evidence\REPORT.md`（仅存档）

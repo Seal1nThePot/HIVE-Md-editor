@@ -4,13 +4,13 @@ import {X} from "../../shared/icons";
 import {flattenEntries,type Entry} from './explorerState';
 import './file-picker.css';
 
-export default function FilePicker({entries,onOpen,onClose}:{entries:Entry[];onOpen:(path:string)=>Promise<void>;onClose:()=>void}){
+export default function FilePicker({entries,onOpen,onClose,owner=document}:{entries:Entry[];onOpen:(path:string)=>Promise<void>;onClose:()=>void;owner?:Document}){
   const modal=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),opening=useRef(false),prefix=useId();
   const [query,setQuery]=useState(''),[index,setIndex]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const files=useMemo(()=>flattenEntries(entries).filter(item=>item.type==='file'),[entries]);
   const matches=files.filter(item=>item.path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),selected=Math.min(index,Math.max(0,matches.length-1));
-  useEffect(()=>{const previous=document.activeElement as HTMLElement|null;modal.current?.showModal();input.current?.focus();return()=>{modal.current?.close();if(previous?.isConnected)previous.focus({preventScroll:true});};},[]);
-  useEffect(()=>{document.getElementById(prefix+'-'+selected)?.scrollIntoView({block:'nearest'});},[selected,query,prefix]);
+  useEffect(()=>{const previous=owner.activeElement as HTMLElement|null,dialog=modal.current;dialog?.showModal();input.current?.focus();return()=>{dialog?.close();if(previous?.isConnected)previous.focus({preventScroll:true});};},[owner]);
+  useEffect(()=>{owner.getElementById(prefix+'-'+selected)?.scrollIntoView({block:'nearest'});},[selected,query,prefix,owner]);
   async function open(path:string){if(opening.current)return;opening.current=true;setBusy(true);setError('');try{await onOpen(path);onClose();}catch(error){setError((error as Error).message);}finally{opening.current=false;setBusy(false);}}
   return createPortal(<dialog ref={modal} className="workspace-file-picker" aria-label="最近使用" onCancel={event=>{event.preventDefault();if(!opening.current)onClose();}} onClick={event=>{if(event.target===event.currentTarget&&!opening.current)onClose();}}>
     <div className="file-picker-content">
@@ -25,5 +25,5 @@ export default function FilePicker({entries,onOpen,onClose}:{entries:Entry[];onO
       {error&&<p className="file-picker-error" role="alert">{error}</p>}
       <div className="file-picker-hint"><span><kbd>↑↓</kbd> 选择</span><span><kbd>↵</kbd> 打开</span><span><kbd>Esc</kbd> 取消</span></div>
     </div>
-  </dialog>,document.body);
+  </dialog>,owner.body);
 }

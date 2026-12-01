@@ -10,6 +10,8 @@ Excel 实时编辑试用入口为 `D:\HIVE context\.work\027-excel-live\integrat
 
 Excel 功能区试用入口为 `D:\HIVE context\.work\027-excel-ribbon\integration\Start HIVE Excel Ribbon Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-excel-ribbon`，应用包版本沿用 `0.2.6`。
 
+文档标签试用入口为 `D:\HIVE context\.work\027-document-tabs\integration\Start HIVE Document Tabs Trial.cmd`，使用独立资料目录。试用工作树为 `0.2.7-document-tabs`，应用包版本沿用 `0.2.6`。
+
 ### Hive-agent 配对
 
 - 启动器从 `K:\Hive-Core\Hive-agent` 构建 UI 和后端。产物写入 0.2.6 的外置构建目录。可通过 `HIVE_CONTEXT_AGENT_SOURCE` 指定其他源目录。首次使用先在两份源码各运行一次 `npm ci`。
@@ -61,6 +63,13 @@ npm run verify:package  # 校验 ASAR、C# 运行时和资源文件
 
 - 「开始」集中提供剪贴板、粗体等字体操作、对齐和换行、合并、数字格式、行列及工作表管理。宽面板右侧可以直接进入条件格式、填充、函数、排序、筛选、冻结和查找，窄面板用「格式」和「更多」访问相应命令。
 - 「插入」提供在选区上方或下方插入行、在左侧或右侧插入列、以及新增工作表。行插入旁的下拉可直接在下方添加一行。删除行或列使用「开始 → 行列」。
+
+### 文档入口与标签工具栏
+
+- 左侧文档区的「打开本地文件」可打开 Markdown、TXT 和受支持的 Office 文件。「导入文件」将文件复制进仓库。Ctrl+O 与新标签的「打开文件」会定位左侧文档区。
+- Markdown 标签到自己的编辑栏执行保存、撤销、格式、插入、查找和替换。草稿本有自己的编辑栏。外部 Markdown 先以只读打开，点击「切换到编辑」后可修改，并通过「保存到原文件」写回。
+- TXT 标签内显示保存、另存副本、编码和状态。编码默认自动识别，也可手动选用 GB18030。若磁盘存在新的内容，编辑栏会显示冲突，并提供保留草稿时另存副本或重读的操作。
+- 顶部「工作区视图」用于管理面板和已保存的工作区布置。Excel 保留工作簿标签内的功能区和保存操作。
 
 ## 3. 环境变量
 

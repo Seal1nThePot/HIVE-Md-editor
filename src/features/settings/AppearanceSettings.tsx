@@ -14,8 +14,8 @@ export default function AppearanceSettings({appearance,setAppearance,saveError,g
     {key:'editorSize' as const,label:'正文与草稿字号',min:10,max:36,unit:'px'},
   ];
   return <>{group === "ribbon" && <fieldset className="ribbon-display-settings">
-    <legend>顶部编辑栏</legend>
-    <SettingRow title="显示顶部编辑栏" description="显示「文件／开始／插入／审阅／视图」和下方工具区。面板入口在右上角，保存的布局在视图中。"><input className="setting-switch" aria-label="显示顶部编辑栏" type="checkbox" checked={appearance.ribbonVisible} onChange={event=>setAppearance(old=>({...old,ribbonVisible:event.target.checked}))}/></SettingRow>
+    <legend>文档编辑栏</legend>
+    <SettingRow title="显示文档编辑栏" description="在 Markdown 标签和自由草稿中显示编辑选项卡及其工具。保存的布局在应用顶部的工作区视图中。"><input className="setting-switch" aria-label="显示文档编辑栏" type="checkbox" checked={appearance.ribbonVisible} onChange={event=>setAppearance(old=>({...old,ribbonVisible:event.target.checked}))}/></SettingRow>
     <SettingRow title="折叠工具区" description="仅保留选项卡，也可用编辑栏最右侧的三点菜单切换。"><input className="setting-switch" aria-label="折叠工具区，仅保留选项卡" type="checkbox" checked={appearance.ribbonCollapsed} disabled={!appearance.ribbonVisible} onChange={event=>setAppearance(old=>({...old,ribbonCollapsed:event.target.checked}))}/></SettingRow>
   </fieldset>}{group === "text" && <fieldset className="appearance-settings">
     <legend>文字与界面</legend>

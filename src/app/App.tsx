@@ -82,6 +82,7 @@ import EditorInsertDialog, { type InsertTarget } from '../features/editor/Editor
 import TableOfContents from '../features/outline/TableOfContentsPanel';
 import type { RibbonCommand } from '../features/ribbon/Ribbon';
 import Ribbon from "../features/ribbon/Ribbon";
+import WorkspaceViewBar from '../features/ribbon/WorkspaceViewBar';
 import OfficeDocumentBar from '../features/ribbon/OfficeDocumentBar';
 import WritingOutline from "../features/outline/WritingOutlineV2";
 import { targetForNode, type WritingNode } from "../features/outline/writingNodes";
@@ -123,6 +124,7 @@ import {
 
 const uid = () => crypto.randomUUID();
 const pathLeaf = (path: string) => path.split(/[\\/]/).at(-1) || path;
+const SCRATCH_TOOLBAR = 'scratch';
 const releaseLocalText = (path: string) => { void window.hiveDesktop?.releaseLocalText?.(path).catch(() => {}); };
 const FileTextIcon=iconComponent('file.text');
 const railIcons:Record<string,typeof FileTextIcon>={
@@ -200,7 +202,10 @@ function WritingApp({initialPlacement,capturePlacement}:{
   useEffect(() => () => {
     for (const session of sessions.current.values()) if (session.plainText) releaseLocalText(session.plainText.path);
   }, []);
-  const [recentOpen,setRecentOpen]=useState(false),[newNoteBusy,setNewNoteBusy]=useState(false),[renameRequest,setRenameRequest]=useState<{path:string;key:string}>();
+  const [recentOwner,setRecentOwner]=useState<Document|null>(null),[newNoteBusy,setNewNoteBusy]=useState(false),[renameRequest,setRenameRequest]=useState<{path:string;key:string}>();
+  const recentOpen=!!recentOwner;
+  const [ownedSearch,setOwnedSearch]=useState<Record<string,{replace:boolean;token:number}>>({});
+  const [propertiesOwner,setPropertiesOwner]=useState<string>();
   const creatingNote=useRef(false);
   const activeSession = useRef(initialPlacement?.activeEditor??PRIMARY_EDITOR), syncingSessions = useRef(false);
   useLayoutEffect(()=>{
@@ -263,6 +268,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
     }
   });
   const searchEditor=searchInScratch?scratchView.current:view.current;
+  const propertiesOpen=workspace.isOpen('properties');
+  useEffect(()=>{if(!propertiesOpen)setPropertiesOwner(undefined);},[propertiesOpen]);
   const proposal=useRef<Proposal|null>(null),undo=useRef<UndoEdit[]>([]),requestAnchor=useRef<Anchor|null>(null);
   const [entries, setEntries] = useState<Entry[]>([]),
     [tick, setTick] = useState(0);
@@ -433,15 +440,35 @@ function WritingApp({initialPlacement,capturePlacement}:{
     if(update.selectionSet&&update.view.hasFocus)activeTextSource.current='scratch';
     if(update.docChanged||update.selectionSet)redraw();
   }, []);
-  function ribbonCommand(command:RibbonCommand,replaceSearch=false){
-    const session=sessions.current.get(activeSession.current);
-    if(activeTextSource.current==='document'&&(session?.trashPreview||session?.plainText))return;
-    if(command==='properties'){workspace.open('properties');return;}
-    const source=activeTextSource.current,editor=source==='scratch'?scratchView.current:view.current;
-    if(!editor)return;
-    const id=activeSession.current,path=source==='scratch'?'自由草稿.md':sessions.current.get(id)?.disk?.path||'';
-    const target:InsertTarget={editor,file:path,valid:()=>source==='scratch'?scratchView.current===editor:sessions.current.get(id)?.view===editor&&(sessions.current.get(id)?.disk?.path||'')===path,...(source==='scratch'?{prepare:async()=>await sessionCallbacks.current.prepareScratch?.()||false}:{})};
-    runEditorCommand(command,{target,onDialog:setDialog,onError:setError,openSearch:()=>{workspace.open('search');requestAnimationFrame(()=>{const owner=desktopPanels.windows.get('search')?.document||document;const input=owner.querySelector<HTMLInputElement>(replaceSearch?'[data-replace-input]':'[data-find-input]');input?.focus();input?.select();});}});
+  function documentToolTarget(id:string):InsertTarget|null {
+    if(id===SCRATCH_TOOLBAR){
+      const editor=scratchView.current;
+      return editor?{editor,file:'自由草稿.md',valid:()=>scratchView.current===editor,
+        prepare:async()=>await sessionCallbacks.current.prepareScratch?.()||false}:null;
+    }
+    const session=sessions.current.get(id),editor=session?.view;
+    if(!editor||!session||session.landing||session.trashPreview||session.imagePath||session.plainText||id===OFFICE_EDITOR)return null;
+    const documentPath=session.external?.disk.path||session.disk?.path||'';
+    return {editor,file:documentPath,valid:()=>sessions.current.get(id)===session&&session.view===editor&&
+      (session.external?.disk.path||session.disk?.path||'')===documentPath};
+  }
+  function closeOwnedSearch(id:string){
+    setOwnedSearch(previous=>{
+      if(!previous[id])return previous;
+      const next={...previous};delete next[id];return next;
+    });
+  }
+  function ribbonCommand(id:string,command:RibbonCommand,replaceSearch=false){
+    const target=documentToolTarget(id);
+    if(!target)return;
+    const external=sessions.current.get(id)?.external;
+    const readOnly=target.editor.state.readOnly||!!external&&!external.editable;
+    if(command!=='find'&&(readOnly||target.editor.composing||!target.valid()||command==='image'&&!!external))return;
+    if(command==='properties'){setPropertiesOwner(id);workspace.open('properties');return;}
+    runEditorCommand(command,{target,onDialog:setDialog,onError:setError,openSearch:()=>{
+      if(workspace.isOpen('search'))workspace.close('search');
+      setOwnedSearch(previous=>({...previous,[id]:{replace:replaceSearch,token:(previous[id]?.token??0)+1}}));
+    }});
   }
   sessionCallbacks.current.ready = (id, next) => {
     const session = sessions.current.get(id);
@@ -955,19 +982,21 @@ function WritingApp({initialPlacement,capturePlacement}:{
     workspace.open('files');
     setFocusFileSearch(true);
   }
-  function exportMarkdown() {
-    const session=sessions.current.get(activeSession.current),state=session?.view?.state||session?.state;
-    if(!state||proposal.current||fileBusy)return;
+  function exportMarkdown(id:string) {
+    const session=sessions.current.get(id),state=session?.view?.state||session?.state;
+    if(!state||!session||pendingProposal(id)||fileBusy)return;
     if(desktopPanels.isComposing()) {setError('请先完成当前输入法组词，再导出文档。');return;}
-    const format=session?.disk;
+    const format=session.external?.disk||session.disk;
+    const owner=session.view?.dom.ownerDocument||document;
+    const host=owner.defaultView||window;
     const text=state.doc.toString();
     const contents=(format?.bom?'\uFEFF':'')+(format?.eol==='CRLF'?text.replace(/\r?\n/g,'\r\n'):text);
-    const url=URL.createObjectURL(new Blob([contents],{type:'text/markdown;charset=utf-8'}));
-    const link=document.createElement('a');
+    const url=host.URL.createObjectURL(new Blob([contents],{type:'text/markdown;charset=utf-8'}));
+    const link=owner.createElement('a');
     link.href=url;
-    link.download=((format?.path.split('/').at(-1)||'未命名').replace(/\.md$/i,''))+'-副本.md';
+    link.download=((format?pathLeaf(format.path):'未命名').replace(/\.md$/i,''))+'-副本.md';
     link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    host.setTimeout(()=>host.URL.revokeObjectURL(url),1000);
   }
   const recentEntries=useMemo(()=>{
     if(!recentOpen)return [];
@@ -1008,6 +1037,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
       if(composing()){setError('请先完成当前输入法组词，再关闭标签页。');return;}
       if(!valid()||blocked()||pending()||dirty()){setError('标签页状态已变化，请处理当前操作后重试。');return;}
       if(id!=='editor'&&!closeEditor(id))return;
+      closeOwnedSearch(id);
+      if(propertiesOwner===id)setPropertiesOwner(undefined);
       humanHistory.forget(id);
       setError('');
       if(session.trashPreview||session.external){sessions.current.delete(id);redraw();return;}
@@ -1073,7 +1104,11 @@ function WritingApp({initialPlacement,capturePlacement}:{
         openHiveAgent();
         return;
       }
-      if(officeActive&&activeTextSource.current!=='scratch'){
+      const explicitOwner=target?.closest?.<HTMLElement>('[data-document-toolbar-owner]')?.dataset.documentToolbarOwner||
+        target?.closest?.<HTMLElement>('[data-panel-id]')?.dataset.panelId;
+      const owner=explicitOwner&&(explicitOwner===SCRATCH_TOOLBAR||sessions.current.has(explicitOwner))?explicitOwner:
+        activeTextSource.current==='scratch'?SCRATCH_TOOLBAR:activeSession.current;
+      if(owner===OFFICE_EDITOR){
         if(matches('save')){event.preventDefault();event.stopPropagation();if(office.editable)void office.save();}
         else if(matches('openFiles')&&!dialogOpen&&!event.repeat){event.preventDefault();event.stopPropagation();openDocumentList();}
         return;
@@ -1083,20 +1118,18 @@ function WritingApp({initialPlacement,capturePlacement}:{
       if(!dialogOpen&&!dialog&&!confirm&&!help&&!recentOpen){
         if(matches('newNote')&&!target?.closest?.('.file-explorer [role="treeitem"]')){
           event.preventDefault();event.stopPropagation();
-          if(!event.repeat&&!fileBusy&&!newNoteBusy)void createQuickNote();
+          if(!event.repeat&&!fileBusy&&!newNoteBusy)void createQuickNote(owner===SCRATCH_TOOLBAR?undefined:owner);
         }else if(matches('openFiles')){
           event.preventDefault();event.stopPropagation();
           if(!event.repeat)openDocumentList();
-        }else if(matches('find')&&!hasLocalTarget&&!editing){
-          event.preventDefault();event.stopPropagation();ribbonCommand('find');
+        }else if((matches('find')||matches('replace'))&&!hasLocalTarget&&!editing){
+          event.preventDefault();event.stopPropagation();ribbonCommand(owner,'find',matches('replace'));
         }
       }
-      if(matches('save')){
+      if(matches('save')&&!dialogOpen&&!confirm){
         event.preventDefault();event.stopPropagation();
-        if(activeTextSource.current==='scratch')void sessionCallbacks.current.prepareScratch?.();
-        else if(sessions.current.get(activeSession.current)?.plainText){
-          if(!dialogOpen&&!confirm)void savePlainTextTab(activeSession.current);
-        }else void save();
+        if(owner===SCRATCH_TOOLBAR)void sessionCallbacks.current.prepareScratch?.();
+        else void saveSession(owner);
       }
       if(!hasLocalTarget&&event.shiftKey&&(event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='r')event.preventDefault();
     };
@@ -1182,6 +1215,35 @@ function WritingApp({initialPlacement,capturePlacement}:{
   }
   useEffect(()=>{if(office.openError)setError(office.openError);},[office.openError]);
   const scratchActiveWithOtherDocument=(officeSelected||plainTextSelected)&&searchInScratch;
+  const propertiesId=propertiesOwner??(searchInScratch?SCRATCH_TOOLBAR:activeEditorId);
+  const propertiesTarget=documentToolTarget(propertiesId);
+  const propertiesSession=sessions.current.get(propertiesId);
+  const editableProperties=propertiesTarget&&!propertiesTarget.editor.state.readOnly&&
+    (!propertiesSession?.external||propertiesSession.external.editable)?propertiesTarget:null;
+  function renderMarkdownTools(id:string,session?:EditorSession){
+    const scratch=id===SCRATCH_TOOLBAR;
+    const editor=scratch?scratchView.current:session?.view??null;
+    const external=session?.external;
+    const readOnly=!!editor?.state.readOnly||!!external&&!external.editable;
+    const name=scratch?'自由草稿':panelLabel(id);
+    const find=ownedSearch[id];
+    return <>
+      <Ribbon ownerId={id} label={name+' · '} visible={appearanceSettings.appearance.ribbonVisible}
+        collapsed={appearanceSettings.appearance.ribbonCollapsed} editorReady={!!editor} readOnly={readOnly} allowImage={!external}
+        onCommand={command=>ribbonCommand(id,command)}
+        fileActions={scratch?undefined:{new:{run:()=>void createQuickNote(id),disabled:fileBusy||newNoteBusy},
+          export:{run:()=>exportMarkdown(id),disabled:!(session?.view?.state||session?.state)||pendingProposal(id)||fileBusy}}}
+        save={session?.disk&&!external&&!readOnly?{run:()=>void saveSession(id),
+          disabled:!session.dirty||fileBusy||!!editor?.composing||pendingProposal(id),status:session.dirty?'未保存':'已保存'}:undefined}
+        onCollapsedChange={value=>appearanceSettings.setAppearance(old=>({...old,ribbonCollapsed:value}))}
+        onVisibilityChange={value=>{appearanceSettings.setAppearance(old=>({...old,ribbonVisible:value}));
+          if(!value){inform('已隐藏文档编辑栏，可在设置 → 界面中重新显示。');editor?.focus();}}}
+        onSettings={()=>openSettings('appearance')}/>
+      {find&&<div className="owned-find-replace" data-owned-search={id}>
+        <FindReplacePanel editor={editor} open label={name} request={find} readOnly={readOnly} onClose={()=>closeOwnedSearch(id)}/>
+      </div>}
+    </>;
+  }
   return (
     <div className="app-shell" data-revision={tick}>
       <AppHeader
@@ -1189,13 +1251,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
         save={officeActive?async()=>{await office.save();}:scratchActiveWithOtherDocument?async()=>{await sessionCallbacks.current.prepareScratch?.();}:save} fileWorkspace={fileWorkspace}
         plainTextActive={plainTextActive} officeActive={officeActive} officeCanSave={office.canSave} officeReadOnly={!!office.session&&!office.editable}
         scratchActive={scratchActiveWithOtherDocument} file={scratchActiveWithOtherDocument?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
-      <Ribbon visible={!officeActive&&!plainTextActive&&appearanceSettings.appearance.ribbonVisible} collapsed={appearanceSettings.appearance.ribbonCollapsed}
-        onCommand={ribbonCommand} editorReady={activeTextSource.current==='scratch'?workspace.isOpen('scratch')&&!!scratchView.current:!!view.current}
-        fileActions={{new:{run:()=>void createQuickNote(),disabled:fileBusy||newNoteBusy},open:{run:openDocumentList},
-          export:{run:exportMarkdown,disabled:!editorState.current||!!proposal.current||fileBusy},recent:{run:()=>setRecentOpen(true)}}}
-        onCollapsedChange={value=>appearanceSettings.setAppearance(old=>({...old,ribbonCollapsed:value}))}
-        onVisibilityChange={value=>{appearanceSettings.setAppearance(old=>({...old,ribbonVisible:value}));if(!value){inform('已隐藏顶部编辑栏，可在设置 → 界面中重新显示。');document.querySelector<HTMLButtonElement>('button[aria-label="设置"]')?.focus();}}}
-        onSettings={()=>openSettings('appearance')} viewControls={<ViewControls workspaceId={fileWorkspace.info.id} onCapture={captureView} onApply={applyView}/>}/>
+      <WorkspaceViewBar><ViewControls workspaceId={fileWorkspace.info.id} onCapture={captureView} onApply={applyView}/></WorkspaceViewBar>
       <div className="workbench-host nearby-workbench-host">
         <div className="nearby-workbench-middle">
         {iconRail('left')}
@@ -1232,7 +1288,11 @@ function WritingApp({initialPlacement,capturePlacement}:{
               onOpenLocalFile={window.hiveDesktop?.chooseLocalFile?chooseLocalDocument:undefined} localFileBusy={office.busy||fileBusy}
               onFolderVisit={path=>quickOpen.visit(path)} onQuickOpenDrop={path=>setQuickOpenError(quickOpen.bind([path]))}/>
           </div>
-          <div className="sidebar-trash-footer panel-status-footer" aria-label="文档底栏"><button type="button" aria-label="回收站" title="打开回收站" aria-pressed={workspace.isOpen('trash')} onClick={()=>workspace.open('trash')}><Trash2 size={14}/></button></div>
+          <div className="sidebar-trash-footer panel-status-footer" aria-label="文档底栏">
+            <button className="sidebar-recent-documents" type="button" aria-label="最近使用" title="最近使用的文档"
+              onClick={event=>setRecentOwner(event.currentTarget.ownerDocument)}><Icon name="history.open" size={14}/></button>
+            <button type="button" aria-label="回收站" title="打开回收站" aria-pressed={workspace.isOpen('trash')} onClick={()=>workspace.open('trash')}><Trash2 size={14}/></button>
+          </div>
           {leftPanel.handles}
         </aside></DesktopPanel>
         {editorIds.map((id,index)=>{
@@ -1268,7 +1328,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
           {documentPath&&fileConflicts[documentPath]&&<div className="file-conflict" role="alert"><span>{fileConflicts[documentPath]}</span><button type="button" onClick={()=>reloadFromDisk(id)}>重新读取磁盘</button>{!external&&<button type="button" onClick={()=>{activateEditor(id);openSaveAs(documentPath);}}>另存本地副本</button>}</div>}
           {id===OFFICE_EDITOR?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} editable={office.editable} status={office.status} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty} canSave={office.canSave}
               save={()=>void office.save()} close={()=>void closeOfficeTab()}/>}{office.surface}</>:session.plainText?<>
-            <PlainTextView model={session.plainText} onRead={encoding=>readPlainTextTab(id,encoding)} onSave={copy=>void savePlainTextTab(id,copy)}
+            <PlainTextView model={session.plainText} ownerId={id} label={panelLabel(id)} onRead={encoding=>readPlainTextTab(id,encoding)} onSave={copy=>void savePlainTextTab(id,copy)}
               onEdit={value=>{if(!viewApplying.current&&!committingWorkspace.current&&!closing.current)session.plainText?.edit(value);}}
               onFocus={()=>activateEditor(id)}/>
             {emptyPanelFooter('TXT 纯文本')}
@@ -1277,12 +1337,15 @@ function WritingApp({initialPlacement,capturePlacement}:{
             {external.editable?<button type="button" disabled={!session.dirty||fileBusy} onClick={()=>void saveSession(id)}>保存到原文件</button>:
               <button type="button" onClick={()=>{external.editable=true;redraw();}}>切换到编辑</button>}
           </div>
+            {renderMarkdownTools(id,session)}
             <Editor initialState={session.state} displayMode={external.editable?'live':'preview'}
               onReady={bindings(id).onReady} onUpdate={bindings(id).onUpdate} onError={setError}
+              searchActive={!!ownedSearch[id]} onFind={replace=>ribbonCommand(id,'find',replace)}
               onOpenLink={target=>openEditorDocument(id,target)}/>
             {emptyPanelFooter(external.editable?(session.dirty?'有未保存的修改':'已保存'):'只读预览')}
           </>:session.trashPreview?<><TrashDocumentPreview preview={session.trashPreview}/>{emptyPanelFooter('回收站只读预览')}</>:session.imagePath?<><ImageFileView key={fileWorkspace.info.id+session.imagePath} path={session.imagePath} workspaceId={fileWorkspace.info.id}/>{emptyPanelFooter("图片")}</>:session.landing?<><NewTabPage active={activeEditorId===id} busy={newNoteBusy||fileBusy} onCreate={()=>void createQuickNote(id)} onOpen={openDocumentList}/>{emptyPanelFooter("新标签页")}</>:<>
-                {<Editor initialState={session.state} keepAlive={!!dialog?.target&&dialog.target.editor===session.view} documentFile={session.disk?.path||''} onOpenLink={target=>openEditorDocument(id,target)} annotationTool={annotationTool} searchActive={workspace.isOpen('search')&&activeEditorId===id&&activeTextSource.current==='document'} onFind={replace=>{activateEditor(id);activeTextSource.current='document';ribbonCommand('find',replace);}} displayMode={session.displayMode||'live'} splitOrder={appearanceSettings.appearance.splitOrder} typewriter={!!session.typewriter} onReady={bindings(id).onReady} onUpdate={bindings(id).onUpdate} onFocus={()=>{if(activeTextSource.current!=='document'){activeTextSource.current='document';redraw();}}} onMarkSelection={()=>{activateEditor(id);markText('document',sessions.current.get(id)?.disk?.path||'');}} onUnmarkSelection={annotationId=>{activateEditor(id);unmarkText('document',annotationId,sessions.current.get(id)?.disk?.path||'');}} onShowAnnotations={context=>{activateEditor(id);showLocalAnnotation('document',context,sessions.current.get(id)?.disk?.path||'');}} onError={setError}/>}
+          {renderMarkdownTools(id,session)}
+                {<Editor initialState={session.state} keepAlive={!!dialog?.target&&dialog.target.editor===session.view} documentFile={session.disk?.path||''} onOpenLink={target=>openEditorDocument(id,target)} annotationTool={annotationTool} searchActive={!!ownedSearch[id]||workspace.isOpen('search')&&activeEditorId===id&&activeTextSource.current==='document'} onFind={replace=>ribbonCommand(id,'find',replace)} displayMode={session.displayMode||'live'} splitOrder={appearanceSettings.appearance.splitOrder} typewriter={!!session.typewriter} onReady={bindings(id).onReady} onUpdate={bindings(id).onUpdate} onFocus={()=>{if(activeTextSource.current!=='document'){activeTextSource.current='document';redraw();}}} onMarkSelection={()=>{activateEditor(id);markText('document',sessions.current.get(id)?.disk?.path||'');}} onUnmarkSelection={annotationId=>{activateEditor(id);unmarkText('document',annotationId,sessions.current.get(id)?.disk?.path||'');}} onShowAnnotations={context=>{activateEditor(id);showLocalAnnotation('document',context,sessions.current.get(id)?.disk?.path||'');}} onError={setError}/>}
           <EditorStatusBar status={session.disk?`自由写作 · ${session.dirty?'有未保存的修改':'已保存'}`:'未打开文档'} state={session.view?.state||session.state} eol={session.disk?.eol} bom={session.disk?.bom} preferences={statusPreferences} plugins={statusPlugins} onSettings={()=>openSettings('appearance')}/>
           </>}
           {documentPanel.handles}
@@ -1308,7 +1371,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
               onLocate={locate}
             />
 </div></PanelFrame>
-        <PanelFrame chrome={chrome} id="scratch" title="草稿" className="scratch-workspace"><ScratchPad keepAlive={!!dialog?.target&&dialog.target.editor===scratchView.current} annotationTool={annotationTool}
+        <PanelFrame chrome={chrome} id="scratch" title="草稿" className="scratch-workspace">{renderMarkdownTools(SCRATCH_TOOLBAR)}<ScratchPad keepAlive={!!dialog?.target&&dialog.target.editor===scratchView.current} annotationTool={annotationTool}
               active={workspace.isOpen("scratch")}
               onError={setError}
               onEditor={onScratchEditor}
@@ -1317,8 +1380,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
               onUnmarkSelection={annotationId=>unmarkText('scratch',annotationId)}
               onShowAnnotations={context=>showLocalAnnotation('scratch',context)}
               onEditorFocus={()=>{if(activeTextSource.current!=='scratch'){activeTextSource.current='scratch';redraw();}}}
-              searchActive={workspace.isOpen('search')&&activeTextSource.current==='scratch'}
-              onFind={replace=>{activeTextSource.current='scratch';ribbonCommand('find',replace);}}
+              searchActive={!!ownedSearch[SCRATCH_TOOLBAR]||workspace.isOpen('search')&&activeTextSource.current==='scratch'}
+              onFind={replace=>ribbonCommand(SCRATCH_TOOLBAR,'find',replace)}
               onSaved={() =>
                 void refresh().catch((error) => setError(error.message))
               }
@@ -1338,7 +1401,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
                 retrySave={annotations.retrySave}
               />
 </PanelFrame>
-        <PanelFrame chrome={chrome} id="properties" title="笔记属性" className="properties-workspace"><NotePropertiesPanel target={(()=>{if(activeTextSource.current==='scratch'){const editor=scratchView.current;if(!editor)return null;return {editor,file:'自由草稿.md',valid:()=>activeTextSource.current==='scratch'&&scratchView.current===editor};}const session=sessions.current.get(activeEditorId),editor=session?.view,path=session?.disk?.path;if(!editor||!path||session?.landing)return null;return {editor,file:path,valid:()=>activeTextSource.current==='document'&&activeSession.current===activeEditorId&&sessions.current.get(activeEditorId)?.view===editor&&sessions.current.get(activeEditorId)?.disk?.path===path};})()} targetKey={activeTextSource.current==='scratch'?'scratch:自由草稿.md':'document:'+activeEditorId+':'+file} onApplied={()=>inform('笔记属性已应用。')}/></PanelFrame>
+        <PanelFrame chrome={chrome} id="properties" title="笔记属性" className="properties-workspace"><NotePropertiesPanel target={editableProperties}
+          targetKey={propertiesId+':'+(editableProperties?.file||'')} onApplied={()=>inform('笔记属性已应用。')}/></PanelFrame>
         <PanelFrame chrome={chrome} id="trash" title="回收站" className="trash-workspace"><TrashPanel open={workspace.isOpen('trash')} refreshKey={trashRevision} onPreview={openTrashedDocument} onRestore={id=>manageFile({action:'restore',id})} onChanged={()=>setTrashRevision(value=>value+1)} deleteRequest={trashDeleteRequest} onDeleteRequestShown={shown=>setTrashDeleteRequest(current=>current===shown?null:current)}
           onDeleted={items=>{for(const item of items)recordHistory({actor:'human',kind:'file',file:item.path,label:'永久删除',changes:{file:{action:'permanent-delete',path:item.path,id:item.id}}});}}/></PanelFrame>
         <PanelFrame chrome={chrome} id="search" title="查找替换" className="find-replace-workspace"><FindReplacePanel editor={searchEditor} open={workspace.isOpen('search')} onClose={()=>workspace.close('search')} label={searchInScratch?'自由草稿.md':file.split('/').at(-1)||'未命名稿'}/></PanelFrame>
@@ -1394,7 +1458,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
       {settings && <SettingsPage panelIconDragPreferences={panelIconDragPreferences} annotationPreferences={annotationPreferences} plugins={plugins} initialSection={settingsSection} restoreKey={settingsRestoreKey} appearance={appearanceSettings} statusPreferences={statusPreferences}
         historyLimits={history.summary.limits} onSaveHistoryLimits={async limits=>{humanHistory.flushAll();await history.setLimits(limits);}}
         openAgentModels={()=>showHiveAgent('models')} onClose={()=>setSettings(false)}/>}
-      {recentOpen&&<FilePicker entries={recentEntries} onOpen={openRecentDocument} onClose={()=>setRecentOpen(false)}/>}
+      {recentOwner&&<FilePicker entries={recentEntries} owner={recentOwner} onOpen={openRecentDocument} onClose={()=>setRecentOwner(null)}/>}
       {dialog&&(dialog.kind==='image'||dialog.kind==='table')&&dialog.target&&<EditorInsertDialog kind={dialog.kind} target={dialog.target} onClose={()=>setDialog(null)} onInserted={()=>{const target=dialog.target!;setDialog(null);if(dialog.kind==='image')void refresh().catch(error=>setError(error.message));requestAnimationFrame(()=>{if(target.valid())target.editor.focus();});inform(dialog.kind==='image'?'已插入图片。':'已插入表格。');}}/>}
       {dialog && dialog.kind!=='image'&&dialog.kind!=='table'&&dialog.kind!=='properties'&&(
         <div className="modal-backdrop">

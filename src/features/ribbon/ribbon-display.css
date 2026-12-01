@@ -55,3 +55,19 @@
 .ribbon-tool-tooltip {position:fixed;z-index:10000;box-sizing:border-box;width:260px;max-width:calc(100vw - 16px);padding:10px 12px;background:var(--hive-popup-bg,var(--panel));color:var(--hive-popup-text,var(--text));border:1px solid var(--hive-popup-border,var(--line));box-shadow:var(--hive-popup-shadow);font-size:13px;line-height:1.5;pointer-events:none;}
 .ribbon-tool-tooltip strong,.ribbon-tool-tooltip span {display:block;}
 .ribbon-tool-tooltip strong {font-weight:700;margin-bottom:5px;}
+
+.owned-document-ribbon {flex:none; min-width:0;}
+.owned-document-ribbon .ribbon-tabs {overflow-x:auto; white-space:nowrap;}
+.document-ribbon-actions {display:flex; flex:none; align-items:center; gap:5px; margin-left:auto; white-space:nowrap;}
+.document-ribbon-actions .document-ribbon-save {display:inline-flex; align-items:center; gap:4px;}
+.document-ribbon-actions .document-ribbon-save:disabled {opacity:.45;}
+.document-ribbon-actions .document-ribbon-status {font-size:calc(11px * var(--text-scale,1)); opacity:.8;}
+.workspace-view-bar {flex:none;}
+.workspace-view-heading {display:flex; align-items:center; min-height:25px; padding:0 8px;}
+.workspace-view-heading > button {display:inline-flex; align-items:center; gap:4px; background:transparent; border:0;
+  color:var(--hive-ribbon-title-text); font:inherit; font-size:calc(11px * var(--text-scale,1)); cursor:pointer;}
+.workspace-view-heading > button:is(:focus-visible, :hover, [aria-expanded=true]) {color:var(--hive-accent);}
+.owned-find-replace {flex:none; min-width:0; background:var(--hive-ribbon-content-bg); color:var(--hive-ribbon-content-text);
+  border-bottom:1px solid var(--hive-ribbon-border); padding:0 8px;}
+.owned-find-replace .find-replace-content {max-width:34rem; padding:5px 0;}
+.sidebar-trash-footer:has(.sidebar-recent-documents) {gap:5px;}
