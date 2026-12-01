@@ -86,7 +86,8 @@ export type ExcelCell = {
   numeric: boolean;
   editType?: 'number' | 'text';
   editValue?: string;
-  style?: { fill?: string; color?: string; bold: boolean; italic: boolean; align?: 'left' | 'center' | 'right'; wrap: boolean };
+  style?: { fill?: string; color?: string; bold: boolean; italic: boolean; align?: 'left' | 'center' | 'right'; wrap: boolean;
+    fontFamily?: string; fontSize?: number };
 };
 
 export type ExcelFormulaReason = 'unsupportedSyntax' | 'unsupportedFormulaKind' | 'externalReference' |

@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { localDocumentError } from '../files/writeDocument';
 import { officePreviewPath, requireOfficeResponse, type OfficeSession } from './officeSession';
 import { OfficePreview } from './OfficePreview';
-import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
+import { ExcelFitLimitError, isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
   type ExcelFitSource, type ExcelFitSourceRequest, type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import type { WordDraft, WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
@@ -387,9 +387,14 @@ export function useOffice(onFocus?: () => void) {
     if (!owner?.excel) return null;
     const generation = owner.excel.generation;
     try {
-      const response = await requireOfficeResponse(await fetch(officePreviewPath(owner.session) + '/excel/fit-source', {
+      const response = await fetch(officePreviewPath(owner.session) + '/excel/fit-source', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal,
-      }));
+      });
+      if (request.wrapRange && response.status === 413) {
+        const failure = await response.json().catch(() => null);
+        throw new ExcelFitLimitError(typeof failure?.error === 'string' ? failure.error : '选区超出自动行高测量上限。');
+      }
+      await requireOfficeResponse(response);
       const result = await response.json() as ExcelFitSource;
       return active.current === owner && result.sheetId === request.sheetId && result.axis === request.axis &&
         result.generation === generation && result.generation === owner.excel.generation && result.revision === owner.session.revision

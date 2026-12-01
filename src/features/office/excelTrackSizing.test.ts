@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { autoFitIndices, fitTracks, fitWorksheetTracks } from './excelAutoFit';
-import type { ExcelDailySheet, ExcelEditorModel } from './excelDailyTypes';
+import { autoFitIndices, fitTracks, fitWorksheetTracks, fitWrappedRows } from './excelAutoFit';
+import { ExcelFitLimitError, type ExcelDailySheet, type ExcelEditorModel } from './excelDailyTypes';
 import { bindResizeCancel, resizeBlock, trackDimensions } from './useExcelTrackSizing';
 
 function measurementDocument() {
@@ -17,10 +17,10 @@ const sheet = {
 
 describe('Excel track sizing', () => {
   it('round trips the guide width through the viewport width conversion', () => {
-    for (const pixels of [18, 26, 84, 97, 230, 599, 600])
+    for (const pixels of [18, 26, 84, 97, 230, 599, 600, 1055, 1534, 1789, 1790])
       expect(Math.floor(trackDimensions('column', pixels).size * 7 + 5)).toBe(pixels);
     expect(trackDimensions('column', -42).pixels).toBe(18);
-    expect(trackDimensions('column', 9_000).pixels).toBe(600);
+    expect(trackDimensions('column', 9_000)).toEqual({ size: 255, pixels: 1790 });
     expect(trackDimensions('row', 44)).toEqual({ size: 33, pixels: 44 });
     expect(trackDimensions('row', 9_000).size).toBe(409);
   });
@@ -83,5 +83,43 @@ describe('Excel track sizing', () => {
     const editor = { fitSource: async () => ({ generation: 4 }), currentGeneration: () => 5 } as unknown as ExcelEditorModel;
     await expect(fitWorksheetTracks(owner, sheet, editor, 'row', [9])).rejects.toThrow('已更新');
     expect(append).not.toHaveBeenCalled();
+  });
+
+  it('measures the complete wrap range in the working copy and only grows returned rows', async () => {
+    const { owner, ruler } = measurementDocument();
+    const fitSource = vi.fn(async () => ({
+      sheetId: '1', axis: 'row', generation: 5, revision: 0, defaultPixels: 20,
+      tracks: [{ index: 2, pixels: 20 }, { index: 40, pixels: 85 }, { index: 119, pixels: 20 }],
+      entries: [2, 40, 119].map(index => ({ index, text: 'Wrapped off-screen content', wrap: true, bold: false, italic: false, columnWidth: 103 })),
+    }));
+    const editor = { fitSource, currentGeneration: () => 5 } as unknown as ExcelEditorModel;
+    const range = { top: 2, bottom: 119, left: 2, right: 2 };
+    const fit = await fitWrappedRows(owner, sheet.id, editor, range);
+    const request = fitSource.mock.calls[0] as unknown as [{ indices: number[]; wrapRange: typeof range }];
+    expect(request[0].indices).toHaveLength(118);
+    expect(request[0].indices).toContain(62);
+    expect(request[0].wrapRange).toEqual(range);
+    expect(fit).toEqual({ dimensions: { axis: 'row', sizes: [{ index: 2, size: 49.5 }, { index: 119, size: 49.5 }] }, capped: false });
+    expect(ruler.remove).toHaveBeenCalledOnce();
+  });
+
+  it('reports the measurement budget before reading a range over 300 rows', async () => {
+    const { owner } = measurementDocument();
+    const fitSource = vi.fn();
+    const editor = { fitSource, currentGeneration: () => 5 } as unknown as ExcelEditorModel;
+    await expect(fitWrappedRows(owner, sheet.id, editor, { top: 25, bottom: 325, left: 40, right: 60 }))
+      .rejects.toBeInstanceOf(ExcelFitLimitError);
+    expect(fitSource).not.toHaveBeenCalled();
+  });
+
+  it('accounts for a larger supplied cell font in row measurement', async () => {
+    const { owner } = measurementDocument();
+    const fitSource = async () => ({
+      sheetId: '1', axis: 'row', generation: 5, revision: 0, defaultPixels: 20,
+      tracks: [{ index: 15, pixels: 20 }],
+      entries: [{ index: 15, text: 'Title', wrap: false, bold: false, italic: false, fontFamily: 'Microsoft YaHei', fontSize: 35 }],
+    });
+    const editor = { fitSource, currentGeneration: () => 5 } as unknown as ExcelEditorModel;
+    expect(await fitWorksheetTracks(owner, sheet, editor, 'row', [15])).toEqual({ axis: 'row', sizes: [{ index: 15, size: 38.25 }] });
   });
 });

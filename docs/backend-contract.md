@@ -37,6 +37,10 @@ Excel 工作簿编辑使用 `POST /api/office-preview/{id}/excel`。请求字段
 
 Excel 的 `autoFit` 接收 `{axis,sizes:[{index,size}]}`，行高用点，列宽用 Excel 字符宽度。多行文本的 `setCells` 可携带 `wrapText` 及同一步的 `autoFit`，批量公式可携带 `formulaOrigin` 用于换算相对引用。`reorderAxis` 接收 `{axis,mode,start,count,target}`，以操作前的编号表达插入边界或等大小交换区域。
 
+开启选区换行时，`/excel/fit-source` 可在连续行的读取请求中附 `wrapRange: {top,left,bottom,right}`。返回当前工作副本的代和与待换行范围对应的测量值，排除隐藏轨道及固定行高，同行合并按其可见宽度测量。客户端只在测量和工作簿仍为同一代时提交一次 `format`，原子应用 `wrapText` 与需增加的行高。超过 300 行或 20,000 个测量单元格等限制时，完整应用原本支持的换行格式并提示行高未调整。过时代、网络或冲突错误保留原状态供重试。
+
+单元格视图与自动适应读取可携带非默认有效字体的 `fontFamily` 和 `fontSize`（基准 CSS 像素）。网格文本与量尺共用这组字体值。工作簿的默认轨道换算与原有默认显示字体沿用此前行为。
+
 历史实验接口见 [0.2.0 Office 会话契约](office-session-contract.md)。
 
 ## 0.1.9 服务入口与兼容格式
