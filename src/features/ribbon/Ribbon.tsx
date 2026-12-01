@@ -2,6 +2,7 @@ import {useShortcutPreferences} from '../settings/ShortcutPreferences';
 import {shortcutLabel,type ShortcutId} from '../settings/shortcuts';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { usePanelActivity } from '../../shared/panelActivity';
 import { usePanelDocument } from '../../shared/panelDocument';
 import "./ribbon-display.css";
 import {
@@ -143,13 +144,19 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
   onSettings, onCommand, editorReady, readOnly, allowImage = true, fileActions, save }: ToolbarProps) {
   const { bindings } = useShortcutPreferences();
   const panelDocument = usePanelDocument();
+  const panelActive = usePanelActivity();
   const id = useId();
   const [tab, setTab] = useState<keyof typeof content>('开始');
-  const [menuOwner, setMenuOwner] = useState<Document | null>(null);
+  const [menuDocument, setMenuOwner] = useState<Document | null>(null);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const [tooltip, setTooltip] = useState<{ owner: Document; name: string; x: number; y: number; description: string } | null>(null);
+  const [tooltipState, setTooltip] = useState<{
+    owner: Document; target: HTMLElement; name: string; x: number; y: number; description: string;
+  } | null>(null);
+  const showOverlays = visible && panelActive;
+  const menuOwner = showOverlays && menuDocument === panelDocument ? menuDocument : null;
+  const tooltip = showOverlays && !collapsed && tooltipState?.owner === panelDocument ? tooltipState : null;
   const tabs = Object.keys(content).filter(name => name !== '文件' || !!fileActions) as (keyof typeof content)[];
   const activeTab = tabs.includes(tab) ? tab : '开始';
   const tooltipId = id + '-tooltip';
@@ -158,25 +165,31 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
   function showTooltip(name: string, target: HTMLElement, description: string) {
     const owner = target.ownerDocument;
     const view = owner.defaultView;
-    if (!view) return;
+    if (!showOverlays || collapsed || owner !== panelDocument || !view) return;
     const rect = target.getBoundingClientRect();
     const width = Math.min(260, view.innerWidth - 16);
-    setTooltip({ owner, name, x: Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)),
+    setTooltip({ owner, target, name, x: Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)),
       y: Math.max(8, Math.min(rect.bottom + 10, view.innerHeight - 96)), description });
   }
 
-  useLayoutEffect(() => { setTooltip(null); setMenuOwner(null); }, [activeTab, visible, collapsed, editorReady, ownerId, panelDocument]);
+  useLayoutEffect(() => { setTooltip(null); setMenuOwner(null); }, [activeTab, showOverlays, collapsed, editorReady, ownerId, panelDocument]);
   useEffect(() => {
-    const owner = tooltip?.owner;
-    const view = owner?.defaultView;
-    if (!owner || !view) return;
-    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setTooltip(null); };
-    const close = () => setTooltip(null);
+    if (!tooltip) return;
+    const { owner, target } = tooltip;
+    const view = owner.defaultView;
+    if (!view) return;
+    const close = () => setTooltip(current => current === tooltip ? null : current);
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    const outside = (event: Event) => { if (!target.contains(event.target as Node)) close(); };
     owner.addEventListener('keydown', dismiss);
+    owner.addEventListener('pointerdown', outside, true);
+    owner.addEventListener('focusin', outside, true);
     view.addEventListener('resize', close);
     view.addEventListener('scroll', close, true);
     return () => {
       owner.removeEventListener('keydown', dismiss);
+      owner.removeEventListener('pointerdown', outside, true);
+      owner.removeEventListener('focusin', outside, true);
       view.removeEventListener('resize', close);
       view.removeEventListener('scroll', close, true);
     };
@@ -198,13 +211,13 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
       if (!menu.current?.contains(node) && !menuButton.current?.contains(node)) setMenuOwner(null);
     };
     const resize = () => setMenuOwner(null);
-    menuOwner.addEventListener('pointerdown', outside);
-    menuOwner.addEventListener('focusin', outside);
+    menuOwner.addEventListener('pointerdown', outside, true);
+    menuOwner.addEventListener('focusin', outside, true);
     view.addEventListener('resize', resize);
     view.addEventListener('blur', resize);
     return () => {
-      menuOwner.removeEventListener('pointerdown', outside);
-      menuOwner.removeEventListener('focusin', outside);
+      menuOwner.removeEventListener('pointerdown', outside, true);
+      menuOwner.removeEventListener('focusin', outside, true);
       view.removeEventListener('resize', resize);
       view.removeEventListener('blur', resize);
     };
@@ -282,7 +295,8 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
         <small>{group.name}</small>
       </div>)}
     </div>
-    {tooltip && createPortal(<div id={tooltipId} className="ribbon-tool-tooltip" role="tooltip" style={{ left: tooltip.x, top: tooltip.y }}>
+    {tooltip && createPortal(<div id={tooltipId} className="ribbon-tool-tooltip" role="tooltip"
+      data-document-toolbar-owner={ownerId} style={{ left: tooltip.x, top: tooltip.y }}>
       <strong>{tooltip.name}{shortcuts[tooltip.name] ? ' (' + shortcutLabel(bindings, shortcuts[tooltip.name]!) + ')' : ''}</strong>
       <span>{tooltip.description}</span>
     </div>, tooltip.owner.body)}
