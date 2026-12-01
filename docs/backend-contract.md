@@ -21,6 +21,13 @@ Electron 私有通道在用户选择本地文件或从仓库文件树打开时�
 成功插入及跨过该插入的撤销、重做响应发出 `X-Hive-Word-Paragraph-Transition` 响应头，内容为 JSON 对象 `{actionId,fromGeneration,toGeneration,previousFocusAddress,focusAddress,insertedIndex,delta}`。响应正文沿用既有状态格式。`delta` 为 `1` 时，旧 `p/N` 在 `N >= insertedIndex` 时把编号加一，操作完成后聚焦新空段落。`delta` 为 `-1` 时，旧 `p/insertedIndex` 消失，较大编号减一，并聚焦原锚段。表格地址保持原值。相等的地址字符串可在不同代指向不同 XML 节点。`previousFocusAddress` 表示该动作的原侧焦点，应用应使用 `focusAddress` 重新定位到更新后的预览。
 
 客户端仅在当前文档仍为发起文档且仍在等待该动作时应用此映射。成功 POST 的响应头 `actionId` 和 `fromGeneration` 须与发出的操作匹配，`toGeneration` 须与响应正文的代相符，应用也须尚未处理更高的代。同一请求可用原 UUID、原代及原参数重放。`GET`、保存、放弃、普通文本撤销和普通文本重做均无此头。转移信息与可复用的状态正文分开存放。过期请求或丢弃草稿后应清除指向旧 `p/N` 的焦点和待提交选择，读取当前状态并让使用者重新选择。过期请求的地址不得自动与新代一起提交。
+#### 页眉页脚只读预览
+
+Word 页眉页脚使用可选的文档 `stories: { [id]: { blocks, images? } }`，每个不同的内部部件仅出现一次。段落沿用正文的样式和文本结构，块内可引用该 story 自己的图片键，且不含编辑地址。
+
+分节 `stories` 可包含 `titlePage`、`evenAndOddPages`、`header` 和 `footer` 各自的 `default`、`first`、`even` 数据 ID，以及 `headerDistance`、`footerDistance` 两项 CSS 像素距离。显示顺序为已验证的首页、偶数页、普通页。仅当各自开关开启且已知当前页类型时使用特殊槽。选中的槽缺失时按空白显示，未开启特殊槽时使用 `default`。各角色及槽沿用上一节对应槽。有效空部件保留一个空 `blocks` 指向，选择后可覆盖继承内容。无效引用清除对应槽，并在警告中提示。
+
+遇到连续分节、奇偶页分节或页码重设等无法准确判断页型的场景，响应以 `pageVariantsReliable: false` 标记相关节，省略不确定的特殊槽，供消费者提示预览限制。普通静态内容仍可查阅。页眉页脚只显示包内的普通文本、样式与限额内的普通行内图片。字段缓存、表格、浮动对象和外部资源省略，保存正文时原部件及关系继续原样保留。
 
 ### Excel 工作区
 

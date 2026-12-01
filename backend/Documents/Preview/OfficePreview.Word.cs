@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Xml;
 using Hive.Documents.Word;
 using static Hive.Documents.Office.OfficeStorage;
@@ -37,9 +38,23 @@ sealed partial class OfficePreview
         return session.Word = new(original);
     }
 
+    static byte[] SerializeWord(WordDocument document, int limit, Func<WordDocument, object> envelope)
+    {
+        if (document.Stories == null && !document.Sections.Any(section => section.Stories != null))
+            return Serialize(envelope(document), limit);
+        var result = JsonSerializer.SerializeToUtf8Bytes(envelope(document), PreviewJson);
+        if (result.Length <= limit) return result;
+
+        var body = document with { Stories = null, Sections = document.Sections.Select(section => section with { Stories = null }).ToList(),
+            Warnings = document.BodyWarnings };
+        var warning = body with { Warnings = body.Warnings.Append("页眉页脚因总体预览限额暂未显示。") };
+        result = JsonSerializer.SerializeToUtf8Bytes(envelope(warning), PreviewJson);
+        return result.Length <= limit ? result : Serialize(envelope(body), limit);
+    }
+
     static byte[] WordResponse(OpenXmlPackage package, int generation, int revision, bool dirty, bool canUndo, bool canRedo) =>
-        Serialize(new { content = new WordPreview(package, offerEdits: true).Read(), generation, revision, dirty, canUndo, canRedo },
-            ContentLimit + WordEnvelopeLimit);
+        SerializeWord(new WordPreview(package, offerEdits: true).Read(), ContentLimit + WordEnvelopeLimit,
+            content => new { content, generation, revision, dirty, canUndo, canRedo });
 
     static byte[] WordResponse(WordWorkingCopy copy, int generation, int revision, bool dirty, bool canUndo, bool canRedo)
     {
@@ -66,12 +81,14 @@ sealed partial class OfficePreview
                 var prefix = retained.AsSpan(0, retained.Length - previousSuffix.Length);
                 var suffix = WordEnvelopeSuffix(previous with { Generation = generation, Revision = nextRevision, Dirty = false });
                 var length = prefix.Length + suffix.Length;
-                Require(length <= ContentLimit + WordEnvelopeLimit, "本文件的预览内容超过当前上限。", 413);
-                // Replay and GET may still be writing the retained bytes to another response.
-                var response = new byte[length];
-                prefix.CopyTo(response);
-                suffix.AsSpan().CopyTo(response.AsSpan(prefix.Length));
-                return response;
+                if (length <= ContentLimit + WordEnvelopeLimit)
+                {
+                    // Replay and GET may still be writing the retained bytes to another response.
+                    var response = new byte[length];
+                    prefix.CopyTo(response);
+                    suffix.AsSpan().CopyTo(response.AsSpan(prefix.Length));
+                    return response;
+                }
             }
         }
         return WordResponse(package, generation, nextRevision, false, state.CanUndo, state.CanRedo);

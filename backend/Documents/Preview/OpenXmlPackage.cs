@@ -10,10 +10,17 @@ namespace Hive.Documents.Preview;
 sealed class OpenXmlPackage : IDisposable
 {
     const long MiB = 1024 * 1024;
+    const string OfficeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+    const string StrictOfficeRelationships = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
+    static readonly XNamespace PackageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+    static readonly XNamespace ContentTypes = "http://schemas.openxmlformats.org/package/2006/content-types";
+    sealed record TypedRelation(string Type, string Target);
     readonly FileStream stream;
     readonly ZipArchive archive;
     readonly Dictionary<string, ZipArchiveEntry> parts = new(StringComparer.Ordinal);
     readonly Dictionary<string, IReadOnlyDictionary<string, string>> relations = new(StringComparer.Ordinal);
+    readonly Dictionary<string, IReadOnlyDictionary<string, TypedRelation?>> typedRelations = new(StringComparer.Ordinal);
+    readonly XElement contentTypes;
     public HashSet<string> Warnings { get; } = [];
     public string MainPart { get; }
     public bool Signed { get; }
@@ -42,6 +49,7 @@ sealed class OpenXmlPackage : IDisposable
             var types = Xml("[Content_Types].xml");
             Require(types?.Elements().Any(e => e.Attribute("PartName")?.Value == "/" + target &&
                 e.Attribute("ContentType")?.Value == contentType) == true, "文件内容与所选 Office 格式不匹配。", 422);
+            contentTypes = types;
             Signed = parts.Keys.Any(name => name.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)) ||
                 rootRels?.Elements().Any(e => e.Attribute("Type")?.Value.Contains("/digital-signature/", StringComparison.Ordinal) == true) == true ||
                 types.Elements().Any(e => e.Attribute("ContentType")?.Value.StartsWith("application/vnd.openxmlformats-package.digital-signature-", StringComparison.Ordinal) == true);
@@ -55,6 +63,17 @@ sealed class OpenXmlPackage : IDisposable
     }
 
     public XElement? Xml(string path) => Document(path, preserveMarkup: false)?.Root;
+
+    public XElement? Xml(string path, long byteLimit) =>
+        parts.TryGetValue(path, out var entry) && entry.Length <= byteLimit ? Xml(path) : null;
+
+    public bool HasTypedPart(string path, string type)
+    {
+        if (!parts.ContainsKey(path) || contentTypes.Name != ContentTypes + "Types") return false;
+        var declarations = contentTypes.Elements(ContentTypes + "Override")
+            .Where(entry => entry.Attribute("PartName")?.Value == "/" + path).Take(2).ToArray();
+        return declarations.Length == 1 && declarations[0].Attribute("ContentType")?.Value == type;
+    }
 
     public bool HasPart(string path) => parts.ContainsKey(path);
 
@@ -113,6 +132,45 @@ sealed class OpenXmlPackage : IDisposable
 
     public string? LinkedPart(string part, string? id) =>
         id != null && Relations(part).TryGetValue(id, out var target) ? target : null;
+
+    public string? TypedLinkedPart(string part, string? id, string type) =>
+        id is { Length: > 0 and <= 128 } && TypedRelations(part).TryGetValue(id, out var relation) &&
+        relation != null && MatchesType(relation, type) ? relation.Target : null;
+
+    public string? TypedPartOfType(string part, string type)
+    {
+        var matches = TypedRelations(part).Values.OfType<TypedRelation>().Where(relation => MatchesType(relation, type)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].Target : null;
+    }
+
+    public bool DeclaresTypedRelationship(string part, string type) => Xml(RelationPath(part), 256 * 1024)?
+        .Elements(PackageRelationships + "Relationship").Any(item => MatchesType(item.Attribute("Type")?.Value, type)) == true;
+
+    static bool MatchesType(TypedRelation relation, string type) => MatchesType(relation.Type, type);
+    static bool MatchesType(string? relationType, string type) =>
+        relationType == OfficeRelationships + type || relationType == StrictOfficeRelationships + type;
+
+    IReadOnlyDictionary<string, TypedRelation?> TypedRelations(string part)
+    {
+        if (typedRelations.TryGetValue(part, out var found)) return found;
+        var map = new Dictionary<string, TypedRelation?>(StringComparer.Ordinal);
+        var root = Xml(RelationPath(part), 256 * 1024);
+        if (root?.Name == PackageRelationships + "Relationships")
+        {
+            foreach (var item in root.Elements(PackageRelationships + "Relationship"))
+            {
+                if (item.Attribute("Id")?.Value is not { Length: > 0 and <= 128 } id) continue;
+                var target = item.Attribute("Target")?.Value;
+                var type = item.Attribute("Type")?.Value;
+                var path = item.Attribute("TargetMode")?.Value is null or "Internal" &&
+                    target is { Length: > 0 and <= 512 } && !Uri.UnescapeDataString(target).StartsWith("//", StringComparison.Ordinal) ?
+                    ResolveTarget(part, item) : null;
+                var relation = type != null && path != null && HasPart(path) ? new TypedRelation(type, path) : null;
+                if (!map.TryAdd(id, relation)) map[id] = null;
+            }
+        }
+        return typedRelations[part] = map;
+    }
 
     public string? PartOfType(string part, string type)
     {

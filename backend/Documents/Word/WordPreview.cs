@@ -4,8 +4,17 @@ using static Hive.J;
 
 namespace Hive.Documents.Word;
 
-sealed record WordDocument(string Kind, List<WordSection> Sections, Dictionary<string, string> Images, IEnumerable<string> Warnings);
-sealed record WordSection(PageLayout Layout, List<WordBlock> Blocks);
+sealed record WordDocument(string Kind, List<WordSection> Sections, Dictionary<string, string> Images, IEnumerable<string> Warnings,
+    Dictionary<string, WordStory>? Stories = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string[] BodyWarnings { get; init; } = [];
+}
+sealed record WordSection(PageLayout Layout, List<WordBlock> Blocks, WordSectionStories? Stories = null);
+sealed record WordStory(List<WordBlock> Blocks, Dictionary<string, string>? Images = null);
+sealed record WordStorySlots(string? Default = null, string? First = null, string? Even = null);
+sealed record WordSectionStories(bool TitlePage, bool EvenAndOddPages, WordStorySlots? Header, WordStorySlots? Footer,
+    double HeaderDistance, double FooterDistance, bool? PageVariantsReliable = null);
 sealed record PageLayout(double Width, double Height, double Top, double Right, double Bottom, double Left);
 sealed record WordBlock(WordParagraph? Paragraph = null, WordTable? Table = null, string? PageBreak = null);
 sealed record WordParagraphInsertionOptions(bool Before, bool After);
@@ -20,7 +29,7 @@ sealed record WordTable(double[] Columns, List<WordRow> Rows, double? Width, dou
 sealed record WordRow(List<WordCell> Cells);
 sealed record WordCell(int Span, string? Fill, List<WordParagraph> Paragraphs);
 
-sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
+sealed partial class WordPreview(OpenXmlPackage package, bool offerEdits)
 {
     public const int ParagraphLimit = 3000;
     readonly Dictionary<string, XElement> styles = new(StringComparer.Ordinal);
@@ -54,6 +63,12 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
         Require(body != null, "Word 文件缺少正文。", 422);
         var blocks = new List<WordBlock>();
         var sections = new List<WordSection>();
+        var sectionProperties = new List<XElement?>();
+        void AddSection(XElement? properties)
+        {
+            sections.Add(Section(properties, blocks));
+            sectionProperties.Add(properties);
+        }
         var targets = new WordEditTargets(package, body, offerEdits, includeInsertionOptions: true);
         foreach (var item in body.Elements())
         {
@@ -63,7 +78,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
                     AppendParagraph(item, blocks, targets);
                     if (item.Child("pPr").Child("sectPr") is { } end)
                     {
-                        sections.Add(Section(end, blocks));
+                        AddSection(end);
                         blocks = [];
                     }
                     break;
@@ -71,7 +86,7 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
                     blocks.Add(new(Table: Table(item, targets)));
                     break;
                 case "sectPr":
-                    sections.Add(Section(item, blocks));
+                    AddSection(item);
                     blocks = [];
                     break;
                 default:
@@ -79,8 +94,10 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
                     break;
             }
         }
-        if (blocks.Count > 0 || sections.Count == 0) sections.Add(Section(null, blocks));
-        return new("word", sections, images, package.Warnings);
+        if (blocks.Count > 0 || sections.Count == 0) AddSection(null);
+        var bodyWarnings = package.Warnings.ToArray();
+        var stories = ReadStories(package, document.Name.Namespace, sections, sectionProperties);
+        return new("word", sections, images, package.Warnings, stories) { BodyWarnings = bodyWarnings };
     }
 
     WordSection Section(XElement? section, List<WordBlock> blocks)
@@ -92,8 +109,6 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
         var layout = new PageLayout(width, height,
             Measure(margins.Attr("top"), 96, 0, height / 3), Measure(margins.Attr("right"), 96, 0, width / 3),
             Measure(margins.Attr("bottom"), 96, 0, height / 3), Measure(margins.Attr("left"), 96, 0, width / 3));
-        if (section.Child("headerReference") != null || section.Child("footerReference") != null)
-            package.Warnings.Add("页眉和页脚暂未显示。");
         if (section.Child("cols").Attr("num").Integer(1) > 1)
             package.Warnings.Add("分栏按单栏显示。");
         if (section.Child("type").Attr("val") is "continuous" or "evenPage" or "oddPage")
@@ -118,9 +133,9 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
             blocks.Add(new(Paragraph: start == 0 ? paragraph : paragraph with { Runs = paragraph.Runs.GetRange(start, paragraph.Runs.Count - start) }));
     }
 
-    WordParagraph Paragraph(XElement node, bool usePageBreaks, out bool breakBefore)
+    WordParagraph Paragraph(XElement node, bool usePageBreaks, out bool breakBefore, StoryMedia? story = null)
     {
-        Require(++paragraphs <= ParagraphLimit, "Word 正文段落超过当前预览上限。", 413);
+        if (story == null) Require(++paragraphs <= ParagraphLimit, "Word 正文段落超过当前预览上限。", 413);
         var properties = node.Child("pPr");
         var style = properties.Child("pStyle").Attr("val") ?? defaultParagraph;
         var chain = StyleChain(style);
@@ -145,24 +160,24 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
         foreach (var run in node.Elements().SelectMany(e => e.Name.LocalName == "r" ? [e] :
             e.Name.LocalName is "hyperlink" or "smartTag" or "ins" or "fldSimple" ? e.Children("r") : []))
         {
-            Require(++runs <= 30000, "Word 文本片段超过当前预览上限。", 413);
+            if (story == null) Require(++runs <= 30000, "Word 文本片段超过当前预览上限。", 413);
             var local = run.Child("rPr");
             var format = RunFormat(r.Concat(StyleChain(local.Child("rStyle").Attr("val") ?? defaultCharacter)
                 .Select(e => e.Child("rPr"))).Append(local).ToArray());
             foreach (var child in run.Elements())
             {
-                Require(++items <= 120000, "Word 正文对象超过当前预览上限。", 413);
+                if (story == null) Require(++items <= 120000, "Word 正文对象超过当前预览上限。", 413);
                 switch (child.Name.LocalName)
                 {
                     case "t":
-                        Require((characters += child.Value.Length) <= 1_000_000, "Word 文本超过当前预览上限。", 413);
+                        if (story == null) Require((characters += child.Value.Length) <= 1_000_000, "Word 文本超过当前预览上限。", 413);
                         output.Add(new(Text: child.Value, Style: format));
                         break;
                     case "tab": output.Add(new(Text: "\t", Style: format)); break;
                     case "noBreakHyphen": output.Add(new(Text: "\u2011", Style: format)); break;
                     case "br" when child.Attr("type") == "page" && usePageBreaks: output.Add(new(PageBreak: true)); break;
                     case "br" or "cr": output.Add(new(LineBreak: true)); break;
-                    case "drawing" or "pict": output.Add(ReadImage(child)); break;
+                    case "drawing" or "pict": output.Add(ReadImage(child, story)); break;
                     case "AlternateContent":
                         var picture = child.Children("Choice").Select(choice => choice.Child("drawing"))
                             .FirstOrDefault(drawing => drawing.DescendantsNamed("blip").Any()) ?? child.Child("Fallback").Child("pict");
@@ -204,28 +219,36 @@ sealed class WordPreview(OpenXmlPackage package, bool offerEdits)
         return result.ToArray();
     }
 
-    WordRun ReadImage(XElement drawing)
+    WordRun ReadImage(XElement drawing, StoryMedia? story = null)
     {
-        var data = drawing.Descendants().FirstOrDefault(e => e.Name.LocalName is "blip" or "imagedata");
-        var id = data.Attr("embed") ?? data.Attr("id");
-        var target = package.LinkedPart(package.MainPart, id);
+        string? target;
+        if (story == null)
+        {
+            var data = drawing.Descendants().FirstOrDefault(e => e.Name.LocalName is "blip" or "imagedata");
+            var id = data.Attr("embed") ?? data.Attr("id");
+            target = package.LinkedPart(package.MainPart, id);
+        }
+        else target = StoryImagePart(package, drawing, story.Part);
         if (target == null)
         {
             package.Warnings.Add("链接图片或无法定位的图片未显示。");
             return new(Text: "[图片未显示]");
         }
-        if (!usedImages.TryGetValue(target, out var key))
+        var imageKeys = story?.UsedImages ?? usedImages;
+        var imageValues = story?.Images ?? images;
+        if (!imageKeys.TryGetValue(target, out var key))
         {
-            var image = package.Image(target, mediaLimit, out var bytes);
+            var bytes = 0;
+            var image = story == null ? package.Image(target, mediaLimit, out bytes) : ReadStoryImage(package, target, out bytes);
             if (image == null)
             {
                 package.Warnings.Add("部分图片超出预览限额或格式范围。");
                 return new(Text: "[图片未显示]");
             }
-            key = images.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            images.Add(key, image);
-            usedImages.Add(target, key);
-            mediaLimit -= bytes;
+            key = imageValues.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            imageValues.Add(key, image);
+            imageKeys.Add(target, key);
+            if (story == null) mediaLimit -= bytes;
         }
         var extent = drawing.DescendantsNamed("extent").FirstOrDefault();
         var docPr = drawing.DescendantsNamed("docPr").FirstOrDefault();
