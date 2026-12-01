@@ -9,12 +9,12 @@ import { normalizeStatus, type StatusKey, type CountMode } from '../editor/statu
 
 export type ViewEditor={id:string;file:string|null;anchor:number;head:number;scrollTop:number;scrollLeft?:number;imagePath?:string;typewriter?:boolean;displayMode?:EditorDisplayMode;landing?:boolean};
 // A saved blank tab must never reuse an untitled manuscript buffer.
-export function matchesViewEditor(session:{disk:{path:string}|null;landing?:boolean;imagePath?:string;trashPreview?:unknown;external?:unknown},descriptor:ViewEditor){
-  return !session.trashPreview&&!session.external&&(session.disk?.path||null)===descriptor.file&&!!session.landing===!!descriptor.landing&&(session.imagePath||null)===(descriptor.imagePath||null);
+export function matchesViewEditor(session:{disk:{path:string}|null;landing?:boolean;imagePath?:string;trashPreview?:unknown;external?:unknown;plainTextPath?:string},descriptor:ViewEditor){
+  return !session.trashPreview&&!session.external&&!session.plainTextPath&&(session.disk?.path||null)===descriptor.file&&!!session.landing===!!descriptor.landing&&(session.imagePath||null)===(descriptor.imagePath||null);
 }
 
-export function omitTransientDocumentTabs(layout:WorkspaceLayout,externalTabs=new Set<string>()):WorkspaceLayout {
-  return omitWorkspacePanels(layout,id=>!id.startsWith(trashPreviewTabPrefix)&&!externalTabs.has(id));
+export function omitTransientDocumentTabs(layout:WorkspaceLayout,transientTabs=new Set<string>()):WorkspaceLayout {
+  return omitWorkspacePanels(layout,id=>!id.startsWith(trashPreviewTabPrefix)&&!transientTabs.has(id));
 }
 export type ViewSnapshot={layout:WorkspaceLayout;editors:ViewEditor[];activeEditor:string;appearance:Appearance;statusItems:StatusKey[];statusCountMode?:CountMode;filter:string;collapsed:string[];chatOrb?:boolean;orbPosition?:{x:number;y:number};orbBounds?:{width:number;height:number}};
 export type ViewPreset=ViewSnapshot&{id:string;name:string;mode:Mode;updatedAt:string};

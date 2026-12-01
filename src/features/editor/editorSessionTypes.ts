@@ -9,6 +9,7 @@ export type EditorSession = {
     id: string;
     disk: DiskFile | null;
     imagePath?: string;
+    plainTextPath?: string;
     trashPreview?: TrashDocument;
     external?: {disk: DiskFile; editable: boolean};
     state: EditorState | null;
