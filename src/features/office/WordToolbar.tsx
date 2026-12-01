@@ -30,9 +30,10 @@ function Command({ icon, label, shortLabel = label, shortcut, disabled, iconOnly
   </button>;
 }
 
-export function WordToolbar({ editor, hasSelection, insertion, begin, insert, zoom, setZoom }: {
+export function WordToolbar({ editor, hasSelection, insertion, begin, insert, history, retry, zoom, setZoom }: {
   editor: WordEditorModel; hasSelection: boolean; insertion?: {before:boolean; after:boolean}; begin: () => void;
-  insert: (side:WordParagraphSide) => void; zoom: number; setZoom: (zoom: number) => void;
+  insert: (side:WordParagraphSide) => void; history: (direction:'undo'|'redo') => void; retry: () => void;
+  zoom: number; setZoom: (zoom: number) => void;
 }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const inputBlocked = editor.busy || editor.composing || editor.retryPending;
@@ -42,13 +43,13 @@ export function WordToolbar({ editor, hasSelection, insertion, begin, insert, zo
     {editor.editable && <>
       <div className="word-toolbar-group" role="group" aria-label="文件">
         <Command icon="save" label="保存文档" disabled={blocked || !editor.canSave} onClick={() => void editor.save()}/>
-        {editor.retryPending && <Command icon="retry" label="重试上一次操作" onClick={() => void editor.retry()}/>}
+        {editor.retryPending && <Command icon="retry" label="重试上一次操作" onClick={retry}/>}
         {editor.needsResync && !editor.draft && <Command icon="retry" label="重新读取编辑状态" disabled={inputBlocked} onClick={() => void editor.resync()}/>}
         {editor.canDiscard && <Command icon="cancel" label="放弃未保存修改" disabled={blocked} onClick={() => setConfirmDiscard(true)}/>}
       </div>
       <div className="word-toolbar-group" role="group" aria-label="编辑历史">
-        <Command icon="undo" label="撤销" shortcut="Ctrl+Z" disabled={blocked || !editor.canUndo || !!editor.draft} onClick={() => void editor.undo()}/>
-        <Command icon="redo" label="重做" shortcut="Ctrl+Y" disabled={blocked || !editor.canRedo || !!editor.draft} onClick={() => void editor.redo()}/>
+        <Command icon="undo" label="撤销" shortcut="Ctrl+Z" disabled={blocked || !editor.canUndo || !!editor.draft} onClick={() => history('undo')}/>
+        <Command icon="redo" label="重做" shortcut="Ctrl+Y" disabled={blocked || !editor.canRedo || !!editor.draft} onClick={() => history('redo')}/>
       </div>
       <div className="word-toolbar-group" role="group" aria-label="段落">
         {editor.draft ? <>
