@@ -41,12 +41,12 @@ function Paragraph({ paragraph, images, actions }: {
   const { align, before, after, left, right, firstLine, lineHeight, fixedLineHeight, fontSize } = paragraph;
   const Tag = (paragraph.heading ? 'h' + paragraph.heading : 'p') as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
   const address = paragraph.editAddress;
-  const blank = address !== undefined && !paragraph.runs.some(run => run.text);
+  const blank = address !== undefined && paragraph.editText === '';
   const editable = actions && address !== undefined && paragraph.editText !== undefined ? actions : undefined;
   const editing = !!editable?.editor.draft && editable.editor.draft.address === address;
   const begin = editable && !editing ? (selection?: WordSelection) => editable.begin(paragraph, selection) : undefined;
   const children = !blank && paragraph.runs.length ? paragraph.runs.map((run, index) => {
-      if (run.lineBreak) return <br key={index}/>;
+      if (run.lineBreak) return address === undefined ? <br key={index}/> : <span key={index}>{'\n'}</span>;
       if (run.image !== undefined) return <img key={index} src={images[run.image]} alt={run.alt ?? '文档图片'}
         style={{ width: run.width, aspectRatio: run.width && run.height ? run.width + ' / ' + run.height : undefined }}/>;
       const style = run.style;
@@ -55,7 +55,7 @@ function Paragraph({ paragraph, images, actions }: {
         fontStyle: style.italic ? 'italic' : undefined, fontFamily: style.font ? '"' + style.font + '", ' + fonts : undefined,
         textDecoration: [style.underline && 'underline', style.strike && 'line-through'].filter(Boolean).join(' ') || undefined,
       }}>{run.text}</span>;
-  }) : <br/>;
+  }) : null;
   return <Tag className="word-preview-paragraph" style={{ textAlign: align, paddingTop: before, paddingBottom: after,
     marginLeft: left, marginRight: right, textIndent: firstLine, lineHeight: fixedLineHeight && lineHeight ? lineHeight + 'px' : lineHeight,
     fontSize }} data-edit-paragraph={editable ? address : undefined} data-office-editing={editing || undefined}
@@ -71,7 +71,8 @@ function Paragraph({ paragraph, images, actions }: {
       event.preventDefault();
       begin();
     } : undefined}>
-    {editing ? <WordInlineEditor editor={editable.editor}>{children}</WordInlineEditor> : children}
+    {editing ? <WordInlineEditor editor={editable.editor}>{children}</WordInlineEditor> :
+      <>{children}{(!children || paragraph.editText?.endsWith('\n')) && <br aria-hidden="true"/>}</>}
   </Tag>;
 }
 

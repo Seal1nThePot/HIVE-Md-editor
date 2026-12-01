@@ -49,6 +49,7 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
   const original = useRef(children);
   const initialSelection = useRef(editor.draft?.selection);
   const inputRange = useRef<WordSelection | undefined>(undefined);
+  const inserting = useRef(false);
 
   useLayoutEffect(() => {
     const field = element.current;
@@ -56,6 +57,7 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
     field.focus({ preventScroll: true });
     selectText(field, initialSelection.current);
     const beforeInput = (event: InputEvent) => {
+      if (inserting.current) return;
       if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
         if (!event.isComposing) event.preventDefault();
         return;
@@ -69,8 +71,27 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
   }, []);
 
   const locked = editor.busy || editor.retryPending;
+  function insert(field: HTMLSpanElement, value: string) {
+    if (locked) return;
+    const range = wordSelection(field);
+    const owner = field.ownerDocument;
+    const lines = value.split('\n');
+    inserting.current = true;
+    try {
+      lines.forEach((line, index) => {
+        if (index > 0) {
+          // A final placeholder makes Chromium insert one literal LF even at the end of the paragraph.
+          if (field.lastChild?.nodeName !== 'BR') field.append(owner.createElement('br'));
+          owner.execCommand('insertLineBreak');
+        }
+        if (line) owner.execCommand('insertText', false, line);
+      });
+    } finally { inserting.current = false; }
+    editor.change(field.textContent ?? '', range);
+    inputRange.current = undefined;
+  }
   return <span ref={element} className="word-inline-editor" role="textbox" aria-label="段落文本"
-    aria-keyshortcuts="Enter Escape" aria-readonly={locked || undefined} tabIndex={0}
+    aria-keyshortcuts="Enter Shift+Enter Escape" aria-multiline="true" aria-readonly={locked || undefined} tabIndex={0}
     contentEditable={locked ? false : 'plaintext-only'} suppressContentEditableWarning
     onCompositionStart={() => { composing.current = true; editor.compose(true); }}
     onCompositionEnd={event => {
@@ -79,7 +100,7 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
       inputRange.current = undefined;
     }}
     onInput={event => {
-      if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) {
+      if (!inserting.current && !composing.current && !(event.nativeEvent as InputEvent).isComposing) {
         editor.change(event.currentTarget.textContent ?? '', inputRange.current);
         inputRange.current = undefined;
       }
@@ -89,7 +110,10 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
       if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.shiftKey && !event.repeat) void editor.apply();
+        if (!event.repeat) {
+          if (event.shiftKey) insert(event.currentTarget, '\n');
+          else void editor.apply();
+        }
       } else if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -100,9 +124,7 @@ export function WordInlineEditor({ editor, children }: { editor: WordEditorModel
       const text = event.clipboardData.getData('text/plain');
       if (!/[\r\n\t]/.test(text)) return;
       event.preventDefault();
-      if (!composing.current && !locked) {
-        event.currentTarget.ownerDocument.execCommand('insertText', false, text.replace(/[\r\n\t]+/g, ' '));
-      }
+      if (!composing.current && !editor.composing) insert(event.currentTarget, text.replace(/\r\n?/g, '\n').replace(/\t+/g, ' '));
     }}
-    onDrop={event => event.preventDefault()}>{original.current}</span>;
+    onDrop={event => event.preventDefault()}>{original.current}<br aria-hidden="true"/></span>;
 }

@@ -9,10 +9,12 @@ sealed record WordTextEdit(string Address, string Value, int? Start = null, int?
 {
     public const int TextLimit = 32767;
 
-    public static void ValidateValue(string value)
+    public static void ValidateValue(string value, bool allowSoftBreaks = false)
     {
         Require(value.Length <= TextLimit, "单次 Word 文本编辑最多 32,767 字符。", 413);
-        Require(WordLocalEdit.SingleLine(value), "请输入单段文字。段内换行与制表符暂不可编辑。");
+        if (allowSoftBreaks)
+            Require(value.IndexOfAny(['\r', '\t']) < 0, "请输入段落文字或用换行符表示软换行。制表符暂不可编辑。");
+        else Require(WordLocalEdit.SingleLine(value), "请输入单段文字。段内换行与制表符暂不可编辑。");
         try { XmlConvert.VerifyXmlChars(value); }
         catch (XmlException) { throw new ApiException("编辑内容包含 Word 无法保存的字符。"); }
     }
@@ -48,7 +50,7 @@ static class WordLocalEdit
         var document = package.DocumentForEdit(package.MainPart, "document");
         var target = Targets(package, document).RequireEditable($"p/{edit.Paragraph.Value}");
         Require(target.LegacyIndex != null, "这个段落目前只能预览。", 409);
-        SetText(target.Text[0], edit.Value);
+        SetText(target.Fragments[0], edit.Value);
         return new(package.MainPart, document);
     }
 
@@ -56,6 +58,7 @@ static class WordLocalEdit
     {
         var document = package.DocumentForEdit(package.MainPart, "document");
         var target = Targets(package, document).RequireEditable(edit.Address);
+        Require(target.AllowsSoftBreaks || !edit.Value.Contains('\n'), "此段落包含分页或分节标记，不能插入软换行。", 409);
         var original = target.Value;
         int start, end;
         string replacement;
@@ -75,18 +78,16 @@ static class WordLocalEdit
         if (original.AsSpan(start, end - start).SequenceEqual(replacement)) return null;
         var expected = string.Concat(original.AsSpan(0, start), replacement, original.AsSpan(end));
 
-        if (target.Text.Length == 0)
+        if (target.Fragments.Length == 0)
         {
             var ns = target.Paragraph.Name.Namespace;
-            var text = new XElement(ns + "t");
-            SetText(text, replacement);
             var run = target.Paragraph.Element(ns + "r");
-            if (run == null) target.Paragraph.Add(new XElement(ns + "r", text));
-            else run.Add(text);
+            if (run == null) target.Paragraph.Add(new XElement(ns + "r", InlineContent(ns, replacement)));
+            else run.Add(InlineContent(ns, replacement));
         }
         else
         {
-            ReplaceRange(target.Text, start, end, replacement);
+            ReplaceRange(target.Fragments, start, end, replacement);
         }
         return new(new(package.MainPart, document), edit.Address, expected);
     }
@@ -112,7 +113,7 @@ static class WordLocalEdit
     }
 
     static bool IsBoundary(string value, int offset) =>
-        offset == 0 || offset == value.Length || !char.IsLowSurrogate(value[offset]);
+        offset == 0 || offset == value.Length || offset > 0 && offset < value.Length && !char.IsLowSurrogate(value[offset]);
 
     static void ReplaceRange(XElement[] fragments, int start, int end, string replacement)
     {
@@ -120,7 +121,7 @@ static class WordLocalEdit
         var insert = true;
         foreach (var fragment in fragments)
         {
-            var value = fragment.Value;
+            var value = WordEditTarget.FragmentText(fragment);
             var next = offset + value.Length;
             var remove = next > start && offset < end && value.Length > 0;
             // At a boundary, insertion uses the left fragment. Replacement uses the first fragment it touches.
@@ -129,10 +130,42 @@ static class WordLocalEdit
             {
                 var from = Math.Clamp(start - offset, 0, value.Length);
                 var to = Math.Clamp(end - offset, 0, value.Length);
-                SetText(fragment, string.Concat(value.AsSpan(0, from), place ? replacement : "", value.AsSpan(to)));
+                EditFragment(fragment, value, from, to, place ? replacement : "");
                 insert &= !place;
             }
             offset = next;
+        }
+    }
+
+    static void EditFragment(XElement fragment, string value, int from, int to, string replacement)
+    {
+        var ns = fragment.Name.Namespace;
+        if (fragment.Name == ns + "br")
+        {
+            var content = InlineContent(ns, replacement);
+            if (from != to) fragment.ReplaceWith(content);
+            else if (from == 0) fragment.AddBeforeSelf(content);
+            else fragment.AddAfterSelf(content);
+            return;
+        }
+
+        var updated = string.Concat(value.AsSpan(0, from), replacement, value.AsSpan(to));
+        var firstBreak = updated.IndexOf('\n');
+        if (firstBreak < 0) { SetText(fragment, updated); return; }
+        SetText(fragment, updated[..firstBreak]);
+        fragment.AddAfterSelf(InlineContent(ns, updated[firstBreak..], fragment));
+    }
+
+    static IEnumerable<XElement> InlineContent(XNamespace ns, string value, XElement? textSource = null)
+    {
+        var lines = value.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            if (index > 0) yield return new XElement(ns + "br");
+            if (lines[index].Length == 0) continue;
+            var text = new XElement(ns + "t", textSource?.Attributes());
+            SetText(text, lines[index]);
+            yield return text;
         }
     }
 

@@ -8,11 +8,11 @@ Electron 私有通道在用户选择本地文件或从仓库文件树打开时�
 
 可写段落返回 `editAddress` 和 `editText`，后者可以为空字符串。地址按同名直属 XML 节点从零计数，正文示例为 `p/0`，表格内示例为 `t/0/r/0/c/0/p/0`。分页和文本修改保持地址稳定。只读段落的 `readOnlyReason` 为 `document`、`protected`、`revision`、`field`、`link` 或 `structure`。
 
-`POST /api/office-preview/{id}/word` 接收 `{generation,actionId,kind,args?}`。初始 `generation` 为 0，`actionId` 为 UUID。支持 `edit`、`undo`、`redo`、`save` 和 `discard`。仅 `edit` 需要参数 `{address,value}` 或 `{address,start,end,value}`。带选区时，`start` 与 `end` 是 UTF-16 半开区间，`value` 是替换文本。整段写入按共同的前后缀缩小到一次连续替换。替换文字沿用首个被替换字符的格式，纯插入优先沿用左侧字符的格式。段内换行和制表符暂不支持。
+`POST /api/office-preview/{id}/word` 接收 `{generation,actionId,kind,args?}`。初始 `generation` 为 0，`actionId` 为 UUID。支持 `edit`、`undo`、`redo` 和 `save`，并可用 `discard` 放弃未保存修改。仅 `edit` 需要参数 `{address,value}` 或 `{address,start,end,value}`。带选区时，`start` 与 `end` 是 UTF-16 半开区间，`value` 是替换文本。整段写入按共同的前后缀缩小到一次连续替换。替换文字沿用首个被替换字符的格式，纯插入优先沿用左侧字符的格式。可编辑的软换行在 `editText` 中占一个 LF (`\n`)，新增软换行写为段内普通 `w:br`。制表符、CR、分页及分节控制仍受限。
 
 动作响应与 `GET /api/office-preview/{id}/word` 均返回 `{content,generation,revision,dirty,canUndo,canRedo}`，适用于已读取首次预览的可写会话。成功动作推进 `generation`，只有实际保存修改才推进磁盘 `revision`。最后一次成功动作可用原请求重试。过期的 `generation` 返回 `OFFICE_STALE_GENERATION`。工作区独立保留当前副本和最近一次保存副本，`discard` 恢复后者。保存复用 Office 哈希核对、原稿快照和文件替换流程。外部修改返回 `OFFICE_DISK_CONFLICT`，当前工作副本仍可读取和编辑。
 
-旧单段落客户端仍可使用预览根路径的写入请求。进入 Word 工作区后，提交使用 Word 工作区接口。
+旧单段落客户端仍可使用预览根路径的单行写入请求。进入 Word 工作区后，提交使用 Word 工作区接口。
 
 ### Excel 工作区
 

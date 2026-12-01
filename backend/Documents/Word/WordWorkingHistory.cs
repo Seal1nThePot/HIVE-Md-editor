@@ -27,7 +27,7 @@ sealed record WordWorkingRequest(int Generation, Guid ActionId, string Kind, Wor
         var hasRange = ((JsonObject)args).ContainsKey("start") || ((JsonObject)args).ContainsKey("end");
         Require(!hasRange || args["start"].IsInt() && args["end"].IsInt(), "Word 文本选区无效。");
         var value = args.S("value");
-        WordTextEdit.ValidateValue(value);
+        WordTextEdit.ValidateValue(value, allowSoftBreaks: true);
         return new(body.I("generation"), actionId, kind,
             new(args.S("address"), value, hasRange ? args.I("start") : null, hasRange ? args.I("end") : null));
     }

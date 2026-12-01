@@ -4,9 +4,11 @@ using static Hive.J;
 
 namespace Hive.Documents.Word;
 
-sealed record WordEditTarget(string Address, XElement Paragraph, XElement[] Text, int? LegacyIndex, string? ReadOnlyReason)
+sealed record WordEditTarget(string Address, XElement Paragraph, XElement[] Fragments, bool AllowsSoftBreaks,
+    int? LegacyIndex, string? ReadOnlyReason)
 {
-    public string Value => string.Concat(Text.Select(item => item.Value));
+    public static string FragmentText(XElement fragment) => fragment.Name.LocalName == "br" ? "\n" : fragment.Value;
+    public string Value => string.Concat(Fragments.Select(FragmentText));
 }
 
 sealed class WordEditTargets
@@ -81,11 +83,14 @@ sealed class WordEditTargets
             {
                 var reason = permissionRanges.Count > 0 ? "protected" : fieldDepth > 0 ? "field" :
                     path.Revised || revisionRanges.Count > 0 ? "revision" : ParagraphReason(item, ns);
-                var text = reason == null ? TextNodes(item, ns) : null;
-                if (text == null || text.Any(node => !WordLocalEdit.SingleLine(node.Value))) reason ??= "structure";
-                var legacy = reason == null && path.BodyIndex != null && text!.Length == 1 &&
+                var properties = item.Element(ns + "pPr");
+                var allowsSoftBreaks = properties?.Element(ns + "sectPr") == null &&
+                    properties?.Element(ns + "pageBreakBefore")?.Enabled() != true;
+                var fragments = reason == null ? EditableFragments(item, ns, allowsSoftBreaks) : null;
+                if (fragments == null) reason ??= "structure";
+                var legacy = reason == null && path.BodyIndex != null && fragments!.Length == 1 && fragments[0].Name == ns + "t" &&
                     item.Elements(ns + "r").Take(2).Count() == 1 ? path.BodyIndex : null;
-                var target = new WordEditTarget(path.Address, item, text ?? [], legacy, reason);
+                var target = new WordEditTarget(path.Address, item, fragments ?? [], allowsSoftBreaks, legacy, reason);
                 byParagraph.Add(item, target);
                 byAddress.Add(target.Address, target);
                 continue;
@@ -175,7 +180,7 @@ sealed class WordEditTargets
         return null;
     }
 
-    static XElement[]? TextNodes(XElement paragraph, XNamespace ns)
+    static XElement[]? EditableFragments(XElement paragraph, XNamespace ns, bool allowsSoftBreaks)
     {
         var fragments = new List<XElement>();
         foreach (var run in paragraph.Elements().SkipWhile((child, index) => index == 0 && child.Name == ns + "pPr"))
@@ -183,10 +188,16 @@ sealed class WordEditTargets
             if (run.Name != ns + "r") return null;
             foreach (var child in run.Elements().SkipWhile((node, index) => index == 0 && node.Name == ns + "rPr"))
             {
-                if (child.Name != ns + "t" || child.Nodes().Any(node => node is not XText)) return null;
+                var text = child.Name == ns + "t" && child.Nodes().All(node => node is XText) && WordLocalEdit.SingleLine(child.Value);
+                if (!text && !(allowsSoftBreaks && IsSoftBreak(child, ns))) return null;
                 fragments.Add(child);
             }
         }
         return fragments.ToArray();
     }
+
+    static bool IsSoftBreak(XElement node, XNamespace ns) => node.Name == ns + "br" && !node.Nodes().Any() &&
+        node.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+            attribute.Name == ns + "type" && attribute.Value == "textWrapping" ||
+            attribute.Name == ns + "clear" && attribute.Value == "none");
 }
