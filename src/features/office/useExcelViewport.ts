@@ -128,6 +128,9 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
 
   const data = useMemo(() => {
     const source = geometry.current.get(scope);
+    const prior = [...geometry.current.entries()].find(([key]) => key.startsWith(sheet.id + '/'))?.[1];
+    const defaultWidth = source?.defaultWidth ?? prior?.defaultWidth ?? 84;
+    const defaultHeight = source?.defaultHeight ?? prior?.defaultHeight ?? 23;
     const merged = new Map(sheet.merges.map(merge => [merge.row + ',' + merge.column, merge]));
     const cells = new Map(sheet.cells.map(cell => [cell.row + ':' + cell.column, cell]));
     const widths = { ...sheet.widths, ...source?.widths };
@@ -141,9 +144,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
       if (window.blocked) blocked.push(...window.blocked);
     }
     return { sheet: { ...sheet, cells: [...cells.values()], merges: [...merged.values()], widths, heights, hiddenRows: [...hiddenRows],
-      hiddenColumns: [...hiddenColumns], freeze: source?.freeze ?? sheet.freeze, defaultWidth: source?.defaultWidth ?? 84,
-      defaultHeight: source?.defaultHeight ?? 23 }, defaultWidth: source?.defaultWidth ?? 84,
-    defaultHeight: source?.defaultHeight ?? 23, blocked, cells };
+      hiddenColumns: [...hiddenColumns], freeze: source?.freeze ?? sheet.freeze, defaultWidth, defaultHeight }, defaultWidth, defaultHeight, blocked, cells };
   }, [sheet, windows, scope]);
 
   function known(range: ExcelRange) {

@@ -247,6 +247,22 @@
 }
 .excel-history { display: flex; gap: 4px; align-items: center; flex: none; }
 .excel-daily-command-groups { flex: none; flex-wrap: nowrap; }
+.excel-home-groups { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: thin; gap: 3px; align-items: stretch; }
+.excel-home-group {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 1px 5px 1px 2px;
+  border-inline-end: 1px solid var(--hive-ribbon-border);
+}
+.excel-home-group > span { text-align: center; font-size: .65rem; opacity: .77; white-space: nowrap; }
+.excel-home-group button { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; }
+.excel-home-group button[aria-pressed=true] { border-color: var(--hive-accent); background: var(--hive-selection-bg); color: var(--hive-selection-text); }
+.excel-home-group select { min-height: 24px; padding: 0 3px; border: 1px solid var(--hive-ribbon-border); border-radius: 4px;
+  color: inherit; background: var(--hive-popup-bg); font: inherit; }
 
 .excel-workbook-footer {
   flex: none;

@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, ClipboardPaste, Copy, Italic, Scissors, Underline } from 'lucide-react';
 import { fitTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
-import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
+import { ExcelDailyCommands, excelNumberFormats, type ExcelRibbonTab } from './ExcelDailyCommands';
 import { ExcelDailyGrid, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
@@ -77,7 +78,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     [rows, bounds.height, sheet.freeze?.rows, view.zoom, view.y]);
   const horizontal = useMemo(() => excelAxisView(columns, bounds.width, ROW_HEADER_WIDTH, sheet.freeze?.columns ?? 0, view.zoom, view.x),
     [columns, bounds.width, sheet.freeze?.columns, view.zoom, view.x]);
-  const model = useMemo(() => makeExcelGrid(sheet, vertical.tracks.map(track => track.index), horizontal.tracks.map(track => track.index), viewport.cells),
+  const model = useMemo(() => makeExcelGrid(sheet, vertical, horizontal, viewport.cells),
     [sheet, vertical, horizontal, viewport.cells]);
   const requests = excelViewportKey(vertical.tracks, horizontal.tracks, view.selection.anchor, view.selection.focus, ...(draft ? [draft.cell] : []));
   useEffect(() => viewport.load(requests), [viewport.load, requests]);
@@ -264,11 +265,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   commitRef.current = commitDraft;
   useEffect(() => editor.registerDraftCommit(() => commitRef.current()), [editor.registerDraftCommit]);
 
-  function reveal(position: ExcelPosition) {
-    setCamera(horizontal.reveal(position.column), vertical.reveal(position.row));
+  function reveal(position: ExcelPosition, center = false) {
+    setCamera(horizontal.reveal(position.column, center), vertical.reveal(position.row, center));
   }
 
   function setCamera(x: number, y: number, zoom = view.zoom) {
+    if (x === view.x && y === view.y && zoom === view.zoom) return;
     syncScroll.current = true;
     setViews(previous => {
       const current = previous[sheet.id] ?? defaultView();
@@ -384,13 +386,13 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     };
   }, []);
 
-  function setSelection(next: ExcelSelection, _expand?: ExcelRange, axis?: AxisSelection) {
+  function setSelection(next: ExcelSelection, _expand?: ExcelRange, axis?: AxisSelection, center = false) {
     setViews(previous => {
       const current = previous[sheet.id] ?? defaultView();
       return { ...previous, [sheet.id]: { ...current, selection: next, axis } };
     });
     setAddressDraft(null);
-    if (!preventReveal.current) reveal(next.focus);
+    if (!preventReveal.current) reveal(next.focus, center);
     preventReveal.current = false;
   }
 
@@ -418,7 +420,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       setNotice('无法定位到隐藏的行或列。');
       return false;
     }
-    setSelection({ anchor: { row: parsed.top, column: parsed.left }, focus: { row: parsed.bottom, column: parsed.right } }, parsed);
+    setSelection({ anchor: { row: parsed.top, column: parsed.left }, focus: { row: parsed.bottom, column: parsed.right } }, parsed, undefined, true);
     setNotice('');
     return true;
   }
@@ -455,7 +457,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       return;
     }
     if (sheetWritable && !event.shiftKey) {
-      event.currentTarget.setPointerCapture(event.pointerId);
       headerDrag.current = { block, pointer: event.pointerId, capture: event.currentTarget, x: event.clientX, y: event.clientY, moved: false };
     }
     select();
@@ -464,6 +465,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   function moveHeader(event: PointerEvent<HTMLDivElement>, gesture: HeaderDrag) {
     const distance = gesture.block.axis === 'row' ? Math.abs(event.clientY - gesture.y) : Math.abs(event.clientX - gesture.x);
     if (!gesture.moved && distance < 4) return;
+    if (!gesture.capture.hasPointerCapture(event.pointerId)) gesture.capture.setPointerCapture(event.pointerId);
     gesture.moved = true;
     const mode = event.altKey ? 'swap' : 'move';
     const guide = gridAxisDrop(event.currentTarget, gesture.block.axis, mode, gesture.block.count, event.clientX, event.clientY);
@@ -489,7 +491,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       const capture = event.currentTarget;
       capture.setPointerCapture(event.pointerId);
       pan.current = { pointer: event.pointerId, capture, clientX: event.clientX, clientY: event.clientY,
-        left: horizontal.logical, top: vertical.logical };
+        left: horizontal.toLogical(capture.scrollLeft), top: vertical.toLogical(capture.scrollTop) };
       setPanning(true);
       return;
     }
@@ -518,15 +520,17 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     }
     const capture = event.currentTarget;
     drag.current = { pointer: event.pointerId, anchor, capture };
-    capture.setPointerCapture(event.pointerId);
     select();
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
     const grab = pan.current;
     if (grab?.pointer === event.pointerId) {
-      setCamera(horizontal.toScroll(grab.left - (event.clientX - grab.clientX) / horizontal.scale),
-        vertical.toScroll(grab.top - (event.clientY - grab.clientY) / vertical.scale));
+      const x = horizontal.toScroll(grab.left - (event.clientX - grab.clientX) / horizontal.scale);
+      const y = vertical.toScroll(grab.top - (event.clientY - grab.clientY) / vertical.scale);
+      grab.capture.scrollLeft = x;
+      grab.capture.scrollTop = y;
+      setCamera(x, y);
       return;
     }
     const trackGesture = headerDrag.current;
@@ -540,6 +544,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (!position) return;
     const picked = visiblePosition(position);
     if (sameExcelPosition(selection.focus, picked)) return;
+    if (!gesture.capture.hasPointerCapture(event.pointerId)) gesture.capture.setPointerCapture(event.pointerId);
     preventReveal.current = true;
     setSelection({ anchor: gesture.anchor, focus: picked });
   }
@@ -1006,6 +1011,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     requestAnimationFrame(() => formula?.setSelectionRange(text.length - 1, text.length - 1));
   }
 
+  function ribbonFormat(args: object) {
+    void command('format', sheet.id, { range: rangeLabel, ...args }).then(result => { if (result) focusGrid(); });
+  }
+
   return <>
     <div className="excel-daily-actions excel-ribbon-heading">
       <div className="excel-ribbon-tabs" role="tablist" aria-label="Excel 功能选项卡">
@@ -1032,15 +1041,56 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       </div>
     </div>
     <div className="excel-daily-actions" id={gridId + '-commands'} role="tabpanel" aria-labelledby={gridId + '-ribbon-' + ribbon}>
-      {ribbon === 'home' && <div className="excel-start-buttons" role="group" aria-label="剪贴板与单元格">
-      <button type="button" disabled={editor.busy || !hasVisibleCells} onClick={() => void menuCopy(false)}>复制</button>
-      <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void menuCopy(true)}>剪切</button>
-      <button type="button" disabled={editor.busy || !sheetWritable}
-        onClick={() => void menuPaste()}>粘贴</button>
-      {clip?.localOnly && <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void pasteSelection(clip)}>粘贴内部选区</button>}
-      <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void clearSelection()}>清除内容</button>
-      <button type="button" aria-pressed={!!currentCell?.style?.wrap} title="为选区切换自动换行"
-        disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void toggleWrap()}>自动换行</button>
+      {ribbon === 'home' && <div className="excel-home-groups">
+        <div className="excel-home-group" role="group" aria-label="剪贴板">
+          <div className="excel-start-buttons">
+            <button type="button" title="粘贴" aria-label="粘贴" disabled={editor.busy || !sheetWritable}
+              onClick={() => void menuPaste()}><ClipboardPaste size={15}/><span>粘贴</span></button>
+            <button type="button" title="剪切" aria-label="剪切" disabled={editor.busy || !sheetWritable}
+              onClick={() => void menuCopy(true)}><Scissors size={15}/></button>
+            <button type="button" title="复制" aria-label="复制" disabled={editor.busy || !hasVisibleCells}
+              onClick={() => void menuCopy(false)}><Copy size={15}/></button>
+            {clip?.localOnly && <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void pasteSelection(clip)}>粘贴内部选区</button>}
+          </div>
+          <span aria-hidden="true">剪贴板</span>
+        </div>
+        {bounds.width >= 615 && <>
+          <div className="excel-home-group" role="group" aria-label="字体">
+            <div className="excel-start-buttons">
+              <button type="button" aria-label="粗体" title="粗体" aria-pressed={!!currentCell?.style?.bold}
+                disabled={editor.busy || !sheetWritable} onClick={() => ribbonFormat({ bold: !currentCell?.style?.bold })}><Bold size={15}/></button>
+              <button type="button" aria-label="斜体" title="斜体" aria-pressed={!!currentCell?.style?.italic}
+                disabled={editor.busy || !sheetWritable} onClick={() => ribbonFormat({ italic: !currentCell?.style?.italic })}><Italic size={15}/></button>
+              <button type="button" aria-label="下划线" title="下划线" aria-pressed={!!currentCell?.style?.underline}
+                disabled={editor.busy || !sheetWritable} onClick={() => ribbonFormat({ underline: !currentCell?.style?.underline })}><Underline size={15}/></button>
+            </div>
+            <span aria-hidden="true">字体</span>
+          </div>
+          <div className="excel-home-group" role="group" aria-label="对齐">
+            <div className="excel-start-buttons">
+              {([[AlignLeft, 'left', '左对齐'], [AlignCenter, 'center', '居中'], [AlignRight, 'right', '右对齐']] as const).map(([Icon, direction, label]) =>
+                <button type="button" key={direction} aria-label={label} title={label}
+                  aria-pressed={currentCell?.style?.align === direction} disabled={editor.busy || !sheetWritable}
+                  onClick={() => ribbonFormat({ horizontalAlignment: direction })}><Icon size={15}/></button>)}
+              <button type="button" aria-pressed={!!currentCell?.style?.wrap} title="为选区切换自动换行"
+                disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void toggleWrap()}>自动换行</button>
+            </div>
+            <span aria-hidden="true">对齐</span>
+          </div>
+          <div className="excel-home-group" role="group" aria-label="数字格式">
+            <select aria-label="数字格式" value="" disabled={editor.busy || !sheetWritable} onChange={event => ribbonFormat({ numberFormat: event.target.value })}>
+              <option value="" disabled>选择格式</option>
+              {Object.entries(excelNumberFormats).map(([format, label]) => <option key={format} value={format}>{label}</option>)}
+            </select>
+            <span aria-hidden="true">数字</span>
+          </div>
+        </>}
+        <div className="excel-home-group" role="group" aria-label="单元格">
+          <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void clearSelection()}>清除内容</button>
+          {bounds.width < 615 && <button type="button" aria-pressed={!!currentCell?.style?.wrap}
+            disabled={editor.busy || !sheetWritable} onClick={() => void toggleWrap()}>自动换行</button>}
+          <span aria-hidden="true">单元格</span>
+        </div>
       </div>}
       {ribbon === 'view' && <button type="button" aria-pressed={sheet.freeze?.rows === 1} title="冻结或取消冻结首行"
         disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void freezeFirstRow()}>冻结首行</button>}
@@ -1096,6 +1146,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       cut={clip?.cutting && clip.sheetId === sheet.id && clip.generation === editor.generation ? clip.range : undefined}
       active={active} id={gridId} root={scroll}
       events={{ onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd,
+        onPointerLeave: event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) onPointerEnd(event); },
         onLostPointerCapture: onPointerEnd, onDoubleClick: event => doubleClick(event.target as HTMLElement), onScroll }}>
       <textarea className="excel-daily-composer" data-editing={draft?.source === 'grid' || undefined}
         aria-label={sheet.name + ' ' + address + ' 单元格输入'} aria-controls={gridId} rows={1}

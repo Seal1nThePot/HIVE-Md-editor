@@ -51,16 +51,19 @@ export type ExcelVirtualAxis = ReturnType<typeof excelAxis>;
 export function excelAxisView(axis: ExcelVirtualAxis, pixels: number, cssHeader: number, freeze: number, zoom: number, scroll: number) {
   const scale = zoom / 100;
   const header = Math.round(cssHeader * scale);
-  const frozen = axis.offset(freeze + 1);
   const available = Math.max(1, pixels - header);
-  const frozenPixels = Math.min(frozen * scale, Math.max(0, available - Math.min(48, available / 3)));
+  const frozenLimit = Math.max(0, available - Math.min(48, available / 3));
+  const frozenIndex = axis.offset(freeze + 1) * scale <= frozenLimit ? freeze : Math.max(0, axis.at(frozenLimit / scale) - 1);
+  const frozen = axis.offset(frozenIndex + 1);
+  const frozenPixels = frozen * scale;
   const bodyOrigin = header + frozenPixels;
   const span = Math.max(0, (pixels - bodyOrigin) / scale);
   const logicalMax = Math.max(0, axis.total - frozen - span);
   const extent = Math.max(pixels, Math.min(MAX_SCROLL_EXTENT, Math.ceil(bodyOrigin + (axis.total - frozen) * scale)));
   const scrollMax = extent - pixels;
   const toScroll = (logical: number) => logicalMax ? Math.max(0, Math.min(1, logical / logicalMax)) * scrollMax : 0;
-  const logical = scrollMax ? Math.max(0, Math.min(1, scroll / scrollMax)) * logicalMax : 0;
+  const toLogical = (physical: number) => scrollMax ? Math.max(0, Math.min(1, physical / scrollMax)) * logicalMax : 0;
+  const logical = toLogical(scroll);
   const tracks: ExcelTrack[] = [];
 
   function append(start: number, end: number, pane: number, last: number, frozenPane: boolean) {
@@ -74,13 +77,14 @@ export function excelAxisView(axis: ExcelVirtualAxis, pixels: number, cssHeader:
       index = next;
     }
   }
-  append(0, frozenPixels / scale, header, freeze, true);
+  append(0, frozen, header, frozenIndex, true);
   append(frozen + logical, frozen + logical + span, bodyOrigin, axis.limit, false);
 
-  function reveal(index: number) {
-    if (index <= freeze) return scroll;
+  function reveal(index: number, center = false) {
+    if (index <= frozenIndex) return scroll;
     const start = axis.offset(index) - frozen;
     const end = start + axis.size(index);
+    if (center && (start < logical || end > logical + span)) return toScroll(start - Math.max(0, span - (end - start)) / 2);
     if (start < logical || end - start > span) return toScroll(start);
     if (end > logical + span) return toScroll(end - span);
     return scroll;
@@ -92,5 +96,5 @@ export function excelAxisView(axis: ExcelVirtualAxis, pixels: number, cssHeader:
     return next.toScroll(anchor - next.frozen - Math.max(0, pixel - next.bodyOrigin) / next.scale);
   }
 
-  return { axis, scale, header, frozen, bodyOrigin, span, extent, scrollMax, logical, toScroll, tracks, reveal, align };
+  return { axis, scale, header, frozen, frozenIndex, bodyOrigin, span, extent, scrollMax, logical, toLogical, toScroll, tracks, reveal, align };
 }

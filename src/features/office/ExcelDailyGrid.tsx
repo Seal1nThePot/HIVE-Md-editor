@@ -6,20 +6,26 @@ import { EXCEL_COLUMNS, EXCEL_ROWS, type ExcelTrack, type excelAxisView } from '
 
 type AxisView = ReturnType<typeof excelAxisView>;
 
-type Merge = ExcelRange & { rowSpan: number; columnSpan: number; original: ExcelPosition; displayed: ExcelPosition };
+type Merge = ExcelRange & { rowSpan: number; columnSpan: number; original: ExcelPosition; displayed: ExcelPosition;
+  rowPaneStart?: number; columnPaneStart?: number };
 const key = (row: number, column: number) => row + ':' + column;
 
-export function makeExcelGrid(sheet: ExcelDailySheet, rows: number[], columns: number[], cells: ReadonlyMap<string, ExcelDailyCell>) {
+function logicalMerge(merge: ExcelDailySheet['merges'][number], displayed = { row: merge.row, column: merge.column }): Merge {
+  return { rowSpan: merge.lastRow - merge.row + 1, columnSpan: merge.lastColumn - merge.column + 1, top: merge.row, left: merge.column,
+    bottom: merge.lastRow, right: merge.lastColumn, original: { row: merge.row, column: merge.column }, displayed };
+}
+
+export function makeExcelGrid(sheet: ExcelDailySheet, vertical: AxisView, horizontal: AxisView, cells: ReadonlyMap<string, ExcelDailyCell>) {
+  const rows = vertical.tracks.map(track => track.index);
+  const columns = horizontal.tracks.map(track => track.index);
   const merged = new Map<string, Merge>();
   for (const merge of sheet.merges) {
     const spanRows = rows.filter(row => row >= merge.row && row <= merge.lastRow);
     const spanColumns = columns.filter(column => column >= merge.column && column <= merge.lastColumn);
     if (spanRows.length === 0 || spanColumns.length === 0) continue;
-    const model = {
-      rowSpan: spanRows.length, columnSpan: spanColumns.length,
-      top: merge.row, left: merge.column, bottom: merge.lastRow, right: merge.lastColumn,
-      original: { row: merge.row, column: merge.column }, displayed: { row: spanRows[0], column: spanColumns[0] },
-    };
+    const model = logicalMerge(merge, { row: spanRows[0], column: spanColumns[0] });
+    model.rowPaneStart = spanRows.find(row => row > vertical.frozenIndex);
+    model.columnPaneStart = spanColumns.find(column => column > horizontal.frozenIndex);
     for (const row of spanRows) for (const column of spanColumns) merged.set(key(row, column), model);
     merged.set(key(merge.row, merge.column), model);
   }
@@ -28,7 +34,11 @@ export function makeExcelGrid(sheet: ExcelDailySheet, rows: number[], columns: n
 
 export type ExcelGridModel = ReturnType<typeof makeExcelGrid>;
 export function gridMerge(model: ExcelGridModel, position: ExcelPosition) {
-  return model.merged.get(key(position.row, position.column));
+  const mounted = model.merged.get(key(position.row, position.column));
+  if (mounted) return mounted;
+  const saved = model.merges.find(merge => position.row >= merge.row && position.row <= merge.lastRow &&
+    position.column >= merge.column && position.column <= merge.lastColumn);
+  return saved ? logicalMerge(saved) : undefined;
 }
 
 export function gridCell(model: ExcelGridModel, position: ExcelPosition) {
@@ -70,7 +80,9 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
       const cellKey = key(row, column);
       const merge = model.merged.get(cellKey);
       const displayed = { row, column };
-      if (merge && !sameExcelPosition(merge.displayed, displayed)) return null;
+      if (merge && (row !== (rowTrack.frozen ? merge.displayed.row : merge.rowPaneStart) ||
+        column !== (columnTrack.frozen ? merge.displayed.column : merge.columnPaneStart))) return null;
+      const fragment = !!merge && !sameExcelPosition(merge.displayed, displayed);
       const position = merge?.original ?? displayed;
       const address = excelAddress(position);
       const cell = gridCell(model, position);
@@ -88,25 +100,29 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
       const known = ready(position) || !!cell;
       const width = merge ? (horizontal.axis.offset(merge.right + 1) - horizontal.axis.offset(column)) * horizontal.scale : columnTrack.size;
       const height = merge ? (vertical.axis.offset(merge.bottom + 1) - vertical.axis.offset(row)) * vertical.scale : rowTrack.size;
-      return <td key={column} id={id + '-' + address} role="gridcell" aria-colindex={position.column} aria-selected={!!isSelected}
-        data-row={position.row} data-column={position.column} data-cell={address} data-formula-cache={cell?.cache}
+      return <td key={column} id={fragment ? undefined : id + '-' + address} role="gridcell" aria-hidden={fragment || undefined}
+        aria-colindex={position.column} aria-selected={!!isSelected}
+        data-row={position.row} data-column={position.column} data-cell={fragment ? undefined : address} data-formula-cache={cell?.cache}
         data-excel-active={isActive || undefined} data-excel-frozen={frozen ? '' : undefined}
         data-excel-loading={!known || undefined}
         data-excel-filter-header={canFilter ? '' : undefined}
-        data-excel-has-validation={showValidation ? '' : undefined}
+        data-excel-has-validation={showValidation && !fragment ? '' : undefined}
         data-excel-cut={cut && containsPosition(cut, position) || undefined}
         data-formula-status={cell?.formulaStatus} data-formula-reason={cell?.formulaReason}
         data-edit-cell={known && sheet.editable && cell?.editable !== false ? cell?.raw?.type ?? cell?.editType ?? 'blank' : undefined}
         colSpan={merge?.columnSpan} rowSpan={merge?.rowSpan} title={labels.title}
-        style={{ left: columnTrack.start, top: rowTrack.start, width, height, zIndex: frozen ? (rowTrack.frozen && columnTrack.frozen ? 4 : 3) : 1,
+        style={{ left: columnTrack.start, top: rowTrack.start,
+          width: columnTrack.frozen ? Math.min(width, horizontal.bodyOrigin - columnTrack.start) : width,
+          height: rowTrack.frozen ? Math.min(height, vertical.bodyOrigin - rowTrack.start) : height,
+          zIndex: frozen ? (rowTrack.frozen && columnTrack.frozen ? 4 : 3) : 1,
           clipPath: clip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
           fontStyle: style?.italic ? 'italic' : undefined, textDecoration: style?.underline ? 'underline' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) }}>
-        <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{labels.text}</div>
-        {canFilter && <button type="button" className="excel-grid-cell-action excel-grid-filter" aria-haspopup="dialog"
+        <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{fragment ? undefined : labels.text}</div>
+        {canFilter && !fragment && <button type="button" className="excel-grid-cell-action excel-grid-filter" aria-haspopup="dialog"
           aria-expanded={filter.expanded === column} aria-label={excelColumnName(column) + ' 列筛选'}
           title={filterColumn?.selected == null ? '筛选 ' + excelColumnName(column) + ' 列' : excelColumnName(column) + ' 列已筛选'}
           data-excel-filter-active={filterColumn?.selected != null || undefined} onClick={event => filter.run(column, event.currentTarget)}>▾</button>}
-        {showValidation && <button type="button" className="excel-grid-cell-action excel-grid-validation" data-excel-validation
+        {showValidation && !fragment && <button type="button" className="excel-grid-cell-action excel-grid-validation" data-excel-validation
           aria-haspopup="dialog" aria-expanded={showValidation.expanded} aria-label={address + ' 下拉列表'} title="下拉列表（Alt+↓）"
           onClick={event => showValidation.run(event.currentTarget)}>▾</button>}
       </td>;
@@ -141,7 +157,8 @@ type ExcelGridProps = {
   id: string;
   root: RefObject<HTMLDivElement | null>;
   panning: boolean;
-  events: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' | 'onLostPointerCapture' | 'onDoubleClick' | 'onScroll'>;
+  events: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' |
+    'onPointerLeave' | 'onLostPointerCapture' | 'onDoubleClick' | 'onScroll'>;
   children: ReactNode;
 };
 

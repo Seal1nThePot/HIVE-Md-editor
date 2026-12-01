@@ -32,4 +32,12 @@ describe('Excel virtual track geometry', () => {
     const coordinate = (view: typeof before) => view.frozen + view.logical + (pointer - view.bodyOrigin) / view.scale;
     expect(coordinate(after)).toBeCloseTo(coordinate(before), 5);
   });
+
+  it('keeps tracks reachable when an imported frozen pane exceeds the available width', () => {
+    const axis = excelAxis(EXCEL_COLUMNS, 84, {}, []);
+    const initial = excelAxisView(axis, 500, 48, 35, 100, 0);
+    const moved = excelAxisView(axis, 500, 48, 35, 100, initial.reveal(30));
+    expect(initial.frozenIndex).toBeLessThan(30);
+    expect(moved.tracks.find(track => track.index === 30)?.frozen).toBe(false);
+  });
 });

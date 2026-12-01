@@ -26,7 +26,7 @@ type Commands = {
 
 const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '筛选与验证',
   sortFind: '排序与查找', insert: '插入行列', view: '冻结窗格' };
-const formats = {
+export const excelNumberFormats = {
   general: '常规', integer: '整数', number: '小数', currency: '货币', percent: '百分比',
   scientific: '科学计数', date: '日期', time: '时间', text: '文本',
 };
@@ -183,7 +183,7 @@ export function ExcelDailyCommands({ tab, sheet, range, filterDefaultRange, merg
       </div>
       <form onSubmit={event => { event.preventDefault(); void format({ numberFormat: field(formData(event), 'format') }); }}>
         <label>数字格式<select name="format" defaultValue="general">
-          {Object.entries(formats).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+          {Object.entries(excelNumberFormats).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select></label>
         <button type="submit" disabled={readOnly}>应用</button>
       </form>
