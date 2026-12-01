@@ -74,7 +74,13 @@ sealed partial class OfficePreview
             var dirty = current.Hash != session.Baseline;
             var revision = session.Revision;
             if (action == null)
-                return WordResponse(current, state.Generation, revision, dirty, state.CanUndo, state.CanRedo);
+            {
+                using var package = new OpenXmlPackage(current.Path, WordContentType);
+                // The last action already serialized this generation. Verify the opened copy before reusing it.
+                if (state.CurrentResponse is { } retained && await package.HashAsync(cancel) == current.Hash)
+                    return retained;
+                return WordResponse(package, state.Generation, revision, dirty, state.CanUndo, state.CanRedo);
+            }
 
             var generation = checked(state.Generation + 1);
             byte[] response;

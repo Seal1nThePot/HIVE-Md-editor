@@ -48,6 +48,7 @@ sealed class WordWorkingHistory(WordWorkingCopy original) : IDisposable
     public int Generation { get; private set; }
     public WordWorkingCopy Current => frames[cursor];
     public WordWorkingCopy Saved => saved;
+    public byte[]? CurrentResponse => lastResponse;
     public bool CanUndo => cursor > 0;
     public bool CanRedo => cursor < frames.Count - 1;
 
