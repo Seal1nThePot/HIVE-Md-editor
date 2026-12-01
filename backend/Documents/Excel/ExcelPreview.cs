@@ -22,7 +22,7 @@ sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
 sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap);
 
-sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
+sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
     internal const int MaxRows = 300;
     internal const int MaxColumns = 60;
@@ -46,8 +46,7 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
     public ExcelDocument Read()
     {
         var workbook = package.RequiredXml(package.MainPart, "workbook");
-        date1904 = workbook.Child("workbookPr").Attr("date1904") is "1" or "true";
-        manualCalculation = workbook.Child("calcPr").Attr("calcMode") == "manual";
+        ReadWorkbookSettings(workbook);
         if (workbook.Child("externalReferences") != null) package.Warnings.Add("外部工作簿未加载。");
         var shared = ReadRelated("sharedStrings");
         var entries = shared.Children("si").Take(100001).ToArray();
@@ -95,6 +94,12 @@ sealed class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaE
             ? new ExcelFormulaSummary(recalculated, skipped, calculation?.Limited == true) : null;
         var structureEditable = editAllowed && workbook.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true");
         return new("cell", sheets, active, package.Warnings, summary, sheets.Any(sheet => sheet.Editable) || structureEditable, structureEditable);
+    }
+
+    void ReadWorkbookSettings(XElement workbook)
+    {
+        date1904 = workbook.Child("workbookPr").Attr("date1904") is "1" or "true";
+        manualCalculation = workbook.Child("calcPr").Attr("calcMode") == "manual";
     }
 
     XElement? ReadRelated(string type)

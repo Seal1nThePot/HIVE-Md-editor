@@ -98,9 +98,10 @@ internal static partial class ExcelDailyEdit
         var axis = ReadString(args, "axis");
         Require(axis is "row" or "column", "请选择自动适应的行或列。");
         var rows = axis == "row";
-        var bounds = rows ? ExcelPreview.MaxRows : ExcelPreview.MaxColumns;
+        var bounds = rows ? MaxRows : MaxColumns;
+        var maxSizes = rows ? ExcelViewportRequest.MaxRows : ExcelViewportRequest.MaxColumns;
         var input = Property(args, "sizes");
-        Require(input.ValueKind == JsonValueKind.Array && input.GetArrayLength() is > 0 && input.GetArrayLength() <= bounds,
+        Require(input.ValueKind == JsonValueKind.Array && input.GetArrayLength() is > 0 && input.GetArrayLength() <= maxSizes,
             "Excel 自动适应范围无效。");
         var sizes = new SortedDictionary<int, double>();
         foreach (var item in input.EnumerateArray())

@@ -58,16 +58,29 @@ sealed class OpenXmlPackage : IDisposable
 
     public bool HasPart(string path) => parts.ContainsKey(path);
 
-    XDocument? Document(string path, bool preserveMarkup)
+    public XmlReader? OpenXml(string path, bool preserveMarkup = false)
     {
         if (!parts.TryGetValue(path, out var entry)) return null;
-        using var input = entry.Open();
-        using var reader = XmlReader.Create(input, new()
+        var input = entry.Open();
+        try
         {
-            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16 * MiB,
-            IgnoreComments = !preserveMarkup, IgnoreProcessingInstructions = !preserveMarkup
-        });
-        return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+            return XmlReader.Create(input, new()
+            {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16 * MiB,
+                IgnoreComments = !preserveMarkup, IgnoreProcessingInstructions = !preserveMarkup, CloseInput = true
+            });
+        }
+        catch
+        {
+            input.Dispose();
+            throw;
+        }
+    }
+
+    XDocument? Document(string path, bool preserveMarkup)
+    {
+        using var reader = OpenXml(path, preserveMarkup);
+        return reader == null ? null : XDocument.Load(reader, LoadOptions.PreserveWhitespace);
     }
 
     public XElement RequiredXml(string path, string rootName)
@@ -88,6 +101,14 @@ sealed class OpenXmlPackage : IDisposable
     {
         stream.Position = 0;
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel));
+    }
+
+    public async Task<long> CopySnapshot(string path, CancellationToken cancel)
+    {
+        await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+        stream.Position = 0;
+        await stream.CopyToAsync(output, cancel);
+        return stream.Length;
     }
 
     public string? LinkedPart(string part, string? id) =>

@@ -7,7 +7,7 @@ using static Hive.J;
 namespace Hive.Documents.Excel.Editing;
 
 sealed record ExcelFilterOption(string Value, string Label);
-sealed record ExcelFilterColumn(int Column, string[]? Selected, ExcelFilterOption[] Options);
+sealed record ExcelFilterColumn(int Column, string[]? Selected, ExcelFilterOption[] Options, bool? Complete = null);
 sealed record ExcelFilterView(string Range, bool Editable, bool CanClear, ExcelFilterColumn[] Columns);
 
 internal static partial class ExcelDailyEdit
@@ -232,6 +232,63 @@ internal static partial class ExcelDailyEdit
             return new(range.ToString(), editable, canClear, columns.ToArray());
         }
         catch (ApiException) { return new(range.ToString(), false, false, []); }
+    }
+
+    internal static ExcelMerge? ViewportFilterScope(XElement? filter, int? column)
+    {
+        if (column is not int key || !TryRange(filter?.Attribute("ref")?.Value, out var range) ||
+            key < range.Start.Column || key > range.End.Column || range.Height <= 1 || range.Count > MaxCellsPerOperation) return null;
+        return new(range.Start.Row + 1, key, range.End.Row, key);
+    }
+
+    internal static ExcelFilterColumn? ReadViewportFilterColumn(XElement filter, ExcelMerge scope, IEnumerable<XElement> cells,
+        IReadOnlyList<string> sharedStrings, Func<XElement, string, string> label)
+    {
+        try
+        {
+            var range = Range(filter.Attribute("ref")!.Value);
+            var selected = ExistingFilters(filter, range).FirstOrDefault(rule => rule.Column == scope.Column)?.Values
+                .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var options = new Dictionary<string, ExcelFilterOption>(StringComparer.OrdinalIgnoreCase);
+            var budget = 150_000;
+            var present = 0;
+            var complete = true;
+            foreach (var value in selected ?? [])
+            {
+                budget -= value.Length * 3 + 25;
+                if (budget < 0) return new(scope.Column, null, [], false);
+                options.TryAdd(value, new(value, value));
+            }
+            foreach (var cell in cells)
+            {
+                present++;
+                var value = FilterToken(cell, sharedStrings);
+                if (options.TryGetValue(value, out var existing))
+                {
+                    if (existing.Label == existing.Value)
+                    {
+                        var currentLabel = label(cell, value);
+                        if (currentLabel.Length <= budget)
+                        {
+                            budget -= currentLabel.Length - existing.Label.Length;
+                            options[value] = existing with { Label = currentLabel };
+                        }
+                    }
+                    continue;
+                }
+                var formatted = label(cell, value);
+                budget -= value.Length + formatted.Length + 25;
+                if (options.Count >= 10_000 || budget < 0)
+                {
+                    complete = false;
+                    break;
+                }
+                options.Add(value, new(value, formatted));
+            }
+            if (complete && present < scope.LastRow - scope.Row + 1) options.TryAdd("", new("", ""));
+            return new(scope.Column, selected, options.Values.OrderBy(item => item.Label, StringComparer.OrdinalIgnoreCase).ToArray(), complete);
+        }
+        catch (ApiException) { return null; }
     }
 
     static void Filter(XElement sheet, JsonElement args, IReadOnlyList<string>? sharedStrings)
