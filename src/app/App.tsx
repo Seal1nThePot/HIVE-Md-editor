@@ -262,7 +262,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   const scratchView = useRef<EditorView | null>(null);
   const searchInScratch=activeTextSource.current==='scratch';
   useEffect(()=>{
-    if((officeSelected||plainTextSelected)&&!workspace.isOpen('scratch')&&activeTextSource.current==='scratch'){
+    if(!workspace.isOpen('scratch')&&activeTextSource.current==='scratch'){
       activeTextSource.current='document';
       redraw();
     }
@@ -464,6 +464,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     const external=sessions.current.get(id)?.external;
     const readOnly=target.editor.state.readOnly||!!external&&!external.editable;
     if(command!=='find'&&(readOnly||target.editor.composing||!target.valid()||command==='image'&&!!external))return;
+    if(id===SCRATCH_TOOLBAR&&activeTextSource.current!=='scratch'){activeTextSource.current='scratch';redraw();}
     if(command==='properties'){setPropertiesOwner(id);workspace.open('properties');return;}
     runEditorCommand(command,{target,onDialog:setDialog,onError:setError,openSearch:()=>{
       if(workspace.isOpen('search'))workspace.close('search');
@@ -492,7 +493,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
       const remember=()=>captureEditorView(session);next.scrollDOM.addEventListener('scroll',remember);
       sessionScrollBindings.current.set(id,()=>next.scrollDOM.removeEventListener('scroll',remember));
     }
-    if (activeSession.current === id && next && !session.external) {
+    if(next&&session.external)redraw();
+    else if (activeSession.current === id && next) {
       annotations.syncEditor("document", next, session.disk?.path);
       setScratchReady(value => value + 1);
     }
@@ -505,7 +507,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     session.state = update.state;
     if(update.docChanged)session.contentVersion=(session.contentVersion||0)+1;
     if(update.docChanged)session.dirty = !documentMatchesText(update.state.doc,session.external?.disk.text ?? session.disk?.text ?? "");
-    if(session.external){if(update.docChanged)redraw();return;}
+    if(session.external){if(update.docChanged||update.startState.readOnly!==update.state.readOnly)redraw();return;}
     if (update.docChanged && !syncingSessions.current && session.disk) {
       syncingSessions.current = true;
       try {
@@ -527,7 +529,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   };
   function activateEditor(id: string) {
     const next=sessions.current.get(id)!;
-    if((id===OFFICE_EDITOR||next.trashPreview||next.external||next.plainText)&&activeTextSource.current!=='document'){activeTextSource.current='document';if(id===activeSession.current)redraw();}
+    if(activeTextSource.current!=='document'){activeTextSource.current='document';if(id===activeSession.current)redraw();}
     if (id === activeSession.current) return;
     const previous = sessions.current.get(activeSession.current)!;
     captureEditorView(previous);
@@ -1214,7 +1216,6 @@ function WritingApp({initialPlacement,capturePlacement}:{
     return <div className="rail-edge-wrap"><PanelIconRail minimumTriggerMs={panelIconDragPreferences.preferences.minimumTriggerMs} holdDelayMs={panelIconDragPreferences.preferences.holdDelayMs} holdStyle={panelIconDragPreferences.preferences.holdStyle} edge={edge} items={items} scale={scale} onToggle={workspace.toggleAutoHide} onMove={workspace.repositionAutoHide} onDock={workspace.openDocked}/>{(edge==='left'||edge==='right')&&<RailEdgeHandle edge={edge} scale={scale} disabled={!workspace.canPullRail(edge)} onCommit={width=>workspace.dockAutoHideRail(edge,width)}/>}</div>;
   }
   useEffect(()=>{if(office.openError)setError(office.openError);},[office.openError]);
-  const scratchActiveWithOtherDocument=(officeSelected||plainTextSelected)&&searchInScratch;
   const propertiesId=propertiesOwner??(searchInScratch?SCRATCH_TOOLBAR:activeEditorId);
   const propertiesTarget=documentToolTarget(propertiesId);
   const propertiesSession=sessions.current.get(propertiesId);
@@ -1248,9 +1249,9 @@ function WritingApp({initialPlacement,capturePlacement}:{
     <div className="app-shell" data-revision={tick}>
       <AppHeader
         workspace={workspace} openHiveAgent={openHiveAgent} openSettings={openSettings} annotationTool={annotationTool} toggleAnnotationTool={()=>setAnnotationTool(active=>!active)} openHistory={showHistory} switchRepository={switchWorkspace}
-        save={officeActive?async()=>{await office.save();}:scratchActiveWithOtherDocument?async()=>{await sessionCallbacks.current.prepareScratch?.();}:save} fileWorkspace={fileWorkspace}
+        save={searchInScratch?async()=>{await sessionCallbacks.current.prepareScratch?.();}:officeActive?async()=>{await office.save();}:save} fileWorkspace={fileWorkspace}
         plainTextActive={plainTextActive} officeActive={officeActive} officeCanSave={office.canSave} officeReadOnly={!!office.session&&!office.editable}
-        scratchActive={scratchActiveWithOtherDocument} file={scratchActiveWithOtherDocument?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
+        scratchActive={searchInScratch} file={searchInScratch?'自由草稿.md':file} fileBusy={fileBusy} openingFile={fileActivity==='opening'} leftOpen={leftOpen} setError={setError} setHelp={setHelp}/>
       <WorkspaceViewBar><ViewControls workspaceId={fileWorkspace.info.id} onCapture={captureView} onApply={applyView}/></WorkspaceViewBar>
       <div className="workbench-host nearby-workbench-host">
         <div className="nearby-workbench-middle">
