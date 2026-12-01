@@ -7,6 +7,9 @@ namespace Hive.Documents.Preview;
 
 sealed partial class OfficePreview
 {
+    const int WordEnvelopeLimit = 128;
+    sealed record WordResponseEnvelope(int Generation, int Revision, bool Dirty, bool CanUndo, bool CanRedo);
+
     static bool WordHasEditableParagraphs(WordDocument word) =>
         word.Sections.Any(section => section.Blocks.Any(block => block.Paragraph?.EditAddress != null ||
             block.Table?.Rows.Any(row => row.Cells.Any(cell => cell.Paragraphs.Any(p => p.EditAddress != null))) == true));
@@ -36,12 +39,42 @@ sealed partial class OfficePreview
 
     static byte[] WordResponse(OpenXmlPackage package, int generation, int revision, bool dirty, bool canUndo, bool canRedo) =>
         Serialize(new { content = new WordPreview(package, offerEdits: true).Read(), generation, revision, dirty, canUndo, canRedo },
-            ContentLimit + 128);
+            ContentLimit + WordEnvelopeLimit);
 
     static byte[] WordResponse(WordWorkingCopy copy, int generation, int revision, bool dirty, bool canUndo, bool canRedo)
     {
         using var package = new OpenXmlPackage(copy.Path, WordContentType);
         return WordResponse(package, generation, revision, dirty, canUndo, canRedo);
+    }
+
+    static byte[] WordEnvelopeSuffix(WordResponseEnvelope metadata)
+    {
+        var suffix = Serialize(metadata, WordEnvelopeLimit);
+        suffix[0] = (byte)',';
+        return suffix;
+    }
+
+    static byte[] WordSaveResponse(OpenXmlPackage package, WordWorkingHistory state, int generation, int revision, int nextRevision, bool dirty)
+    {
+        if (state.CurrentResponse is { } retained)
+        {
+            // The package hash has matched; reuse the content only if the retained envelope also matches.
+            var previous = new WordResponseEnvelope(state.Generation, revision, dirty, state.CanUndo, state.CanRedo);
+            var previousSuffix = WordEnvelopeSuffix(previous);
+            if (retained.AsSpan().EndsWith(previousSuffix))
+            {
+                var prefix = retained.AsSpan(0, retained.Length - previousSuffix.Length);
+                var suffix = WordEnvelopeSuffix(previous with { Generation = generation, Revision = nextRevision, Dirty = false });
+                var length = prefix.Length + suffix.Length;
+                Require(length <= ContentLimit + WordEnvelopeLimit, "本文件的预览内容超过当前上限。", 413);
+                // Replay and GET may still be writing the retained bytes to another response.
+                var response = new byte[length];
+                prefix.CopyTo(response);
+                suffix.AsSpan().CopyTo(response.AsSpan(prefix.Length));
+                return response;
+            }
+        }
+        return WordResponse(package, generation, nextRevision, false, state.CanUndo, state.CanRedo);
     }
 
     async Task<byte[]> WorkOnWord(string id, WordWorkingRequest? action, CancellationToken cancel)
@@ -105,8 +138,9 @@ sealed partial class OfficePreview
                     using (var package = new OpenXmlPackage(current.Path, WordContentType))
                     {
                         Require(await package.HashAsync(cancel) == current.Hash, "Word 工作副本已变化。", 409);
-                        if (dirty) revision = checked(revision + 1);
-                        response = WordResponse(package, generation, revision, false, state.CanUndo, state.CanRedo);
+                        var nextRevision = dirty ? checked(revision + 1) : revision;
+                        response = WordSaveResponse(package, state, generation, revision, nextRevision, dirty);
+                        revision = nextRevision;
                         if (dirty) await Publish(current.Path, target, session.Baseline, backups, cancel);
                         else await CheckWordBaseline(session, target, cancel);
                     }
