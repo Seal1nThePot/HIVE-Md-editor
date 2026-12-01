@@ -29,6 +29,7 @@ sealed class WordEditTargets
     readonly Dictionary<XElement, WordEditTarget> byParagraph = [];
     readonly Dictionary<string, WordEditTarget> byAddress = new(StringComparer.Ordinal);
     readonly Dictionary<XElement, WordParagraphInsertionOptions> insertionOptions = [];
+    readonly HashSet<XElement> splitOptions = [];
     readonly string? documentReason;
 
     public WordEditTargets(OpenXmlPackage package, XElement body, bool offerEdits, bool includeInsertionOptions = false)
@@ -114,13 +115,17 @@ sealed class WordEditTargets
         if (includeInsertionOptions && byAddress.Count < WordPreview.ParagraphLimit && HasValidBodySections(body))
         {
             var scope = new InsertionScope(ns);
+            var splitRules = WordSplitRules.Read(package, ns);
             foreach (var block in body.Elements())
             {
                 var before = !scope.Blocked;
+                var splitBefore = !scope.SplitBlocked;
                 foreach (var node in block.DescendantsAndSelf()) scope.Visit(node);
                 var after = !scope.Blocked;
-                if ((before || after) && byParagraph.TryGetValue(block, out var target) && IsInsertionAnchor(target))
+                if (!byParagraph.TryGetValue(block, out var target)) continue;
+                if ((before || after) && IsInsertionAnchor(target))
                     insertionOptions.Add(block, new(before, after));
+                if (splitBefore && !scope.SplitBlocked && splitRules?.Allows(target) == true) splitOptions.Add(block);
             }
         }
     }
@@ -128,9 +133,25 @@ sealed class WordEditTargets
     public WordParagraph Annotate(XElement element, WordParagraph paragraph)
     {
         if (byParagraph.TryGetValue(element, out var target) && target.ReadOnlyReason == null)
-            return paragraph with { EditAddress = target.Address, EditText = target.Value, EditIndex = target.LegacyIndex,
-                ParagraphInsertion = insertionOptions.GetValueOrDefault(element) };
+        {
+            var text = target.Value;
+            return paragraph with { EditAddress = target.Address, EditText = text, EditIndex = target.LegacyIndex,
+                ParagraphInsertion = insertionOptions.GetValueOrDefault(element),
+                CanSplit = splitOptions.Contains(element) && WordSplitRules.HasInnerBoundary(text) ? true : null };
+        }
         return paragraph with { ReadOnlyReason = documentReason ?? target?.ReadOnlyReason ?? "structure" };
+    }
+
+    public (WordEditTarget Target, string Text) RequireSplit(WordParagraphSplitRequest request)
+    {
+        var target = RequireEditable(request.Address);
+        Require(byAddress.Count < WordPreview.ParagraphLimit, "Word 正文段落超过当前预览上限。", 413);
+        var text = target.Value;
+        if (!splitOptions.Contains(target.Paragraph) || !WordSplitRules.HasInnerBoundary(text))
+            throw new ApiException("此段落暂不支持按光标拆分。", 409, "OFFICE_EDIT_UNSUPPORTED");
+        if (!WordSplitRules.IsInnerBoundary(text, request.Offset))
+            throw new ApiException("请将光标放在段落内部的字符边界再拆分。", 400, "OFFICE_WORD_SPLIT_OFFSET");
+        return (target, text);
     }
 
     public WordEditTarget RequireEditable(string address)
@@ -178,13 +199,23 @@ sealed class WordEditTargets
     sealed class InsertionScope(XNamespace ns)
     {
         readonly HashSet<(string Kind, string Id)> ranges = [];
+        readonly HashSet<string> proofs = new(StringComparer.Ordinal);
         int fields;
         bool duplicate;
+        bool ambiguousProof;
         public bool Blocked => duplicate || fields > 0 || ranges.Count > 0;
+        public bool SplitBlocked => Blocked || ambiguousProof || proofs.Count > 0;
 
         public void Visit(XElement node)
         {
             if (node.Name == ns + "fldChar" && !InsideSeparateStory(node, ns)) fields = FieldDepth(node, ns, fields);
+            else if (node.Name == ns + "proofErr" && !InsideSeparateStory(node, ns))
+            {
+                var kind = node.Attribute(ns + "type")?.Value;
+                if (kind is "spellStart" or "gramStart") ambiguousProof |= !proofs.Add(kind[..^5]);
+                else if (kind is "spellEnd" or "gramEnd") ambiguousProof |= !proofs.Remove(kind[..^3]);
+                else ambiguousProof = true;
+            }
             else if (InsertionRangeOf(node, ns) is { } marker && !InsideSeparateStory(node, ns))
             {
                 var id = node.Attribute(node.Name.Namespace + "id")?.Value ?? node.Attribute(ns + "id")?.Value ?? "";

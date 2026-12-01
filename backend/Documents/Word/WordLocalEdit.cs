@@ -21,7 +21,8 @@ sealed record WordTextEdit(string Address, string Value, int? Start = null, int?
     }
 }
 
-sealed record WordMutation(OfficePartEdit Part, string Address, string ExpectedText, WordParagraphInsertion? Insertion = null)
+sealed record WordMutation(OfficePartEdit Part, string Address, string ExpectedText, WordParagraphInsertion? Insertion = null,
+    string? ExpectedLeft = null)
 {
     public void Validate(OpenXmlPackage package)
     {
@@ -30,7 +31,13 @@ sealed record WordMutation(OfficePartEdit Part, string Address, string ExpectedT
         var targets = WordLocalEdit.Targets(package, actual);
         var target = targets.RequireEditable(Address);
         Require(target.Value == ExpectedText, "无法验证 Word 工作副本的文本修改。", 422);
-        if (Insertion is { } insertion)
+        if (Insertion is { SplitOffset: not null } split)
+        {
+            var left = targets.RequireEditable(split.SourceAfter);
+            Require(left.Value == ExpectedLeft && left.Paragraph.ElementsAfterSelf().FirstOrDefault() == target.Paragraph,
+                "无法验证拆分后的相邻 Word 段落。", 422);
+        }
+        else if (Insertion is { } insertion)
         {
             Require(!target.Paragraph.HasAttributes && !target.Paragraph.Nodes().Any(), "无法验证新增的空段落。", 422);
             targets.RequireEditable(insertion.SourceAfter);
@@ -42,12 +49,12 @@ static class WordLocalEdit
 {
     public static bool SingleLine(string value) => value.IndexOfAny(['\n', '\r', '\t']) < 0;
 
-    public static WordEditTargets Targets(OpenXmlPackage package, XDocument document)
+    public static WordEditTargets Targets(OpenXmlPackage package, XDocument document, bool includeInsertionOptions = false)
     {
         var root = document.Root!;
         var body = root.Element(root.Name.Namespace + "body");
         Require(body != null, "Word 文件缺少正文。", 422);
-        return new(package, body, offerEdits: true);
+        return new(package, body, offerEdits: true, includeInsertionOptions);
     }
 
     public static OfficePartEdit Apply(OpenXmlPackage package, OfficeEditRequest edit)
@@ -108,6 +115,65 @@ static class WordLocalEdit
         if (request.Before) anchor.Paragraph.AddBeforeSelf(blank);
         else anchor.Paragraph.AddAfterSelf(blank);
         return new(new(package.MainPart, document), insertion.Inserted, "", insertion);
+    }
+
+    public static WordMutation SplitParagraph(OpenXmlPackage package, WordParagraphSplitRequest request)
+    {
+        var document = package.DocumentForEdit(package.MainPart, "document");
+        var (target, text) = Targets(package, document, includeInsertionOptions: true).RequireSplit(request);
+        var anchor = target.Paragraph;
+        var ns = anchor.Name.Namespace;
+        var continuation = new XElement(anchor.Name);
+        if (anchor.Element(ns + "pPr") is { } properties) continuation.Add(new XElement(properties));
+
+        var remaining = request.Offset;
+        foreach (var run in anchor.Elements(ns + "r").ToArray())
+        {
+            if (remaining == 0)
+            {
+                run.Remove();
+                continuation.Add(run);
+                continue;
+            }
+
+            var fragments = run.Elements().Where(element => element.Name != ns + "rPr").ToArray();
+            var length = fragments.Sum(fragment => WordEditTarget.FragmentText(fragment).Length);
+            if (remaining >= length)
+            {
+                remaining -= length;
+                continue;
+            }
+
+            // Only this run crosses the caret; everything after it is moved as intact XML.
+            var right = new XElement(run.Name, run.Attributes());
+            if (run.Element(ns + "rPr") is { } format) right.Add(new XElement(format));
+            foreach (var fragment in fragments)
+            {
+                if (remaining == 0)
+                {
+                    fragment.Remove();
+                    right.Add(fragment);
+                    continue;
+                }
+
+                var value = WordEditTarget.FragmentText(fragment);
+                if (remaining < value.Length)
+                {
+                    var suffix = new XElement(fragment.Name, fragment.Attributes());
+                    SetText(suffix, value[remaining..]);
+                    SetText(fragment, value[..remaining]);
+                    right.Add(suffix);
+                    remaining = 0;
+                }
+                else remaining -= value.Length;
+            }
+            continuation.Add(right);
+        }
+
+        anchor.AddAfterSelf(continuation);
+        var insertion = new WordParagraphInsertion(int.Parse(target.Address.AsSpan(2), CultureInfo.InvariantCulture),
+            Before: false, SplitOffset: request.Offset);
+        return new(new(package.MainPart, document), insertion.Inserted, text[request.Offset..], insertion, text[..request.Offset]);
     }
 
     static (int Start, int End, string Replacement) ChangedRange(string original, string updated)

@@ -5,7 +5,7 @@ using static Hive.J;
 namespace Hive.Documents.Word;
 
 sealed record WordWorkingRequest(int Generation, Guid ActionId, string Kind, WordTextEdit? Edit,
-    WordParagraphInsertRequest? Paragraph = null)
+    WordParagraphInsertRequest? Paragraph = null, WordParagraphSplitRequest? Split = null)
 {
     public static WordWorkingRequest Read(JsonNode body)
     {
@@ -14,7 +14,7 @@ sealed record WordWorkingRequest(int Generation, Guid ActionId, string Kind, Wor
         var validId = Guid.TryParseExact(body.S("actionId"), "D", out var actionId) && actionId != Guid.Empty;
         var kind = body.S("kind");
         Require(validId && body["generation"].IsInt() &&
-            kind is "edit" or "insertParagraph" or "undo" or "redo" or "save" or "discard", "Word 编辑参数无效。");
+            kind is "edit" or "insertParagraph" or "splitParagraph" or "undo" or "redo" or "save" or "discard", "Word 编辑参数无效。");
 
         var args = body["args"];
         if (kind == "insertParagraph")
@@ -22,6 +22,12 @@ sealed record WordWorkingRequest(int Generation, Guid ActionId, string Kind, Wor
             Require(args is JsonObject { Count: 2 } && args["address"].IsString() && args["side"].IsString() &&
                 args.S("address").Length is > 0 and <= 96 && args.S("side") is "before" or "after", "Word 插入段落参数无效。");
             return new(body.I("generation"), actionId, kind, null, new(args.S("address"), args.S("side") == "before"));
+        }
+        if (kind == "splitParagraph")
+        {
+            Require(args is JsonObject { Count: 2 } && args["address"].IsString() && args.S("address").Length is > 0 and <= 96 &&
+                args["offset"].IsInt(), "Word 拆分段落参数无效。");
+            return new(body.I("generation"), actionId, kind, null, Split: new(args.S("address"), args.I("offset")));
         }
         if (kind != "edit")
         {
@@ -41,8 +47,9 @@ sealed record WordWorkingRequest(int Generation, Guid ActionId, string Kind, Wor
 }
 
 sealed record WordParagraphInsertRequest(string Address, bool Before);
+sealed record WordParagraphSplitRequest(string Address, int Offset);
 
-sealed record WordParagraphInsertion(int SourceIndex, bool Before)
+sealed record WordParagraphInsertion(int SourceIndex, bool Before, int? SplitOffset = null)
 {
     public int InsertedIndex => SourceIndex + (Before ? 0 : 1);
     public string SourceBefore => $"p/{SourceIndex}";
@@ -51,11 +58,13 @@ sealed record WordParagraphInsertion(int SourceIndex, bool Before)
 
     public WordParagraphTransition Transition(WordWorkingRequest action, int generation, bool reverse) =>
         new(action.ActionId, action.Generation, generation, reverse ? Inserted : SourceBefore,
-            reverse ? SourceBefore : Inserted, InsertedIndex, reverse ? -1 : 1);
+            reverse ? SourceBefore : Inserted, InsertedIndex, reverse ? -1 : 1,
+            SplitOffset.HasValue ? (reverse ? 0 : SplitOffset) : null,
+            SplitOffset.HasValue ? (reverse ? SplitOffset : 0) : null);
 }
 
 sealed record WordParagraphTransition(Guid ActionId, int FromGeneration, int ToGeneration,
-    string PreviousFocusAddress, string FocusAddress, int InsertedIndex, int Delta);
+    string PreviousFocusAddress, string FocusAddress, int InsertedIndex, int Delta, int? PreviousCaret, int? Caret);
 
 sealed record WordWorkingCopy(string Path, string Hash, long Length, WordParagraphInsertion? Insertion = null);
 
