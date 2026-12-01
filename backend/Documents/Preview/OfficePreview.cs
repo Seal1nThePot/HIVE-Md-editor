@@ -496,6 +496,7 @@ sealed partial class OfficePreview(string scratch) : IDisposable
         Require(id.Length == 48 && id.All(Uri.IsHexDigit), "预览会话无效。", 404);
 
         byte[] data;
+        WordParagraphTransition? wordTransition = null;
         var get = HttpMethods.IsGet(request.Method);
         if (get && !word) data = TakePreview(id);
         else
@@ -529,17 +530,19 @@ sealed partial class OfficePreview(string scratch) : IDisposable
                     context.Response.StatusCode = 204;
                     return true;
                 }
-                data = excelViewport != null ? await ReadExcelSession(id, (reader, generation, revision, cache) =>
+                if (word) (data, wordTransition) = await WorkOnWord(id, wordEdit, cancel);
+                else data = excelViewport != null ? await ReadExcelSession(id, (reader, generation, revision, cache) =>
                     reader.ReadViewport(excelViewport, generation, revision, cache, cancel), cancel) :
                     fitSource != null ? await ReadExcelSession(id, (reader, generation, revision, _) =>
                         reader.ReadFitSource(fitSource, generation, revision, cancel), cancel) :
-                    excelEdit != null ? await EditExcel(id, excelEdit, cancel) :
-                    word ? await WorkOnWord(id, wordEdit, cancel) : await Save(id, edit!, cancel);
+                    excelEdit != null ? await EditExcel(id, excelEdit, cancel) : await Save(id, edit!, cancel);
             }
             finally { gate.Release(); }
         }
         context.Response.ContentType = "application/json; charset=utf-8";
         context.Response.Headers.XContentTypeOptions = "nosniff";
+        if (wordTransition != null)
+            context.Response.Headers["X-Hive-Word-Paragraph-Transition"] = JsonSerializer.Serialize(wordTransition, PreviewJson);
         await context.Response.Body.WriteAsync(data, context.RequestAborted);
         return true;
     }

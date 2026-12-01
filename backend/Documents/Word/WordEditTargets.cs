@@ -28,9 +28,10 @@ sealed class WordEditTargets
 
     readonly Dictionary<XElement, WordEditTarget> byParagraph = [];
     readonly Dictionary<string, WordEditTarget> byAddress = new(StringComparer.Ordinal);
+    readonly Dictionary<XElement, WordParagraphInsertionOptions> insertionOptions = [];
     readonly string? documentReason;
 
-    public WordEditTargets(OpenXmlPackage package, XElement body, bool offerEdits)
+    public WordEditTargets(OpenXmlPackage package, XElement body, bool offerEdits, bool includeInsertionOptions = false)
     {
         documentReason = offerEdits && !package.Signed ? DocumentReason(package) : "document";
         if (documentReason != null) return;
@@ -99,14 +100,7 @@ sealed class WordEditTargets
             if (item.Name.Namespace == ns && (item.Name.LocalName is "fldChar" or "permStart" or "permEnd") &&
                 !InsideSeparateStory(item, ns))
             {
-                if (item.Name == ns + "fldChar")
-                    fieldDepth = item.Attribute(ns + "fldCharType")?.Value switch
-                    {
-                        "begin" => fieldDepth + 1,
-                        "separate" => Math.Max(1, fieldDepth),
-                        "end" => Math.Max(0, fieldDepth - 1),
-                        _ => fieldDepth,
-                    };
+                if (item.Name == ns + "fldChar") fieldDepth = FieldDepth(item, ns, fieldDepth);
                 else if (item.Name == ns + "permStart") permissionRanges.Add(item.Attribute(ns + "id")?.Value ?? "");
                 else permissionRanges.Remove(item.Attribute(ns + "id")?.Value ?? "");
             }
@@ -117,12 +111,25 @@ sealed class WordEditTargets
                 else revisionRanges.Remove(key);
             }
         }
+        if (includeInsertionOptions && byAddress.Count < WordPreview.ParagraphLimit && HasValidBodySections(body))
+        {
+            var scope = new InsertionScope(ns);
+            foreach (var block in body.Elements())
+            {
+                var before = !scope.Blocked;
+                foreach (var node in block.DescendantsAndSelf()) scope.Visit(node);
+                var after = !scope.Blocked;
+                if ((before || after) && byParagraph.TryGetValue(block, out var target) && IsInsertionAnchor(target))
+                    insertionOptions.Add(block, new(before, after));
+            }
+        }
     }
 
     public WordParagraph Annotate(XElement element, WordParagraph paragraph)
     {
         if (byParagraph.TryGetValue(element, out var target) && target.ReadOnlyReason == null)
-            return paragraph with { EditAddress = target.Address, EditText = target.Value, EditIndex = target.LegacyIndex };
+            return paragraph with { EditAddress = target.Address, EditText = target.Value, EditIndex = target.LegacyIndex,
+                ParagraphInsertion = insertionOptions.GetValueOrDefault(element) };
         return paragraph with { ReadOnlyReason = documentReason ?? target?.ReadOnlyReason ?? "structure" };
     }
 
@@ -130,6 +137,88 @@ sealed class WordEditTargets
     {
         if (byAddress.TryGetValue(address, out var target) && target.ReadOnlyReason == null) return target;
         throw new ApiException("这个 Word 段落目前只能预览。", 409, "OFFICE_EDIT_UNSUPPORTED");
+    }
+
+    public WordEditTarget RequireInsertion(WordParagraphInsertRequest request)
+    {
+        var target = RequireEditable(request.Address);
+        var anchor = target.Paragraph;
+        const string unsupported = "只能在普通正文段落前后插入空段落。";
+        if (!IsInsertionAnchor(target) || !HasValidBodySections(anchor.Parent!))
+            throw new ApiException(unsupported, 409, "OFFICE_EDIT_UNSUPPORTED");
+        if (ScopedInsertionGap(anchor, request.Before))
+            throw new ApiException("不能在书签、批注、域或受保护的 Word 范围内插入段落。", 409, "OFFICE_EDIT_UNSUPPORTED");
+        Require(byAddress.Count < WordPreview.ParagraphLimit, "Word 正文段落超过当前预览上限。", 413);
+        return target;
+    }
+
+    static bool IsInsertionAnchor(WordEditTarget target)
+    {
+        var anchor = target.Paragraph;
+        var ns = anchor.Name.Namespace;
+        return target.ReadOnlyReason == null && anchor.Parent?.Name == ns + "body" && target.AllowsSoftBreaks &&
+            anchor.Element(ns + "pPr")?.Element(ns + "numPr") == null && target.Fragments.All(fragment => fragment.Name == ns + "t");
+    }
+
+    static bool HasValidBodySections(XElement body)
+    {
+        var sections = body.Elements(body.Name.Namespace + "sectPr").Take(2).ToArray();
+        return sections.Length == 0 || sections.Length == 1 && sections[0] == body.Elements().Last();
+    }
+
+    static bool ScopedInsertionGap(XElement anchor, bool before)
+    {
+        var previous = anchor.ElementsBeforeSelf();
+        if (!before) previous = previous.Append(anchor);
+        var scope = new InsertionScope(anchor.Name.Namespace);
+        foreach (var node in previous.SelectMany(element => element.DescendantsAndSelf())) scope.Visit(node);
+        return scope.Blocked;
+    }
+
+    sealed class InsertionScope(XNamespace ns)
+    {
+        readonly HashSet<(string Kind, string Id)> ranges = [];
+        int fields;
+        bool duplicate;
+        public bool Blocked => duplicate || fields > 0 || ranges.Count > 0;
+
+        public void Visit(XElement node)
+        {
+            if (node.Name == ns + "fldChar" && !InsideSeparateStory(node, ns)) fields = FieldDepth(node, ns, fields);
+            else if (InsertionRangeOf(node, ns) is { } marker && !InsideSeparateStory(node, ns))
+            {
+                var id = node.Attribute(node.Name.Namespace + "id")?.Value ?? node.Attribute(ns + "id")?.Value ?? "";
+                if (marker.Begins) duplicate |= !ranges.Add((marker.Range, id));
+                else ranges.Remove((marker.Range, id));
+            }
+        }
+    }
+
+    static int FieldDepth(XElement marker, XNamespace ns, int depth) => marker.Attribute(ns + "fldCharType")?.Value switch
+    {
+        "begin" => depth + 1,
+        "separate" => Math.Max(1, depth),
+        "end" => Math.Max(0, depth - 1),
+        _ => depth,
+    };
+
+    static (string Range, bool Begins)? InsertionRangeOf(XElement node, XNamespace ns)
+    {
+        if (node.Name.Namespace == ns)
+        {
+            var wordRange = node.Name.LocalName switch
+            {
+                "bookmarkStart" => ("bookmark", true),
+                "bookmarkEnd" => ("bookmark", false),
+                "commentRangeStart" => ("comment", true),
+                "commentRangeEnd" => ("comment", false),
+                "permStart" => ("permission", true),
+                "permEnd" => ("permission", false),
+                _ => ((string, bool)?)null,
+            };
+            if (wordRange.HasValue) return wordRange;
+        }
+        return RevisionRangeOf(node, ns);
     }
 
     static string? DocumentReason(OpenXmlPackage package)

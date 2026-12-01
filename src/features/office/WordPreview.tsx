@@ -1,8 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { usePanelActivity } from '../../shared/panelActivity';
+import { usePanelDocument } from '../../shared/panelDocument';
 import type { PageLayout, WordBlock, WordDocument, WordParagraph } from './previewTypes';
 import { WordInlineEditor, wordInputIsComposing, wordSelection } from './WordInlineEditor';
 import { WordToolbar } from './WordToolbar';
-import type { WordEditorModel, WordSelection } from './wordEditorTypes';
+import type { WordEditorModel, WordFocusUpdate, WordSelection } from './wordEditorTypes';
+import type { WordParagraphSide } from './wordSession';
 
 const fonts = '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 
@@ -137,27 +140,46 @@ function paperStyle(layout: PageLayout): CSSProperties {
 export function WordPreview({ document, editor }: {
   document: WordDocument; editor: WordEditorModel;
 }) {
+  const root = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const [pages, setPages] = useState<Pages>();
+  const visible = usePanelActivity();
+  const ownerDocument = usePanelDocument();
+  const [measured, setMeasured] = useState<{ source: WordDocument; pages: Pages }>();
+  const pages = measured?.source === document ? measured.pages : undefined;
   const [zoom, setZoom] = useState(100);
   const [selected, setSelected] = useState<WordParagraph>();
   const currentSelection = useRef<{ paragraph: WordParagraph; offsets?: WordSelection } | undefined>(undefined);
-  const lastDraft = useRef<string | undefined>(undefined);
+  const lastDraft = useRef<{address: string; ownerEpoch: number} | undefined>(undefined);
+  const handledFocus = useRef<WordFocusUpdate | undefined>(undefined);
+  const ownerEpoch = useRef(0);
+  const focusIntent = useRef<{sessionId: string; generation: number; ownerEpoch: number} | undefined>(undefined);
+  const latestEditor = useRef(editor);
+  latestEditor.current = editor;
   const addresses = useMemo(() => editableParagraphs(document), [document]);
+  const hasInsertion = useMemo(() => [...addresses.values()].some(paragraph => !!paragraph.paragraphInsertion), [addresses]);
   const measureBlocks = useMemo(() => document.sections.map(({ layout, blocks }, section) =>
     <div key={section} style={{ width: layout.width - layout.left - layout.right }}>
       {blocks.map((block, index) => <div className="word-preview-block" key={index}><Block block={block} images={document.images}/></div>)}
     </div>), [document]);
 
   function select(paragraph: WordParagraph, element?: HTMLElement) {
+    if (editor.needsResync || awaitingFocus()) return;
     currentSelection.current = { paragraph, offsets: element ? wordSelection(element) : undefined };
     setSelected(paragraph);
   }
 
+  function awaitingFocus() { return !!editor.focusUpdate && editor.focusUpdate !== handledFocus.current; }
+
+  function clearSelection() {
+    currentSelection.current = undefined;
+    setSelected(undefined);
+  }
+
   function begin(paragraph: WordParagraph, offsets?: WordSelection) {
     const { editAddress: address, editText } = paragraph;
-    if (address === undefined || editText === undefined || editor.busy || editor.composing || editor.retryPending) return;
+    if (address === undefined || editText === undefined || editor.busy || editor.composing || editor.retryPending ||
+      editor.needsResync || awaitingFocus()) return;
     if (editor.draft) {
       if (editor.draft.address === address) return;
       void editor.apply().then(applied => {
@@ -180,37 +202,92 @@ export function WordPreview({ document, editor }: {
     if (paragraph) begin(paragraph, paragraph === selected?.paragraph ? selected.offsets : undefined);
   }
 
-  function refocusParagraph(address: string) {
-    const owner = scroll.current?.ownerDocument;
+  function currentParagraph() {
+    const address = !editor.needsResync && !awaitingFocus() ? selected?.editAddress : undefined;
+    return address === undefined ? undefined : addresses.get(address);
+  }
+
+  function insertSelected(side: WordParagraphSide) {
+    const paragraph = currentParagraph();
+    const address = paragraph?.editAddress;
+    if (!address || paragraph.paragraphInsertion?.[side] !== true) return;
+    void withFocus(() => editor.insertParagraph({sessionId:editor.sessionId, generation:editor.generation, address, side}));
+  }
+
+  function withFocus(action: () => Promise<boolean>) {
+    focusIntent.current = {sessionId:editor.sessionId, generation:editor.generation + 1, ownerEpoch:ownerEpoch.current};
+    return action();
+  }
+
+  function canRestoreFocus(epoch: number) {
+    const element = root.current;
+    const owner = element?.ownerDocument;
+    const focused = owner?.activeElement;
+    return visible && epoch === ownerEpoch.current && !!owner && (focused === owner.body || !!element?.contains(focused ?? null));
+  }
+
+  function refocusParagraph(address: string, epoch: number) {
+    const owner = root.current?.ownerDocument;
     const paragraph = selectedParagraph(address);
-    if (paragraph && owner && owner.activeElement === owner.body) {
+    if (paragraph && owner && owner.activeElement === owner.body && canRestoreFocus(epoch)) {
       paragraph.focus({ preventScroll: true });
       paragraph.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
 
   function historyShortcut(event: KeyboardEvent) {
-    if (event.defaultPrevented || wordInputIsComposing(event, editor.composing) || !(event.ctrlKey || event.metaKey) || event.altKey ||
-      (event.target as HTMLElement).closest('.word-inline-editor, select')) return;
+    const target = event.target as HTMLElement;
+    if (event.defaultPrevented || wordInputIsComposing(event, editor.composing) || target.closest('.word-inline-editor, select')) return;
+    if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !editor.draft) {
+      if (!currentSelection.current) return;
+      event.preventDefault();
+      clearSelection();
+      if (target.closest('[data-edit-paragraph]')) scroll.current?.focus({preventScroll:true});
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
     const undo = key === 'z' && !event.shiftKey;
     const redo = key === 'y' || key === 'z' && event.shiftKey;
     if (!editor.editable || (!undo && !redo)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (editor.busy || editor.retryPending || editor.draft || event.repeat) return;
+    if (editor.busy || editor.retryPending || editor.needsResync || editor.draft || event.repeat) return;
     if ((undo && editor.canUndo) || (redo && editor.canRedo)) {
-      const address = (event.target as HTMLElement).closest<HTMLElement>('[data-edit-paragraph]')?.dataset.editParagraph;
-      void (undo ? editor.undo() : editor.redo()).then(applied => {
-        if (applied && address !== undefined) scroll.current?.ownerDocument.defaultView?.requestAnimationFrame(() => refocusParagraph(address));
+      const address = target.closest<HTMLElement>('[data-edit-paragraph]')?.dataset.editParagraph;
+      const { sessionId, generation } = editor;
+      const epoch = ownerEpoch.current;
+      void withFocus(undo ? editor.undo : editor.redo).then(applied => {
+        if (applied && address !== undefined) scroll.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
+          const model = latestEditor.current;
+          if (model.sessionId === sessionId && model.generation === generation + 1 && model.focusUpdate?.generation !== model.generation)
+            refocusParagraph(address, epoch);
+        });
       });
     }
   }
 
   useLayoutEffect(() => {
+    const changedOwner = () => { ownerEpoch.current++; };
+    const interaction = (event: Event) => {
+      if (!root.current?.contains(event.target as Node | null)) changedOwner();
+    };
+    const window = ownerDocument.defaultView;
+    ownerDocument.addEventListener('pointerdown', interaction, true);
+    ownerDocument.addEventListener('focusin', interaction, true);
+    window?.addEventListener('blur', changedOwner);
+    return () => {
+      changedOwner();
+      ownerDocument.removeEventListener('pointerdown', interaction, true);
+      ownerDocument.removeEventListener('focusin', interaction, true);
+      window?.removeEventListener('blur', changedOwner);
+    };
+  }, [ownerDocument, visible]);
+
+  useLayoutEffect(() => {
     const element = ruler.current;
     if (!element) return;
-    const measure = () => setPages(paginate(document, element));
+    const measure = () => setMeasured({source:document, pages:paginate(document, element)});
     measure();
     const observer = new ResizeObserver(measure);
     for (const section of element.children) observer.observe(section);
@@ -222,23 +299,56 @@ export function WordPreview({ document, editor }: {
   }, [document]);
 
   useLayoutEffect(() => {
+    const update = editor.focusUpdate;
+    if (!update || handledFocus.current === update || update.sessionId !== editor.sessionId || update.generation !== editor.generation) return;
+    if (update.address && !pages) return;
+    handledFocus.current = update;
+    lastDraft.current = undefined;
+    const container = scroll.current;
+    const focused = container?.ownerDocument.activeElement;
+    const intent = focusIntent.current;
+    focusIntent.current = undefined;
+    const ownsFocus = !!intent && intent.sessionId === update.sessionId && (!update.address || intent.generation === update.generation) &&
+      canRestoreFocus(intent.ownerEpoch);
+    const paragraph = update.address ? addresses.get(update.address) : undefined;
+    const element = update.address ? selectedParagraph(update.address) : null;
+    if (!paragraph || !element) {
+      clearSelection();
+      if (ownsFocus && !editor.draft && focused?.closest('[data-edit-paragraph]')) container?.focus({preventScroll:true});
+      return;
+    }
+    currentSelection.current = {paragraph};
+    setSelected(paragraph);
+    if (ownsFocus) {
+      element.focus({preventScroll:true});
+      element.scrollIntoView({block:'nearest', inline:'nearest'});
+    }
+  }, [addresses, editor.draft, editor.focusUpdate, editor.generation, editor.sessionId, pages, visible]);
+
+  useLayoutEffect(() => {
     if (editor.draft) {
-      lastDraft.current = editor.draft.address;
-    } else if (pages && lastDraft.current !== undefined) {
-      refocusParagraph(lastDraft.current);
+      if (lastDraft.current?.address !== editor.draft.address)
+        lastDraft.current = {address:editor.draft.address, ownerEpoch:ownerEpoch.current};
+    } else if (pages && lastDraft.current) {
+      refocusParagraph(lastDraft.current.address, lastDraft.current.ownerEpoch);
       lastDraft.current = undefined;
     }
   }, [editor.draft, pages]);
 
-  const actions = editor.editable ? { editor, selected: selected?.editAddress, select, begin } : undefined;
-  return <div className="word-document" onKeyDown={historyShortcut}>
-    <WordToolbar editor={editor} hasSelection={selected?.editAddress !== undefined && addresses.has(selected.editAddress)}
-      begin={beginSelected} zoom={zoom} setZoom={setZoom}/>
+  const paragraph = currentParagraph();
+  const actions = editor.editable ? { editor, selected: paragraph?.editAddress, select, begin } : undefined;
+  const insertion = paragraph ? paragraph.paragraphInsertion : hasInsertion ? {before:false, after:false} : undefined;
+  return <div ref={root} className="word-document" onKeyDown={historyShortcut}>
+    <WordToolbar editor={editor} hasSelection={!!paragraph} insertion={insertion} begin={beginSelected}
+      insert={insertSelected} history={direction => void withFocus(direction === 'undo' ? editor.undo : editor.redo)}
+      retry={() => void withFocus(editor.retry)} zoom={zoom} setZoom={setZoom}/>
     {editor.error && <p className="office-error" role="alert">{editor.error}</p>}
     {document.warnings.length > 0 && <ul className="office-preview-notice" aria-label="Office 预览提示">
       {document.warnings.map(warning => <li key={warning}>{warning}</li>)}
     </ul>}
-    <div className="word-preview-scroll" ref={scroll} tabIndex={0} aria-label="Word 页面">
+    <div className="word-preview-scroll" ref={scroll} tabIndex={0} aria-label="Word 页面" onPointerDown={event => {
+      if (!(event.target as HTMLElement).closest('[data-edit-paragraph]')) clearSelection();
+    }}>
       <div ref={ruler} className="word-preview-measure" aria-hidden="true">{measureBlocks}</div>
       {pages?.oversized && <p className="office-preview-notice" role="status">超长段落或表格连续显示，页长可能超过原稿。</p>}
       <div className="word-preview-pages" style={{ zoom: zoom / 100 }}>

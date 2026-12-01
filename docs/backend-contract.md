@@ -8,11 +8,19 @@ Electron 私有通道在用户选择本地文件或从仓库文件树打开时�
 
 可写段落返回 `editAddress` 和 `editText`，后者可以为空字符串。地址按同名直属 XML 节点从零计数，正文示例为 `p/0`，表格内示例为 `t/0/r/0/c/0/p/0`。分页和文本修改保持地址稳定。只读段落的 `readOnlyReason` 为 `document`、`protected`、`revision`、`field`、`link` 或 `structure`。
 
-`POST /api/office-preview/{id}/word` 接收 `{generation,actionId,kind,args?}`。初始 `generation` 为 0，`actionId` 为 UUID。支持 `edit`、`undo`、`redo` 和 `save`，并可用 `discard` 放弃未保存修改。仅 `edit` 需要参数 `{address,value}` 或 `{address,start,end,value}`。带选区时，`start` 与 `end` 是 UTF-16 半开区间，`value` 是替换文本。整段写入按共同的前后缀缩小到一次连续替换。替换文字沿用首个被替换字符的格式，纯插入优先沿用左侧字符的格式。可编辑的软换行在 `editText` 中占一个 LF (`\n`)，新增软换行写为段内普通 `w:br`。制表符、CR、分页及分节控制仍受限。
+`POST /api/office-preview/{id}/word` 接收 `{generation,actionId,kind,args?}`。初始 `generation` 为 0，`actionId` 为 UUID。支持 `edit`、`undo`、`redo` 和 `save`，并可用 `discard` 放弃未保存修改。文本动作 `edit` 接收 `{address,value}` 或 `{address,start,end,value}`。带选区时，`start` 与 `end` 是 UTF-16 半开区间，`value` 是替换文本。整段写入按共同的前后缀缩小到一次连续替换。替换文字沿用首个被替换字符的格式，纯插入优先沿用左侧字符的格式。可编辑的软换行在 `editText` 中占一个 LF (`\n`)，新增软换行写为段内普通 `w:br`。制表符、CR、分页及分节控制仍受限。
 
 动作响应与 `GET /api/office-preview/{id}/word` 均返回 `{content,generation,revision,dirty,canUndo,canRedo}`，适用于已读取首次预览的可写会话。成功动作推进 `generation`，只有实际保存修改才推进磁盘 `revision`。最后一次成功动作可用原请求重试。过期的 `generation` 返回 `OFFICE_STALE_GENERATION`。工作区独立保留当前副本和最近一次保存副本，`discard` 恢复后者。保存复用 Office 哈希核对、原稿快照和文件替换流程。外部修改返回 `OFFICE_DISK_CONFLICT`，当前工作副本仍可读取和编辑。
 
 旧单段落客户端仍可使用预览根路径的单行写入请求。进入 Word 工作区后，提交使用 Word 工作区接口。
+
+#### 显式插入空段落
+
+`kind: "insertParagraph"` 接收 `args: { address: "p/N", side: "before" | "after" }`。当前代可支持的正文段落带有可选 `paragraphInsertion: { before, after }`，用于工具栏启用对应方向。实际写请求仍读取当前工作包并重新确认范围和锚点。动作写入单个空 `w:p`，其样式沿用文档默认值。表格段落、含直接分页或分节属性的锚点、含显式编号或非这次支持的文本片段的锚点、受保护范围内锚点，以及落在打开的书签、批注、域、权限或修订范围内的插入位置会拒绝。最终的正文 `w:sectPr` 仍为正文最后一个 XML 元素。快捷键和输入行为沿用应用现有规则。
+
+成功插入及跨过该插入的撤销、重做响应发出 `X-Hive-Word-Paragraph-Transition` 响应头，内容为 JSON 对象 `{actionId,fromGeneration,toGeneration,previousFocusAddress,focusAddress,insertedIndex,delta}`。响应正文沿用既有状态格式。`delta` 为 `1` 时，旧 `p/N` 在 `N >= insertedIndex` 时把编号加一，操作完成后聚焦新空段落。`delta` 为 `-1` 时，旧 `p/insertedIndex` 消失，较大编号减一，并聚焦原锚段。表格地址保持原值。相等的地址字符串可在不同代指向不同 XML 节点。`previousFocusAddress` 表示该动作的原侧焦点，应用应使用 `focusAddress` 重新定位到更新后的预览。
+
+客户端仅在当前文档仍为发起文档且仍在等待该动作时应用此映射。成功 POST 的响应头 `actionId` 和 `fromGeneration` 须与发出的操作匹配，`toGeneration` 须与响应正文的代相符，应用也须尚未处理更高的代。同一请求可用原 UUID、原代及原参数重放。`GET`、保存、放弃、普通文本撤销和普通文本重做均无此头。转移信息与可复用的状态正文分开存放。过期请求或丢弃草稿后应清除指向旧 `p/N` 的焦点和待提交选择，读取当前状态并让使用者重新选择。过期请求的地址不得自动与新代一起提交。
 
 ### Excel 工作区
 
