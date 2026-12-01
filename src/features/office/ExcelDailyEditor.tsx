@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
-import { autoFitIndices, fitTracks, fitWorksheetTracks } from './excelAutoFit';
+import { autoFitIndices, fitTracks, fitWorksheetTracks, fitWrappedRows } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
@@ -8,8 +8,8 @@ import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
 import { containsPosition, excelAddress, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
   selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
-import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelChange, ExcelDailyDocument, ExcelDailySheet, ExcelEditorModel,
-  ExcelFilterColumn, ExcelScalar } from './excelDailyTypes';
+import { ExcelFitLimitError, type ExcelActionKind, type ExcelAutoFit, type ExcelAxis, type ExcelAxisBlock, type ExcelAxisMode,
+  type ExcelChange, type ExcelDailyDocument, type ExcelDailySheet, type ExcelEditorModel, type ExcelFilterColumn, type ExcelScalar } from './excelDailyTypes';
 import { COLUMN_HEADER_HEIGHT, EXCEL_COLUMNS, EXCEL_ROWS, ROW_HEADER_WIDTH, excelAxis, excelAxisView } from './excelVirtualGeometry';
 import { excelViewportKey, useExcelViewport } from './useExcelViewport';
 import './excel-daily.css';
@@ -601,12 +601,38 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   async function toggleWrap() {
     if (!sheetWritable || editor.busy || composing.current || !await commitDraft()) return;
     const wrapText = !currentCell?.style?.wrap;
-    const rows = model.rows.filter(index => index >= range.top && index <= range.bottom);
-    const dimensions = wrapText && scroll.current ? fitTracks(scroll.current.ownerDocument, sheet, 'row', rows,
-      { wrapRange: range, growOnly: true }) : undefined;
-    if (await editor.action('format', sheet.id, {
-      range: rangeLabel, wrapText, autoFit: dimensions?.sizes.length ? dimensions : undefined,
-    })) focusGrid();
+    fitRequest.current?.abort();
+    const controller = new AbortController();
+    fitRequest.current = controller;
+    const generation = editor.currentGeneration();
+    let dimensions: ExcelAutoFit | undefined;
+    let feedback = '';
+    try {
+      if (wrapText) {
+        const owner = scroll.current?.ownerDocument;
+        if (!owner) throw new Error('工作表尚未就绪，请重新设置自动换行。');
+        try {
+          const fit = await fitWrappedRows(owner, sheet.id, editor, range, controller.signal);
+          dimensions = fit.dimensions;
+          if (fit.capped) feedback = '部分选中行已达到 Excel 409 磅上限，内容可能未完整显示。';
+        } catch (error) {
+          if (!(error instanceof ExcelFitLimitError)) throw error;
+          feedback = `自动换行已应用。${error.message}行高保持当前值。`;
+        }
+      }
+      if (controller.signal.aborted) return;
+      if (generation !== editor.currentGeneration()) {
+        setNotice('工作表已更新，请重新设置自动换行。');
+        return;
+      }
+      if (await editor.action('format', sheet.id, {
+        range: rangeLabel, wrapText, autoFit: dimensions?.sizes.length ? dimensions : undefined,
+      })) { setNotice(feedback); focusGrid(); }
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (fitRequest.current === controller) fitRequest.current = null;
+    }
   }
 
   async function doubleClick(target: HTMLElement) {

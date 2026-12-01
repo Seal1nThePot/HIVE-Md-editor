@@ -100,7 +100,11 @@ sealed class ExcelDailyWorkbook
                     ApplyFormatting(sheet.Document, JsonSerializer.SerializeToElement(new { wrapText = enabled }), affected);
                 }
                 if (kind is "format" or "setCells" && args.TryGetProperty("autoFit", out var autoFit))
-                    ExcelDailyEdit.Apply(sheet.Document, "autoFit", autoFit);
+                {
+                    if (kind == "format" && args.TryGetProperty("wrapText", out var formatWrap) && formatWrap.ValueKind == JsonValueKind.True)
+                        ExcelDailyEdit.FitWrappedRows(sheet.Document, autoFit, args);
+                    else ExcelDailyEdit.Apply(sheet.Document, "autoFit", autoFit);
+                }
 
                 if (!XNode.DeepEquals(previous, sheet.Document))
                 {

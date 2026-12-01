@@ -93,11 +93,15 @@ internal static partial class ExcelDailyEdit
         if (cursor <= end) columns.Add(Sized(null, cursor, end));
     }
 
-    static void AutoFit(XElement sheet, JsonElement args)
+    internal static void FitWrappedRows(XDocument worksheet, JsonElement args, JsonElement format) =>
+        AutoFit(EditableWorksheet(worksheet), args, Range(ReadString(format, "range")));
+
+    static void AutoFit(XElement sheet, JsonElement args, CellRange? wrapRange = null)
     {
         var axis = ReadString(args, "axis");
         Require(axis is "row" or "column", "请选择自动适应的行或列。");
         var rows = axis == "row";
+        Require(wrapRange == null || rows, "开启自动换行只能同时调整行高。");
         var bounds = rows ? MaxRows : MaxColumns;
         var maxSizes = rows ? ExcelViewportRequest.MaxRows : ExcelViewportRequest.MaxColumns;
         var input = Property(args, "sizes");
@@ -108,13 +112,21 @@ internal static partial class ExcelDailyEdit
         {
             Object(item);
             var index = ReadInt(item, "index", 1, bounds);
+            Require(wrapRange is not { } range || index >= range.Start.Row && index <= range.End.Row,
+                "自动换行的行高超出选区。");
             var size = ReadDouble(item, "size", rows ? 0.75 : 0.1, rows ? MaxRowHeight : MaxColumnWidth);
             Require(sizes.TryAdd(index, size), "Excel 自动适应包含重复行列。");
         }
         if (rows)
         {
             var grid = new Grid(sheet);
-            foreach (var (index, size) in sizes) SetRowHeight(grid.Row(index), size, manual: false);
+            foreach (var (index, size) in sizes)
+            {
+                var row = grid.Row(index);
+                if (wrapRange != null && (row.Attr("hidden") is "1" or "true" || row.Attr("ht").Number() is double existing &&
+                    (row.Attr("customHeight") is not ("0" or "false") || size <= existing))) continue;
+                SetRowHeight(row, size, manual: false);
+            }
         }
         else
         {

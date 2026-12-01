@@ -1,5 +1,6 @@
 import { cellLabels } from './ExcelDailyGrid';
-import type { ExcelAutoFit, ExcelAxis, ExcelDailySheet, ExcelEditorModel } from './excelDailyTypes';
+import { ExcelFitLimitError, type ExcelAutoFit, type ExcelAxis, type ExcelDailySheet, type ExcelEditorModel,
+  type ExcelFitSource, type ExcelFitSourceRequest } from './excelDailyTypes';
 import { containsPosition, excelAddress, parseExcelAddress, type ExcelRange } from './excelSelection';
 import { EXCEL_COLUMNS, EXCEL_ROWS, excelAxis } from './excelVirtualGeometry';
 import { trackDimensions } from './useExcelTrackSizing';
@@ -15,7 +16,7 @@ function fitLimit(axis: ExcelAxis) {
 
 export function autoFitIndices(axis: ExcelAxis, start: number, end: number) {
   const count = end - start + 1;
-  if (count > trackCap(axis)) throw new Error(fitLimit(axis));
+  if (count > trackCap(axis)) throw new ExcelFitLimitError(fitLimit(axis));
   return Array.from({ length: Math.max(0, count) }, (_, index) => start + index);
 }
 
@@ -44,16 +45,16 @@ function fitRuler(owner: Document) {
   return { measure, remove: () => element.remove() };
 }
 
-export async function fitWorksheetTracks(owner: Document, sheet: ExcelDailySheet, editor: ExcelEditorModel, axis: ExcelAxis,
-  selected: readonly number[], signal?: AbortSignal): Promise<ExcelAutoFit> {
-  const indices = [...new Set(selected)];
-  if (!indices.length) return { axis, sizes: [] };
-  if (indices.length > trackCap(axis)) throw new Error(fitLimit(axis));
+async function readFitSource(editor: ExcelEditorModel, request: ExcelFitSourceRequest, signal?: AbortSignal) {
   const generation = editor.currentGeneration();
-  const source = await editor.fitSource({ sheetId: sheet.id, axis, indices }, signal);
+  const source = await editor.fitSource(request, signal);
   if (!source || source.generation !== generation || editor.currentGeneration() !== generation)
     throw new Error('工作表已更新，请重新自动适应。');
-  const row = axis === 'row';
+  return source;
+}
+
+function measureWorksheetTracks(owner: Document, source: ExcelFitSource, growOnly: boolean) {
+  const row = source.axis === 'row';
   const sizes = new Map<number, number>();
   const ruler = fitRuler(owner);
   try {
@@ -65,12 +66,32 @@ export async function fitWorksheetTracks(owner: Document, sheet: ExcelDailySheet
   } finally {
     ruler.remove();
   }
-  return { axis, sizes: source.tracks.flatMap(({ index, pixels }) => {
+  let capped = false;
+  const dimensions: ExcelAutoFit = { axis: source.axis, sizes: source.tracks.flatMap(({ index, pixels }) => {
     const fit = sizes.get(index);
     if (fit == null) return [];
-    const target = trackDimensions(axis, fit);
-    return Math.abs(target.pixels - pixels) > 0.05 ? [{ index, size: target.size }] : [];
+    const target = trackDimensions(source.axis, fit);
+    if (growOnly && fit - target.pixels > 0.05) capped = true;
+    const change = target.pixels - pixels;
+    return (growOnly ? change : Math.abs(change)) > 0.05 ? [{ index, size: target.size }] : [];
   }) };
+  return { dimensions, capped };
+}
+
+export async function fitWorksheetTracks(owner: Document, sheet: ExcelDailySheet, editor: ExcelEditorModel, axis: ExcelAxis,
+  selected: readonly number[], signal?: AbortSignal): Promise<ExcelAutoFit> {
+  const indices = [...new Set(selected)];
+  if (!indices.length) return { axis, sizes: [] };
+  if (indices.length > trackCap(axis)) throw new ExcelFitLimitError(fitLimit(axis));
+  const source = await readFitSource(editor, { sheetId: sheet.id, axis, indices }, signal);
+  return measureWorksheetTracks(owner, source, false).dimensions;
+}
+
+export async function fitWrappedRows(owner: Document, sheetId: string, editor: ExcelEditorModel, wrapRange: ExcelRange,
+  signal?: AbortSignal) {
+  const indices = autoFitIndices('row', wrapRange.top, wrapRange.bottom);
+  const source = await readFitSource(editor, { sheetId, axis: 'row', indices, wrapRange }, signal);
+  return measureWorksheetTracks(owner, source, true);
 }
 
 export function fitTracks(owner: Document, sheet: ExcelDailySheet, axis: ExcelAxis, selected: readonly number[], overrides: Overrides = {}): ExcelAutoFit {

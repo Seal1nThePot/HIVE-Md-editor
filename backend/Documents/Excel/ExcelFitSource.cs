@@ -8,11 +8,11 @@ using Point = Hive.Documents.Excel.Editing.ExcelDailyEdit.Point;
 
 namespace Hive.Documents.Excel;
 
-sealed record ExcelFitSourceRequest(string SheetId, string Axis, int[] Indices)
+sealed record ExcelFitSourceRequest(string SheetId, string Axis, int[] Indices, ExcelMerge? WrapRange)
 {
     public static ExcelFitSourceRequest Read(JsonNode payload)
     {
-        Require(payload is JsonObject fields && fields.All(field => field.Key is "sheetId" or "axis" or "indices"),
+        Require(payload is JsonObject fields && fields.All(field => field.Key is "sheetId" or "axis" or "indices" or "wrapRange"),
             "Excel 自动适应参数无效。");
         var sheetId = payload.S("sheetId");
         var axis = payload.S("axis");
@@ -30,7 +30,21 @@ sealed record ExcelFitSourceRequest(string SheetId, string Axis, int[] Indices)
                 "Excel 自动适应行列超出工作表范围。");
             Require(selected.Add((int)node), "Excel 自动适应包含重复行列。");
         }
-        return new(sheetId, axis, selected.Order().ToArray());
+        var ordered = selected.Order().ToArray();
+        ExcelMerge? wrapRange = null;
+        if (payload["wrapRange"] is { } wrap)
+        {
+            Require(rows && wrap is JsonObject { Count: 4 } && wrap["top"].IsInt() && wrap["left"].IsInt() &&
+                wrap["bottom"].IsInt() && wrap["right"].IsInt(), "Excel 换行测量选区无效。");
+            var top = wrap.I("top");
+            var bottom = wrap.I("bottom");
+            var left = wrap.I("left");
+            var right = wrap.I("right");
+            Require(top == ordered[0] && bottom == ordered[^1] && bottom - top + 1 == ordered.Length &&
+                left >= 1 && right >= left && right <= ExcelDailyEdit.MaxColumns, "Excel 换行测量选区无效。");
+            wrapRange = new(top, left, bottom, right);
+        }
+        return new(sheetId, axis, ordered, wrapRange);
     }
 }
 
@@ -65,9 +79,22 @@ sealed partial class ExcelPreview
             }
 
         var defaultPixels = rows ? layout.DefaultHeight ?? 23 : layout.DefaultWidth ?? 84;
+        var wrap = request.WrapRange;
+        var mergedWidths = new Dictionary<Point, double>();
+        if (wrap != null)
+        {
+            foreach (var merge in layout.Merges.Where(merge => merge.Row >= wrap.Row && merge.Row <= wrap.LastRow &&
+                merge.Column >= wrap.Column && merge.Column <= wrap.LastColumn))
+            {
+                Require(merge.Row == merge.LastRow, "选区包含跨行合并单元格，请手动调整行高。", 413);
+                var width = 0d;
+                for (var column = merge.Column; column <= merge.LastColumn; column++) width += widths[column];
+                mergedWidths.TryAdd(new(merge.Row, merge.Column), width);
+            }
+        }
         var tracks = request.Indices.Where(index => rows ? !layout.ZeroHeight : widths[index] > 0)
             .ToDictionary(index => index, index => rows ? defaultPixels : widths[index]);
-        var cells = ReadFitCells(path, rows, request.Indices, widths, layout, tracks, defaultPixels, cancel);
+        var cells = ReadFitCells(path, rows, request.Indices, widths, layout, tracks, defaultPixels, cancel, wrap, mergedWidths);
         ReadWindowStrings(cells.Select(item => item.Cell), cancel);
         ReadStyles(ReadRelated("styles"));
         var entries = new List<ExcelFitEntry>(cells.Count);
@@ -76,8 +103,8 @@ sealed partial class ExcelPreview
             cancel.ThrowIfCancellationRequested();
             var cell = ReadCell(declaration.Attr("name") ?? "工作表", element, point.Row, point.Column, editable: false);
             if (cell.Text.Length == 0 || cell.FormulaStatus is "skipped" or "unverified") continue;
-            entries.Add(new(rows ? point.Row : point.Column, cell.Text, cell.Style?.Wrap == true, cell.Style?.Bold == true,
-                cell.Style?.Italic == true, rows ? widths[point.Column] : null));
+            entries.Add(new(rows ? point.Row : point.Column, cell.Text, wrap != null || cell.Style?.Wrap == true, cell.Style?.Bold == true,
+                cell.Style?.Italic == true, rows ? mergedWidths.GetValueOrDefault(point, widths[point.Column]) : null));
         }
         return new(request.SheetId, request.Axis, generation, revision, defaultPixels,
             tracks.OrderBy(track => track.Key).Select(track => new ExcelFitTrack(track.Key, track.Value)).ToArray(), entries);
@@ -113,7 +140,8 @@ sealed partial class ExcelPreview
     }
 
     List<(Point Point, XElement Cell)> ReadFitCells(string path, bool rows, int[] indices, double[] widths,
-        WindowLayout layout, Dictionary<int, double> tracks, double defaultPixels, CancellationToken cancel)
+        WindowLayout layout, Dictionary<int, double> tracks, double defaultPixels, CancellationToken cancel,
+        ExcelMerge? wrap, Dictionary<Point, double> mergedWidths)
     {
         var cells = new List<(Point, XElement)>();
         var selected = indices.ToHashSet();
@@ -140,12 +168,13 @@ sealed partial class ExcelPreview
                     var height = data.GetAttribute("ht").Number();
                     var hidden = XmlFlag(data.GetAttribute("hidden")) || layout.ZeroHeight && height == null;
                     var chosen = !rows || selected.Contains(row);
+                    var fixedHeight = wrap != null && height != null && data.GetAttribute("customHeight") is not ("0" or "false");
                     if (rows && chosen)
                     {
-                        if (hidden) tracks.Remove(row);
+                        if (hidden || fixedHeight) tracks.Remove(row);
                         else tracks[row] = height is double size ? RowHeight(size) : defaultPixels;
                     }
-                    if (hidden || !chosen)
+                    if (hidden || fixedHeight || !chosen)
                     {
                         data.Skip();
                         continue;
@@ -159,7 +188,8 @@ sealed partial class ExcelPreview
                     var column = nextColumn++;
                     var axisIndex = rows ? row : column;
                     if (column is < 1 or > ExcelDailyEdit.MaxColumns || widths[column] == 0 || !selected.Contains(axisIndex) ||
-                        IsMerged(merged[axisIndex], rows ? column : row) || data.IsEmptyElement)
+                        (wrap != null && (column < wrap.Column || column > wrap.LastColumn)) ||
+                        (IsMerged(merged[axisIndex], rows ? column : row) && !mergedWidths.ContainsKey(new(row, column))) || data.IsEmptyElement)
                     {
                         data.Skip();
                         continue;
