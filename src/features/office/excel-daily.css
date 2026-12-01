@@ -228,3 +228,120 @@
 .excel-daily-rules form { border: 0; padding: 4px 0; }
 .excel-rule-list { display: grid; gap: 4px; margin: 0 0 4px; padding: 0; list-style: none; }
 .excel-rule-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; overflow-wrap: anywhere; }
+
+.excel-ribbon-tabs, .excel-start-buttons, .excel-workbook-footer, .excel-workbook-zoom, .excel-workbook-navigation {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.excel-ribbon-tabs, .excel-start-buttons { overflow-x: auto; scrollbar-width: thin; }
+.excel-ribbon-tabs > button, .excel-start-buttons > button, .excel-history > button { flex: none; white-space: nowrap; }
+.excel-daily-actions { flex-wrap: nowrap; }
+.excel-ribbon-heading { justify-content: space-between; }
+.excel-ribbon-heading .excel-ribbon-tabs > button { border-color: transparent; background: transparent; }
+.excel-ribbon-heading .excel-ribbon-tabs > button[aria-selected=true] {
+  border-color: var(--hive-ribbon-border);
+  border-bottom-color: var(--hive-accent);
+  background: var(--hive-popup-bg);
+}
+.excel-history { display: flex; gap: 4px; align-items: center; flex: none; }
+.excel-daily-command-groups { flex: none; flex-wrap: nowrap; }
+
+.excel-workbook-footer {
+  flex: none;
+  position: relative;
+  padding: 3px 6px;
+  border-top: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-ribbon-title-bg);
+  color: var(--hive-ribbon-title-text);
+  font-size: .8rem;
+}
+.excel-workbook-footer .excel-preview-tabs {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.excel-workbook-footer .excel-preview-tabs > button { position: relative; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
+.excel-workbook-footer .excel-preview-tabs > button[data-drop-edge]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--hive-accent);
+}
+.excel-workbook-footer .excel-preview-tabs > button[data-drop-edge=after]::after { inset: 0 0 0 auto; }
+.excel-workbook-navigation, .excel-workbook-zoom, .excel-add-sheet { flex: none; }
+.excel-workbook-zoom { margin-left: auto; }
+.excel-workbook-footer button:not([role=tab]), .excel-sheet-menu input {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--hive-ribbon-border);
+  background: var(--hive-popup-bg);
+  color: inherit;
+  font: inherit;
+}
+.excel-workbook-footer button:disabled { opacity: .46; }
+.excel-workbook-footer :is(button, input):focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
+.excel-workbook-zoom output { min-width: 3.1em; text-align: right; font-variant-numeric: tabular-nums; }
+.excel-workbook-zoom input { width: min(8vw, 88px); min-width: 30px; accent-color: var(--hive-accent); }
+.excel-sheet-menu {
+  position: absolute;
+  z-index: 24;
+  inset: auto auto calc(100% + 2px) 6px;
+  display: grid;
+  gap: 4px;
+  min-width: 9rem;
+  max-width: calc(100% - 12px);
+  padding: 6px;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 5px;
+  background: var(--hive-popup-bg);
+  box-shadow: var(--hive-popup-shadow);
+}
+.excel-sheet-menu form { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; align-items: center; }
+.excel-sheet-menu input { width: min(8rem, 40vw); }
+
+.excel-daily-grid { overscroll-behavior: contain; }
+.excel-daily-grid[data-panning] { cursor: grabbing; }
+.excel-daily-grid[data-panning] :is(td, th) { cursor: inherit; }
+.excel-virtual-stage { position: sticky; left: 0; top: 0; overflow: hidden; }
+.excel-virtual-stage .excel-preview-grid {
+  display: block;
+  position: absolute;
+  inset: 0;
+  font-size: var(--excel-grid-font, 13px);
+}
+.excel-virtual-stage .excel-preview-grid :is(thead, tbody, tr) { display: contents; }
+.excel-virtual-stage .excel-preview-grid :is(td, th) {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.excel-virtual-stage .excel-preview-grid th { justify-content: center; }
+.excel-virtual-stage .excel-preview-grid td:not([data-excel-filter-header], [data-excel-has-validation]) {
+  padding: 0 calc(5px * var(--excel-grid-scale, 1));
+}
+.excel-virtual-stage .excel-preview-grid td > div { width: 100%; }
+.excel-virtual-stage .excel-preview-grid td[data-excel-loading] {
+  background: color-mix(in srgb, var(--office-preview-grid-line) 18%, var(--office-preview-paper));
+}
+.excel-virtual-stage .excel-daily-composer { font-size: var(--excel-grid-font, 13px); }
+.excel-virtual-stage .excel-daily-composer[data-offscreen=true] { opacity: 0; pointer-events: none; }
+.excel-virtual-stage .excel-grid-cell-action {
+  width: clamp(9px, calc(16px * var(--excel-grid-scale)), 32px);
+  height: clamp(9px, calc(17px * var(--excel-grid-scale)), 34px);
+  font-size: clamp(8px, calc(12px * var(--excel-grid-scale)), 24px);
+}
+.excel-daily-actions .excel-daily-popover { box-sizing: border-box; }
+.excel-viewport-error { display: flex; align-items: center; gap: 6px; }

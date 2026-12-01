@@ -1,9 +1,10 @@
 import type { ExcelCell, ExcelDocument, ExcelSheet, PreviewContent } from './previewTypes';
+import type { ExcelRange } from './excelSelection';
 
 export type ExcelScalarType = 'number' | 'text' | 'boolean' | 'blank' | 'formula';
 export type ExcelScalar = { type: ExcelScalarType; value: string };
 export type ExcelChange = ExcelScalar & { address: string };
-export type ExcelFilterColumn = { column: number; selected: string[] | null; options: { value: string; label: string }[] };
+export type ExcelFilterColumn = { column: number; selected: string[] | null; options: { value: string; label: string }[]; complete?: boolean };
 export type ExcelFilter = { range: string; editable: boolean; canClear?: boolean; columns: ExcelFilterColumn[] };
 export type ExcelValidationOption = { type: 'text' | 'number' | 'boolean'; value: string };
 export type ExcelValidation = {
@@ -28,6 +29,8 @@ export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {
   editable: boolean;
   cells: ExcelDailyCell[];
   freeze?: { rows: number; columns: number };
+  defaultWidth?: number;
+  defaultHeight?: number;
   filter?: ExcelFilter;
   validations?: ExcelValidation[];
   conditionalFormats?: ExcelConditionalRule[];
@@ -52,15 +55,24 @@ export type ExcelEditorResult = {
   canRedo: boolean;
   matches?: string[];
 };
+export type ExcelViewportRequest = ExcelRange & { sheetId: string; filterColumn?: number };
+export type ExcelViewport = ExcelRange & {
+  sheetId: string; generation: number; revision: number; editable: boolean;
+  cells: ExcelDailyCell[]; merges: ExcelSheet['merges']; blocked?: ExcelSheet['merges'];
+  widths: Record<number, number>; heights: Record<number, number>; hiddenRows: number[]; hiddenColumns: number[];
+  freeze?: ExcelDailySheet['freeze']; defaultWidth?: number; defaultHeight?: number; filterColumn?: ExcelFilterColumn;
+};
 export type ExcelDraftState = { dirty: boolean; composing: boolean };
 export type ExcelEditorModel = {
   busy: boolean;
   generation: number;
+  revision: number;
   currentGeneration: () => number;
   dirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
   action: (kind: ExcelActionKind, sheetId?: string, args?: object) => Promise<ExcelEditorResult | null>;
+  viewport: (request: ExcelViewportRequest, signal?: AbortSignal) => Promise<ExcelViewport | null>;
   setDraftState: (state: ExcelDraftState) => void;
   registerDraftCommit: (commit: () => Promise<boolean>) => () => void;
 };

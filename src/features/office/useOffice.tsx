@@ -2,7 +2,8 @@ import { useCallback, useRef, useState } from 'react';
 import { localDocumentError } from '../files/writeDocument';
 import { officePreviewPath, requireOfficeResponse, type OfficeSession } from './officeSession';
 import { OfficePreview } from './OfficePreview';
-import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult } from './excelDailyTypes';
+import { isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
+  type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
 import './office.css';
 
@@ -56,7 +57,7 @@ export function useOffice(onFocus?: () => void) {
       }
       active.current = {
         session, preview: content, dirty: false, composing: false,
-        excel: session.editable && isExcelDailyDocument(content)
+        excel: session.format === 'xlsx' && isExcelDailyDocument(content)
           ? { generation: 0, dirty: false, draftDirty: false, canUndo: false, canRedo: false }
           : undefined,
       };
@@ -188,10 +189,28 @@ export function useOffice(onFocus?: () => void) {
     return () => { if (excel?.commitDraft === commit) excel.commitDraft = undefined; };
   }, []);
 
+  const excelViewport = useCallback(async (request: ExcelViewportRequest, signal?: AbortSignal) => {
+    const owner = active.current;
+    if (!owner?.excel) return null;
+    try {
+      const response = await requireOfficeResponse(await fetch(officePreviewPath(owner.session) + '/excel/viewport', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal,
+      }));
+      const result = await response.json() as ExcelViewport;
+      if (active.current !== owner || result.sheetId !== request.sheetId || result.generation !== owner.excel.generation ||
+        result.revision !== owner.session.revision || result.top !== request.top || result.left !== request.left ||
+        result.bottom !== request.bottom || result.right !== request.right) return null;
+      return result;
+    } catch (failure) {
+      if (signal?.aborted) return null;
+      throw failure;
+    }
+  }, []);
+
   async function excelAction(kind: ExcelActionKind, sheetId?: string, args?: object) {
     const owner = active.current;
     const excel = owner?.excel;
-    if (!owner || !excel || owner.composing || operation.current) return null;
+    if (!owner || !owner.session.editable || !excel || owner.composing || operation.current) return null;
     let result: ExcelEditorResult | null = null;
     await run(async () => {
       const payload = JSON.stringify({ generation: excel.generation, kind, sheetId, args });
@@ -263,9 +282,10 @@ export function useOffice(onFocus?: () => void) {
 
   const editable = !!document?.session.editable;
   const excel: ExcelEditorModel | undefined = document?.excel ? {
-    busy, generation: document.excel.generation, dirty: document.dirty, canUndo: document.excel.canUndo, canRedo: document.excel.canRedo,
+    busy, generation: document.excel.generation, revision: document.session.revision,
+    dirty: document.dirty, canUndo: document.excel.canUndo, canRedo: document.excel.canRedo,
     currentGeneration: () => active.current?.excel?.generation ?? -1,
-    action: excelAction, setDraftState: setExcelDraftState, registerDraftCommit: registerExcelDraftCommit,
+    action: excelAction, viewport: excelViewport, setDraftState: setExcelDraftState, registerDraftCommit: registerExcelDraftCommit,
   } : undefined;
   const surface = document && <section className="office-panel" aria-label={excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
     onFocusCapture={onFocus}>

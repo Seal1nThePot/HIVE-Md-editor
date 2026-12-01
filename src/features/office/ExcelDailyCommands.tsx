@@ -1,23 +1,22 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ExcelConditionalRules, ExcelListRules } from './ExcelDailyRules';
 import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
 import { excelColumnName, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, type ExcelRange } from './excelSelection';
 
-type Menu = 'formula' | 'format' | 'dimension' | 'data' | 'sheet';
+export type ExcelRibbonTab = 'home' | 'insert' | 'formula' | 'data' | 'view';
+type Menu = 'formula' | 'format' | 'dimension' | 'data' | 'sortFind' | 'insert' | 'view';
 type Commands = {
+  tab: ExcelRibbonTab;
   sheet: ExcelDailySheet;
-  sheets: ExcelDailySheet[];
   range: ExcelRange;
   filterDefaultRange?: string;
   merge?: ExcelRange;
   cell?: ExcelDailyCell;
-  structureEditable: boolean;
   disabled: boolean;
   execute: (kind: ExcelActionKind, sheetId?: string, args?: object) => Promise<ExcelEditorResult | null>;
   startFormula: (text: string) => void;
   locate: (address: string) => boolean;
   notice: (message: string) => void;
-  selectSheet: (sheetId: string) => void;
   autoFit: (axis: ExcelAxis) => Promise<boolean>;
   insertTracks: (axis: ExcelAxis, after: boolean, single?: boolean) => Promise<boolean>;
   axisSelection?: ExcelAxisBlock;
@@ -25,7 +24,8 @@ type Commands = {
   restoreGridFocus: () => void;
 };
 
-const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '数据', sheet: '工作表' };
+const menus: Record<Menu, string> = { formula: '公式与填充', format: '格式', dimension: '行列', data: '筛选与验证',
+  sortFind: '排序与查找', insert: '插入行列', view: '冻结窗格' };
 const formats = {
   general: '常规', integer: '整数', number: '小数', currency: '货币', percent: '百分比',
   scientific: '科学计数', date: '日期', time: '时间', text: '文本',
@@ -34,17 +34,33 @@ const field = (data: FormData, key: string) => String(data.get(key) ?? '');
 const formData = (event: FormEvent<HTMLFormElement>) => new FormData(event.currentTarget);
 const buttonValue = (event: FormEvent<HTMLFormElement>) => ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
 
-export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, merge, cell, structureEditable, disabled,
-  execute, startFormula, locate, notice, selectSheet, autoFit, insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
+export function ExcelDailyCommands({ tab, sheet, range, filterDefaultRange, merge, cell, disabled,
+  execute, startFormula, locate, notice, autoFit, insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [matches, setMatches] = useState<string[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
-  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const selectedAddress = excelRangeAddress(range);
   const leftColumn = excelColumnName(range.left);
   const readOnly = disabled || !sheet.editable;
-  const position = sheets.findIndex(candidate => candidate.id === sheet.id);
+
+  useLayoutEffect(() => {
+    const owner = root.current?.closest<HTMLElement>('.office-panel');
+    const popup = root.current?.querySelector<HTMLElement>('.excel-daily-popover');
+    const anchor = popup?.parentElement;
+    if (!open || !owner || !popup || !anchor) return;
+    const place = () => {
+      const panel = owner.getBoundingClientRect();
+      const point = anchor.getBoundingClientRect();
+      const width = Math.min(320, panel.width - 12);
+      popup.style.width = Math.max(0, width) + 'px';
+      popup.style.left = Math.max(panel.left + 6 - point.left, Math.min(0, panel.right - 6 - width - point.left)) + 'px';
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(owner);
+    return () => observer.disconnect();
+  }, [open]);
 
   useEffect(() => {
     const owner = root.current?.ownerDocument;
@@ -128,7 +144,6 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
   const panel = (name: Menu, children: ReactNode) => <div className="excel-daily-menu" key={name}>
     <button type="button" aria-expanded={open === name} aria-haspopup="true" onClick={() => {
       setMatches([]);
-      setDeleteConfirmed(false);
       setOpen(open === name ? null : name);
     }}>{menus[name]}</button>
     {open === name && <div className="excel-daily-popover" role="group" aria-label={menus[name]}>
@@ -137,7 +152,7 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
   </div>;
 
   return <div className="excel-daily-command-groups" ref={root}>
-    {panel('formula', <>
+    {tab === 'formula' && panel('formula', <>
       <div className="excel-daily-command-row">
         <button type="button" disabled={readOnly} onClick={() => { startFormula('=SUM()'); setOpen(null); }}>SUM</button>
         <button type="button" disabled={readOnly} onClick={() => { startFormula('=AVERAGE()'); setOpen(null); }}>AVERAGE</button>
@@ -152,7 +167,7 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
         <button type="submit" disabled={readOnly || rangeCellCount(range) < 2}>填充至 {selectedAddress}</button>
       </form>
     </>)}
-    {panel('format', <>
+    {tab === 'home' && panel('format', <>
       <div className="excel-daily-command-row">
         <button type="button" disabled={readOnly} aria-pressed={!!cell?.style?.bold}
           onClick={() => void format({ bold: !cell?.style?.bold })}>粗体</button>
@@ -191,7 +206,7 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
       </div>
       <ExcelConditionalRules sheet={sheet} selectedAddress={selectedAddress} readOnly={readOnly} update={update} notice={notice}/>
     </>)}
-    {panel('dimension', <>
+    {tab === 'home' && panel('dimension', <>
       <div className="excel-daily-command-row">
         <button type="button" disabled={readOnly} onClick={() => void autoFit('row').then(ok => { if (ok) setOpen(null); })}>自动行高</button>
         <button type="button" disabled={readOnly} onClick={() => void autoFit('column').then(ok => { if (ok) setOpen(null); })}>自动列宽</button>
@@ -230,12 +245,14 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
         <label>列宽（字符）<input name="size" type="number" min="1" max="255" step=".5" defaultValue="12" required/></label>
         <button type="submit" disabled={readOnly}>应用</button>
       </form>
-      <div className="excel-daily-command-row">
-        <button type="button" disabled={readOnly || range.top === 1 && range.left === 1}
-          onClick={() => void update('freeze', { rows: range.top - 1, columns: range.left - 1 })}>冻结至当前单元格</button>
-        <button type="button" disabled={readOnly || !(sheet.freeze?.rows || sheet.freeze?.columns)}
-          onClick={() => void update('freeze', { rows: 0, columns: 0 })}>取消冻结</button>
-      </div>
+    </>)}
+    {tab === 'view' && panel('view', <div className="excel-daily-command-row">
+      <button type="button" disabled={readOnly || range.top === 1 && range.left === 1}
+        onClick={() => void update('freeze', { rows: range.top - 1, columns: range.left - 1 })}>冻结至当前单元格</button>
+      <button type="button" disabled={readOnly || !(sheet.freeze?.rows || sheet.freeze?.columns)}
+        onClick={() => void update('freeze', { rows: 0, columns: 0 })}>取消冻结</button>
+    </div>)}
+    {tab === 'insert' && panel('insert', <>
       <div className="excel-daily-command-row">
         <button type="button" disabled={readOnly}
           onClick={() => void insertTracks('row', false).then(ok => { if (ok) setOpen(null); })}>上方插入行</button>
@@ -253,7 +270,7 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
           onClick={() => void update('deleteColumns', { start: range.left, count: range.right - range.left + 1 })}>删除列</button>
       </div>
     </>)}
-    {panel('data', <>
+    {tab === 'data' && panel('data', <>
       <form aria-label="筛选范围" key={sheet.filter?.range ?? filterDefaultRange} onSubmit={enableFilter}>
         <label>筛选范围<input name="filterRange" defaultValue={sheet.filter?.range ?? filterDefaultRange ?? selectedAddress}
           readOnly={!!sheet.filter} required/></label>
@@ -265,6 +282,8 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
         </div>
       </form>
       <ExcelListRules sheet={sheet} selectedAddress={selectedAddress} readOnly={readOnly} update={update} notice={notice}/>
+    </>)}
+    {tab === 'data' && panel('sortFind', <>
       <form onSubmit={find}>
         <label>查找<input name="query" required/></label>
         <label>替换为<input name="replacement"/></label>
@@ -292,35 +311,6 @@ export function ExcelDailyCommands({ sheet, sheets, range, filterDefaultRange, m
           <button value="desc" type="submit" disabled={readOnly}>降序</button>
         </div>
       </form>
-    </>)}
-    {panel('sheet', <>
-      <form onSubmit={event => {
-        event.preventDefault();
-        const name = field(formData(event), 'name');
-        void update('addSheet', { name }).then(result => {
-          const added = result?.content.sheets.find(item => item.name === name);
-          if (added) selectSheet(added.id);
-        });
-      }}>
-        <label>新工作表名<input name="name" maxLength={31} required/></label>
-        <button type="submit" disabled={disabled || !structureEditable}>新增</button>
-      </form>
-      <form key={sheet.id + sheet.name} onSubmit={event => {
-        event.preventDefault();
-        void update('renameSheet', { name: field(formData(event), 'name') });
-      }}>
-        <label>当前工作表名<input name="name" maxLength={31} defaultValue={sheet.name} required/></label>
-        <button type="submit" disabled={disabled || !structureEditable}>重命名</button>
-      </form>
-      <div className="excel-daily-command-row">
-        <button type="button" disabled={disabled || !structureEditable || position < 1}
-          onClick={() => void update('moveSheet', { beforeSheetId: sheets[position - 1]?.id })}>左移</button>
-        <button type="button" disabled={disabled || !structureEditable || position >= sheets.length - 1}
-          onClick={() => void update('moveSheet', { beforeSheetId: sheets[position + 2]?.id })}>右移</button>
-        {deleteConfirmed ? <button type="button" disabled={disabled} onClick={() => void update('deleteSheet', {})}>确认删除工作表</button>
-          : <button type="button" disabled={disabled || !structureEditable || sheets.length < 2}
-            onClick={() => setDeleteConfirmed(true)}>删除工作表</button>}
-      </div>
     </>)}
   </div>;
 }
