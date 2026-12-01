@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('hiveDesktop', Object.freeze({
     openHiveAgent: page => ipcRenderer.invoke('hive:agent-open', page),
   } : {}),
   chooseLocalFile: () => ipcRenderer.invoke('hive:choose-local-file'),
+  openRepositoryText: (path, workspaceId) => ipcRenderer.invoke('hive:open-repository-text', path, workspaceId),
   readLocalText: (path, encoding, refresh) => ipcRenderer.invoke('hive:read-local-text', path, encoding, refresh),
   releaseLocalText: path => ipcRenderer.invoke('hive:release-local-text', path),
   saveLocalText: (path, update) => ipcRenderer.invoke('hive:save-local-text', path, update),

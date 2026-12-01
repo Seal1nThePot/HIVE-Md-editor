@@ -1,4 +1,4 @@
-import { isImagePath, isOfficePath } from './fileKinds';
+import { isImagePath, isOfficePath, isPlainTextPath } from './fileKinds';
 import { REFERENCE_DRAG_TYPE, referenceDragData, readReferenceDrag } from './referenceDrag';
 import { usePanelDocument } from '../../shared/panelDocument';
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
@@ -12,6 +12,8 @@ import ImageLibrary from './ImageLibrary';
 import { useFileWorkspace } from './WorkspaceContext';
 import { pastedDocumentPath } from './localDocumentPath';
 import type { WorkspaceTreeStatus } from './workspaceSync';
+
+const usesSystemFileActions=(path:string)=>isOfficePath(path)||isPlainTextPath(path);
 
 export type FileAction={action:string;path?:string;parent?:string;name?:string;type?:'file'|'folder';id?:string};
 export type FileResult={path:string;from?:string;type:'file'|'folder';id?:string;deletedAt?:string;warning?:string};
@@ -79,6 +81,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       if(!valid())return;
       let refreshError='';try{await onRefresh?.();if(valid())setImageRevision(value=>value+1);}catch(error){refreshError='列表刷新失败：'+(error as Error).message;}
       if(!valid())return;
+      if(ok.length&&destination)expand(destination);
       setFilter('');setScope('');setImportStatus([ok.length?'已导入 '+ok.length+' 个：'+ok.join('、'):'',failed.length?'未导入 '+failed.length+' 个：'+failed.join('；'):'',refreshError].filter(Boolean).join('。'));
     }finally{if(valid()){importLease.current=null;setOperation(null);}}
   }
@@ -94,7 +97,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
   function store(next:ExplorerOrder){setOrder(next);try{localStorage.setItem(storage,JSON.stringify(next));}catch{setError('排序已生效，但无法保存在此浏览器中。');}}
   function expand(path:string){const parts=path.split('/');for(let i=1;i<=parts.length;i++)foldersSeen.current.paths.add(parts.slice(0,i).join('/'));setCollapsed(old=>new Set([...old].filter(value=>path!==value&&!path.startsWith(value+'/'))));}
   async function run<T>(fn:()=>Promise<T>,kind:'open'|'manage'='manage'):Promise<T|undefined>{if(busy)return;const owner=workspaceId,epoch=workspaceEpoch.current;setOperation(kind);setError('');try{const result=await fn();if(currentWorkspace.current!==owner||workspaceEpoch.current!==epoch)return undefined;if(result&&typeof result==='object'&&'warning' in result&&typeof result.warning==='string')setWarning(result.warning);return result;}catch(error){if(currentWorkspace.current===owner&&workspaceEpoch.current===epoch)setError((error as Error).message);}finally{if(currentWorkspace.current===owner&&workspaceEpoch.current===epoch)setOperation(null);}}
-  function beginRename(entry:Entry){if(entry.type==='file'&&isOfficePath(entry.path)){setError('请在系统资源管理器中重命名此 Office 文件。');return;}cancelRename.current=false;setRename({path:entry.path,value:entry.name});setSelected(entry.path);expand(entry.path);}
+  function beginRename(entry:Entry){if(entry.type==='file'&&usesSystemFileActions(entry.path)){setError('请在系统资源管理器中重命名此文件。');return;}cancelRename.current=false;setRename({path:entry.path,value:entry.name});setSelected(entry.path);expand(entry.path);}
   useEffect(()=>{if(!renameRequest)return;setFilter('');setScope('');beginRename({path:renameRequest.path,name:renameRequest.path.split('/').at(-1)!,type:'file'});},[renameRequest?.key]);
   async function commitRename(){if(!rename||renaming.current||cancelRename.current)return;const current=rename;renaming.current=true;
     if(!current.value.trim()){setError('名称不能为空。');renaming.current=false;return;}
@@ -110,8 +113,8 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     beginRename({name:result.path.split('/').at(-1)!,path:result.path,type});
   }
   async function operation(action:string,entry:Entry){setMenu(null);
-    if(entry.type==='file'&&isOfficePath(entry.path)&&!['tab','copy','reveal'].includes(action)){
-      setError('此 Office 文件可打开、复制路径，或在系统资源管理器中管理。');return;
+    if(entry.type==='file'&&usesSystemFileActions(entry.path)&&!['tab','copy','reveal'].includes(action)){
+      setError('此文件可打开、复制路径，或在系统资源管理器中管理。');return;
     }
     if(action==='rename'){beginRename(entry);return;}
     if(action==='move'){if(selection.size>1&&selection.has(entry.path)){startBatch('move');return;}setMove(entry);setMoveParent(parentPath(entry.path));return;}
@@ -136,9 +139,9 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
   const visibleKey=useMemo(()=>visiblePaths.join('\0'),[visiblePaths]);
   useEffect(()=>{const visible=new Set(visiblePaths);setSelection(old=>{const next=new Set([...old].filter(path=>visible.has(path)));return next.size===old.size?old:next;});if(anchor.current&&!visible.has(anchor.current))anchor.current='';setSelected(old=>visible.has(old)?old:(visiblePaths[0]||''));},[visibleKey,workspaceId]);
   const chosen=useMemo(()=>all.filter(item=>selection.has(item.path)&&view.visible.has(item.path)),[all,selection,view]);
-  const selectedOffice=chosen.some(item=>item.type==='file'&&isOfficePath(item.path));
+  const selectedSystemFile=chosen.some(item=>item.type==='file'&&usesSystemFileActions(item.path));
   const planned=independentEntries;
-  function startBatch(kind:'move'|'trash'){if(!chosen.length)return;if(selectedOffice){setError('请在系统资源管理器中移动或删除 Office 文件。');return;}setBatch({kind,entries:chosen});setMoveParent('');setBatchResult([]);}
+  function startBatch(kind:'move'|'trash'){if(!chosen.length)return;if(selectedSystemFile){setError('请在系统资源管理器中移动或删除选中的 Office 或 TXT 文件。');return;}setBatch({kind,entries:chosen});setMoveParent('');setBatchResult([]);}
   async function executeBatch(){if(!batch||busy)return;const owner=workspaceId,epoch=workspaceEpoch.current,valid=()=>currentWorkspace.current===owner&&workspaceEpoch.current===epoch,items=planned(batch.entries);
     const acts:FileAction[]=items.map(item=>({action:batch.kind,path:item.path,...(batch.kind==='move'?{parent:moveParent}:{})}));
     setOperation('manage');setError('');setBatchResult([]);
@@ -238,10 +241,10 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
   function row(items:Entry[],depth=0){return (items.length?view.rowsByParent.get(depth?parentPath(items[0].path):'')||[]:[]).map(entry=>{
     const hit=resultByPath?.get(entry.path);
     const folder=entry.type==='folder',open=!effectiveCollapsed.has(entry.path)||!!filter||!!scope,editing=rename?.path===entry.path;
-    return <div key={entry.path} role="none"><div className={'explorer-row '+(file===entry.path?'active-file ':'')+(drop?.path===entry.path?'drop-'+drop.where:'')} role="treeitem" aria-level={depth+1} aria-selected={selection.has(entry.path)} aria-expanded={folder?open:undefined} data-path={entry.path} data-selected={selected===entry.path} title={entry.path+(hit?.line?'\n第 '+hit.line+' 行：'+hit.excerpt:'')} tabIndex={(view.visible.has(selected)?selected:visiblePaths[0])===entry.path?0:-1} draggable={!editing&&!busy&&!isImagePath(entry.path)&&!isOfficePath(entry.path)} onDragStart={event=>{dragCleanup.current?.();drag.current=entry.path;event.dataTransfer.effectAllowed='copyMove';event.dataTransfer.setData(REFERENCE_DRAG_TYPE,referenceDragData(workspaceId,{path:entry.path,type:entry.type}));skipClick.current=true;}} onDragEnd={()=>{drag.current=null;setDrop(null);setTimeout(()=>{skipClick.current=false;},0);}}
+    return <div key={entry.path} role="none"><div className={'explorer-row '+(file===entry.path?'active-file ':'')+(drop?.path===entry.path?'drop-'+drop.where:'')} role="treeitem" aria-level={depth+1} aria-selected={selection.has(entry.path)} aria-expanded={folder?open:undefined} data-path={entry.path} data-selected={selected===entry.path} title={entry.path+(hit?.line?'\n第 '+hit.line+' 行：'+hit.excerpt:'')} tabIndex={(view.visible.has(selected)?selected:visiblePaths[0])===entry.path?0:-1} draggable={!editing&&!busy&&!isImagePath(entry.path)&&!usesSystemFileActions(entry.path)} onDragStart={event=>{dragCleanup.current?.();drag.current=entry.path;event.dataTransfer.effectAllowed='copyMove';event.dataTransfer.setData(REFERENCE_DRAG_TYPE,referenceDragData(workspaceId,{path:entry.path,type:entry.type}));skipClick.current=true;}} onDragEnd={()=>{drag.current=null;setDrop(null);setTimeout(()=>{skipClick.current=false;},0);}}
       onDragOver={event=>{if(!Array.from(event.dataTransfer.types).includes(REFERENCE_DRAG_TYPE))return;event.preventDefault();event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect(),ratio=(event.clientY-rect.y)/rect.height;setDrop({path:entry.path,where:folder&&ratio>.25&&ratio<.75?'inside':ratio<.5?'before':'after'});}}
       onDrop={event=>{if(!Array.from(event.dataTransfer.types).includes(REFERENCE_DRAG_TYPE))return;event.preventDefault();event.stopPropagation();const source=readReferenceDrag(event.dataTransfer.getData(REFERENCE_DRAG_TYPE),workspaceId);if(!source||!byPath.has(source.path))return;drag.current=source.path;const rect=event.currentTarget.getBoundingClientRect(),ratio=(event.clientY-rect.y)/rect.height;void dropAt({path:entry.path,where:folder&&ratio>.25&&ratio<.75?'inside':ratio<.5?'before':'after'});}}
-      onPointerDown={event=>{if(folder||!isOfficePath(entry.path))beginDrag(entry.path,event);}}
+      onPointerDown={event=>{if(folder||!usesSystemFileActions(entry.path))beginDrag(entry.path,event);}}
       style={{paddingLeft:8+depth*16}} onFocus={()=>{if(!busy)setSelected(entry.path);}}
       onClick={event=>{if(busy||skipClick.current&&event.detail>0)return;setSelected(entry.path);if(editing)return;if(event.shiftKey){const start=visiblePaths.indexOf(anchor.current),end=visiblePaths.indexOf(entry.path);if(start>=0&&end>=0)setSelection(new Set(selectRange(visiblePaths,anchor.current,entry.path)));else{anchor.current=entry.path;setSelection(new Set([entry.path]));}return;}if(event.ctrlKey||event.metaKey){anchor.current=entry.path;setSelection(old=>{const next=new Set(old);if(next.has(entry.path))next.delete(entry.path);else next.add(entry.path);return next;});return;}anchor.current=entry.path;setSelection(new Set([entry.path]));if(folder){if(effectiveCollapsed.has(entry.path))onFolderVisit?.(entry.path);setCollapsed(old=>{const next=new Set(old);if(next.has(entry.path))next.delete(entry.path);else next.add(entry.path);return next;});}else void run(()=>onOpen(entry.path),'open');}}
       onContextMenu={event=>{event.preventDefault();event.stopPropagation();if(busy)return;setSelected(entry.path);if(!selection.has(entry.path)){setSelection(new Set([entry.path]));anchor.current=entry.path;}setMenu({x:event.clientX,y:event.clientY,entry});}}
@@ -263,16 +266,16 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     rename:{label:'重命名',key:shortcutLabel(bindings,'renameFile'),run:()=>void operation('rename',menu!.entry!)},
     trash:{label:'删除到回收站',key:shortcutLabel(bindings,'trashFile'),run:()=>void operation('trash',menu!.entry!)},
   };
-  const officeMenu=menu?.entry?.type==='file'&&isOfficePath(menu.entry.path);
-  const actionOrder=officeMenu?['tab','copy','reveal']:menuActions(menu?.entry?.type);
+  const systemFileMenu=menu?.entry?.type==='file'&&usesSystemFileActions(menu.entry.path);
+  const actionOrder=systemFileMenu?['tab','copy','reveal']:menuActions(menu?.entry?.type);
   type MenuItem={id?:string;label:string;key?:string;run:()=>void;emphasis?:boolean;disabled?:boolean;separator?:boolean;icon?:IconName;selected?:boolean};
   const selectionItems:MenuItem[]=[
     {id:'select-visible',label:'全选可见结果',key:'Ctrl+A',disabled:!visiblePaths.length,run:()=>{setSelection(new Set(visiblePaths));anchor.current=visiblePaths[0]||'';closeMenu();}},
     {id:'clear-selection',label:'清除选择',key:'Esc',disabled:!chosen.length,run:()=>{setSelection(new Set());anchor.current='';closeMenu();}},
   ];
   const selectedItems:MenuItem[]=[
-    {id:'move-selection',label:'移动到…',disabled:selectedOffice,run:()=>{setMenu(null);startBatch('move');}},
-    {id:'trash-selection',label:'删除到回收站',disabled:selectedOffice,key:shortcutLabel(bindings,'trashFile'),run:()=>{setMenu(null);startBatch('trash');}},
+    {id:'move-selection',label:'移动到…',disabled:selectedSystemFile,run:()=>{setMenu(null);startBatch('move');}},
+    {id:'trash-selection',label:'删除到回收站',disabled:selectedSystemFile,key:shortcutLabel(bindings,'trashFile'),run:()=>{setMenu(null);startBatch('trash');}},
   ];
   const multipleMenu=chosen.length>1&&!menu?.sort&&(!menu?.entry||selection.has(menu.entry.path));
   const imageItem:MenuItem={id:'images',label:'图片详情…',separator:true,run:()=>{setMenu(null);setImagesOpen(true);}};
@@ -305,7 +308,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       else if(matches('findInFolder')&&focused.type==='folder'){event.preventDefault();void operation('search',focused);}
     }
   }}>
-    {externalDrop&&<div className="explorer-external-drop" aria-hidden="true">松开以导入 Markdown 或图片<br/><small>复制到当前文件库</small></div>}
+    {externalDrop&&<div className="explorer-external-drop" aria-hidden="true">松开以导入 Markdown、TXT 或图片<br/><small>复制到当前文件库</small></div>}
     {searchExpanded?<div className="explorer-search"><Search size={13}/><input ref={search} disabled={busy} aria-label="筛选文件" placeholder={scope?'在文件夹中查找…':'查找文件或粘贴路径…'} value={filter} onChange={event=>setFilter(event.target.value)} onKeyDown={event=>{
       if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();closeSearch();return;}
       if(event.key!=='Enter'||event.nativeEvent.isComposing||event.repeat||!pastedPath||!onOpenPath)return;
@@ -313,7 +316,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       void run(async()=>{await onOpenPath(pastedPath);return true;},'open').then(opened=>{if(opened)setFilter('');});
     }}/><button type="button" aria-label="收起文件查找" title="收起并清空查找（Esc）" disabled={busy} onClick={closeSearch}><X size={13}/></button></div>:<button ref={searchButton} type="button" className="explorer-search explorer-search-toggle" aria-label="查找文件" aria-expanded="false" disabled={busy} onClick={openSearch}><Search size={13}/><span>查找文件</span></button>}
     <div className="explorer-tools" data-opening-file={pendingOperation==='open'||undefined}><span className="explorer-heading" title={scope}><span>{scope?scope.split('/').at(-1):'全部文档'}</span>{chosen.length>1&&<small role="status" aria-label={`已选择 ${chosen.length} 项`}>已选 {chosen.length} 项</small>}</span>{scope&&<button type="button" disabled={busy} onClick={()=>{setScope('');setFilter('');}}>全部</button>}<div>
-      <input ref={importInput} type="file" hidden multiple accept=".md,.png,.jpg,.jpeg,.gif,.webp" onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void importDropped(files);}}/>
+      <input ref={importInput} type="file" hidden multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void importDropped(files);}}/>
       <button type="button" aria-label="导入文件" title="导入文件" disabled={busy} onClick={()=>importInput.current?.click()}><Upload size={14}/></button>
       <button type="button" disabled={busy} aria-label="文件排序" title="排序" aria-haspopup="menu" onClick={event=>{const rect=event.currentTarget.getBoundingClientRect();setMenu({x:rect.x,y:rect.bottom,sort:true});}}><ArrowDownWideNarrow size={14}/></button>
       <button type="button" aria-label="新建文件夹" title={`新建文件夹（${shortcutLabel(bindings,'newFolder')}）`} disabled={busy} onClick={()=>void create('folder')}><Icon name="file.newFolder" size={14}/></button>

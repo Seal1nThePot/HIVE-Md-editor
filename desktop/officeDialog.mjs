@@ -46,6 +46,13 @@ export function officeDialogs({ dialog, allowed, parent, service }) {
       selectedOffice = { path: target, frame: event.senderFrame, validUntil: Date.now() + 120000 };
       return target;
     }),
+    async openRepositoryText(event, relative, workspaceId) {
+      if (!allowed(event)) throw new Error('此窗口不能访问本地文件。');
+      const frame = event.senderFrame;
+      const result = await service().request('text.open-repository', { path: relative, workspaceId });
+      if (!allowed(event) || event.senderFrame !== frame) return null;
+      return text.select(event, result.path, true);
+    },
     readText: text.read,
     releaseText: text.release,
     saveText: (event, target, update) => text.write(event, target, update),

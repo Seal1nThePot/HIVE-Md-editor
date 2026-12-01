@@ -16,8 +16,9 @@ const folder = '笔记';
 const childFolder = `${folder}/二级 目录`;
 const rootNote = '主文稿.MD';
 const childNote = `${childFolder}/百分号% 与 😀.md`;
+const plainText = `${childFolder}/现有 TXT.TXT`;
 const externalNote = '外部新增.md';
-const unsupported = ['其他.markdown', '忽略.txt', '.隐藏.md'];
+const unsupported = ['其他.markdown', '忽略.bin', '.隐藏.md'];
 const image = `${childFolder}/图片.png`;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tS9kAAAAASUVORK5CYII=', 'base64');
 
@@ -148,6 +149,7 @@ async function runWorker(port, run, packageRoot) {
     await clickRow(childFolder);
     check('中文、空格、百分号与 emoji 路径显示并保留层级', (await waitRow(childNote)).level === 3);
     check('合法图片出现在嵌套目录', (await waitRow(image)).level === 3 && !(await row(image)).folder);
+    check('TXT 出现在嵌套目录', (await waitRow(plainText)).level === 3 && !(await row(plainText)).folder);
     check('沿用现有文件类型/隐藏名称过滤', (await Promise.all(unsupported.map(row))).every(entry => !entry));
     await clickRow(rootNote);
     check('可从左栏打开大写扩展名根文稿', !!await waitFor(async () => (await editor())?.includes('现有根文稿'), '读取主文稿'));
@@ -232,6 +234,7 @@ async function runParent() {
     fs.writeFile(path.join(state, 'workspace.json'), JSON.stringify({ root, revision: 19, autoSave: false, repositories: [] })),
     fs.writeFile(path.join(repository, rootNote), '# 现有根文稿'),
     fs.writeFile(path.join(repository, childNote), '# 已有嵌套文稿'),
+    fs.writeFile(path.join(repository, plainText), '已有纯文本'),
     fs.writeFile(path.join(repository, image), png),
     ...unsupported.map(name => fs.writeFile(path.join(repository, name), '应过滤')),
   ]);

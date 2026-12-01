@@ -12,6 +12,7 @@ namespace Hive;
 public sealed class Media(Repository repository)
 {
     public const int MaxImageBytes = 12 * 1024 * 1024;
+    const int MaxPlainTextBytes = 5 * 1024 * 1024;
     const string ImportFolder = "导入的图片";
     static readonly CompareInfo Order = CultureInfo.GetCultureInfo("zh-CN").CompareInfo;
     static readonly MarkdownPipeline MarkdownSyntax = new MarkdownPipelineBuilder().UsePreciseSourceLocation().Build();
@@ -82,6 +83,11 @@ public sealed class Media(Repository repository)
         var destination = parent ?? "";
         var kind = "markdown";
         if (ext == ".md") DecodeMarkdown(bytes);
+        else if (ext == ".txt")
+        {
+            Require(bytes.Length <= MaxPlainTextBytes, "TXT 文件超过 5 MiB。");
+            kind = "text";
+        }
         else if (ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp")
         {
             var image = ImageType(bytes);
@@ -91,7 +97,7 @@ public sealed class Media(Repository repository)
             if (destination.Length > 0) Directory.CreateDirectory(repository.Files.Resolve(destination, true));
             kind = "image";
         }
-        else throw new ApiException("仅支持 Markdown、PNG、JPG、GIF 和 WebP。");
+        else throw new ApiException("仅支持 Markdown、TXT、PNG、JPG、GIF 和 WebP。");
         return N(new { path = await Publish(destination, stem, ext, bytes, "同名文件过多，请更换名称。"), kind });
     }
     public async Task<JsonNode> Insert(string document, string? name, byte[] bytes)

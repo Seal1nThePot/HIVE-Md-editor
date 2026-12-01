@@ -48,6 +48,7 @@ export function updatePlainText(previous: string, raw: string, next: string, pre
 }
 
 export class PlainTextDocument {
+  repositoryPath?: string;
   content?: LocalPlainText;
   request: PlainTextReadMode = 'auto';
   draft = '';

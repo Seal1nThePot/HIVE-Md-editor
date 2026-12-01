@@ -170,10 +170,11 @@ export function createLocalTextPreview(allowed) {
   }
 
   return {
-    async select(event, target) {
+    async select(event, target, repositoryFile = false) {
       const frame = event.senderFrame;
-      if (!allowed(event) || !path.isAbsolute(target) || target.includes('\0')) throw new Error(selectText);
+      if (!allowed(event) || !path.isAbsolute(target) || path.extname(target).toLowerCase() !== '.txt' || target.includes('\0')) throw new Error(selectText);
       const location = await fs.realpath(target).catch(fileError);
+      if (repositoryFile && locationKey(location) !== locationKey(path.resolve(target))) throw new Error(changedText);
       const stat = await fs.stat(location, { bigint: true }).catch(fileError);
       if (!stat.isFile()) throw new Error('请选择一个 TXT 文件。');
       if (!allowed(event) || event.senderFrame !== frame) return null;

@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 let temp,child,base,workspace;
 const png=Buffer.from([137,80,78,71,13,10,26,10,0,1,2]);
-const post=(name,body,id=workspace.id)=>fetch(base+'/api/import?name='+encodeURIComponent(name),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Hive-Workspace':id},body});
+const post=(name,body,id=workspace.id,parent)=>fetch(base+'/api/import?'+new URLSearchParams({name,...(parent===undefined?{}:{parent})}),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Hive-Workspace':id},body});
 beforeAll(async()=>{
  temp=await fs.mkdtemp(path.join(os.tmpdir(),'hive-import-test-'));
  const reserve=createServer();await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));base='http://127.0.0.1:'+port;
@@ -24,9 +24,30 @@ describe('external import HTTP',()=>{
   expect((await(await fetch(base+'/api/import',{headers:{'X-Hive-Workspace':workspace.id}})).json()).map(x=>x.path)).toContain(data[2].path);
   const image=await fetch(base+'/api/import/image?path='+encodeURIComponent(data[2].path),{headers:{'X-Hive-Workspace':workspace.id}});expect(image.headers.get('content-type')).toContain('image/png');expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
  });
+ it('imports TXT unchanged into the requested folder, including empty files and same-name copies',async()=>{
+  const folder='TXT 样本';
+  await fs.mkdir(path.join(temp,'docs',folder));
+  const bytes=Buffer.from('d6d0cec40d0a', 'hex');
+  const results=await Promise.all([
+   post('旧文档.TXT',bytes,workspace.id,folder),
+   post('旧文档.TXT',bytes,workspace.id,folder),
+   post('空白.txt',Buffer.alloc(0)),
+  ]);
+  expect(results.every(response=>response.ok)).toBe(true);
+  const entries=await Promise.all(results.map(response=>response.json()));
+  expect(entries.map(entry=>entry.kind)).toEqual(['text','text','text']);
+  expect(new Set(entries.slice(0,2).map(entry=>entry.path))).toEqual(new Set([`${folder}/旧文档.txt`,`${folder}/旧文档-2.txt`]));
+  for(const entry of entries.slice(0,2))expect(await fs.readFile(path.join(temp,'docs',entry.path))).toEqual(bytes);
+  expect(await fs.readFile(path.join(temp,'docs',entries[2].path))).toEqual(Buffer.alloc(0));
+  const tree=await(await fetch(base+'/api/tree',{headers:{'X-Hive-Workspace':workspace.id}})).json();
+  expect(tree.entries.find(entry=>entry.name===folder).children.map(entry=>entry.path)).toEqual(expect.arrayContaining(entries.slice(0,2).map(entry=>entry.path)));
+  expect(tree.entries.map(entry=>entry.path)).toContain(entries[2].path);
+ });
  it('sanitizes names and rejects unsupported, malformed, oversized and traversing requests',async()=>{
   const safe=await post('../bad:name.md',Buffer.from('safe'));expect(safe.ok).toBe(true);expect((await safe.json()).path).toBe('badname.md');
-  expect((await post('a.txt',Buffer.from('text'))).status).toBe(400);
+  expect((await post('a.bin',Buffer.from('text'))).status).toBe(400);
+  expect((await post('large.txt',Buffer.alloc(5*1024*1024+1))).status).toBe(400);
+  expect((await post('escape.txt',Buffer.from('text'),workspace.id,'../outside')).status).toBe(400);
   expect((await post('a.png',Buffer.from('not a png'))).status).toBe(400);
   expect((await post('a.jpg',png)).status).toBe(400);
   expect((await post('a.md',Buffer.from([0xff]))).status).toBe(400);

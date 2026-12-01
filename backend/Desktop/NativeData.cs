@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Hive.Documents.Common;
 using static Hive.J;
 
 namespace Hive;
@@ -75,10 +76,23 @@ public sealed class NativeData(string appData, Workspaces spaces)
         }
         finally { prefs.Release(); }
     }
+    JsonNode ResolveRepositoryText(JsonNode input)
+    {
+        var workspaceId = input.S("workspaceId");
+        Require(workspaceId.Length > 0, "TXT 文件缺少写作空间。");
+        var repository = spaces.Capture(workspaceId);
+        var path = input.S("path");
+        Require(RepositoryDocumentPaths.PlainText(path), "请选择仓库中的 TXT 文件。");
+        var target = repository.Files.Resolve(path, true);
+        if (!File.Exists(target)) throw new ApiException("找不到仓库中的 TXT 文件。", 404);
+        return N(new { path = target });
+    }
+
     public Task<JsonNode> Handle(string method, JsonNode input) => method switch
     {
         "preferences-read" or "preferences-save" => Preferences(method, input),
         "open-local-markdown" or "save-local-markdown" => documents.Handle(method, input),
+        "text.open-repository" => Task.FromResult(ResolveRepositoryText(input)),
         _ => throw new ApiException("接口不存在。", 404)
     };
 }

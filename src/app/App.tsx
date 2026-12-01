@@ -801,6 +801,13 @@ function WritingApp({initialPlacement,capturePlacement}:{
     }finally{openingOffice.current=false;}
   }
   async function openDocumentPath(path:string){
+    if(isPlainTextPath(path)){
+      if(!/^[a-z]:[\\/]/i.test(path))return openRepositoryPlainText(path);
+      const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
+      const local=path.replace(/\\/g,'/');
+      if(local.toLowerCase().startsWith(root.toLowerCase()))return openRepositoryPlainText(local.slice(root.length));
+      throw new Error('请通过「打开本地文件」选择仓库外的 TXT。');
+    }
     if(isOfficePath(path)){
       if(!/^[a-z]:[\\/]/i.test(path))return openOfficeTab(path,fileWorkspace.info.id);
       const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
@@ -845,13 +852,18 @@ function WritingApp({initialPlacement,capturePlacement}:{
     if (desktopPanels.isComposing()) { setError('请先完成输入法组词，再保存 TXT。'); return false; }
     return text.save(copy);
   }
-  function openPlainTextTab(path:string){
+  function openPlainTextTab(path:string, repositoryPath?: string){
     if(!window.hiveDesktop?.readLocalText)throw new Error('当前桌面版本无法读取 TXT。');
     if(switching.current||viewApplying.current||structuring.current||closing.current)
       throw new Error('请等待当前文件操作完成，再打开 TXT。');
     if(desktopPanels.isComposing())throw new Error('请先完成输入法组词，再打开 TXT。');
     const existing=[...sessions.current.values()].find(session=>session.plainText?.path===path);
-    if(existing){workspace.open(existing.id);return;}
+    if(existing){
+      if(repositoryPath && existing.plainText) existing.plainText.repositoryPath=repositoryPath;
+      workspace.open(existing.id);
+      redraw();
+      return;
+    }
     if(workspace.capture().open.filter(id=>sessions.current.has(id)).length>=48)
       throw new Error('打开的文档标签已达 48 个，请先关闭不再使用的标签页。');
     const id='editor:'+uid();
@@ -861,12 +873,25 @@ function WritingApp({initialPlacement,capturePlacement}:{
       session.dirty = text.dirty;
       redraw();
     });
+    text.repositoryPath=repositoryPath;
     sessions.current.set(id,{id,disk:null,state:null,view:null,dirty:false,plainText:text});
     if(workspace.openDocumentTab(id,activeSession.current)!=='succeeded'){
       sessions.current.delete(id);
       throw new Error('无法打开 TXT，请完成当前窗口操作后重试。');
     }
     void text.read('auto');
+  }
+  async function openRepositoryPlainText(relative: string) {
+    const desktop=window.hiveDesktop;
+    if(!desktop?.openRepositoryText)throw new Error('请在 HIVE 桌面应用中打开仓库 TXT。');
+    const id=fileWorkspace.info.id;
+    const alreadyOpen=[...sessions.current.values()].find(session=>session.plainText?.repositoryPath===relative);
+    if(alreadyOpen){workspace.open(alreadyOpen.id);return;}
+    const path=await desktop.openRepositoryText(relative,id);
+    if(!path)return;
+    try{
+      if(appAlive.current&&!switching.current&&fileWorkspace.info.id===id)openPlainTextTab(path,relative);
+    }finally{releaseUnusedLocalText(path);}
   }
   const choosingLocalFile=useRef(false);
   async function chooseLocalDocument(){
@@ -886,6 +911,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
 
   async function openAndCount(path:string,newTab=false,reuseExisting=false){
     if(isOfficePath(path))return openOfficeTab(path,fileWorkspace.info.id);
+    if(isPlainTextPath(path))return openRepositoryPlainText(path);
     const fromOffice=activeSession.current===OFFICE_EDITOR;
     await openExplorerFile(path,newTab||fromOffice,reuseExisting||fromOffice);
     if(appAlive.current&&!switching.current&&[...sessions.current.values()].some(session=>session.disk?.path===path))quickOpen.visit(parentPath(path));
@@ -1190,7 +1216,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
             aria-label="文档列表"
           >
             <FileExplorer onRefresh={refresh} entries={entries} workspaceId={fileWorkspace.info.id} root={fileWorkspace.info.root}
-              file={officeSelected?officeLocation.current?.workspaceId===fileWorkspace.info.id?officeLocation.current.path:'':file} dirty={officeSelected?office.dirty:dirty}
+              file={officeSelected?officeLocation.current?.workspaceId===fileWorkspace.info.id?officeLocation.current.path:'':currentSession?.plainText?.repositoryPath||file} dirty={officeSelected?office.dirty:dirty}
               filter={filter} setFilter={setFilter} collapsed={collapsed} setCollapsed={setCollapsed} renameRequest={renameRequest}
               treeStatus={treeStatus} onOpenRepositories={()=>workspace.open('repositories')}
               onOpen={openAndCount} onOpenPath={openDocumentPath} onAction={manageFile} onPreflight={preflightFileActions}

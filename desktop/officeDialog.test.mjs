@@ -167,6 +167,20 @@ describe('local TXT preview', () => {
 });
 
 describe('local TXT editing', () => {
+  it('grants a repository TXT only after resolving it through the trusted backend', async () => {
+    const target = await fixture('repository-text.txt', 'repository text');
+    const { event, request, handlers } = setup();
+    await expect(handlers.openRepositoryText({ ...event, trusted: false }, 'notes/text.txt', 'active')).rejects.toThrow('不能访问');
+    expect(request).not.toHaveBeenCalled();
+    request.mockRejectedValueOnce(new Error('文件必须位于工作空间内。'));
+    await expect(handlers.openRepositoryText(event, '../repository-text.txt', 'active')).rejects.toThrow('工作空间内');
+    await expect(handlers.readText(event, target)).rejects.toThrow('选择这个 TXT');
+    request.mockResolvedValueOnce({ path: target });
+    await expect(handlers.openRepositoryText(event, 'notes/text.txt', 'active')).resolves.toBe(target);
+    expect(request).toHaveBeenLastCalledWith('text.open-repository', { path: 'notes/text.txt', workspaceId: 'active' });
+    await expect(handlers.readText(event, target)).resolves.toMatchObject({ text: 'repository text' });
+  });
+
   it.each([
     ['edit-utf8.txt', 'auto', 'efbbbf', 'efbbbf41e4b8ad0d0a42f09f98800a'],
     ['edit-utf16-le.txt', 'auto', 'fffe', 'fffe41002d4e0d000a0042003dd800de0a00'],

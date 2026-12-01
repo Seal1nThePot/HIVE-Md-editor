@@ -29,6 +29,7 @@ declare global {
     openLocalMarkdown?:(target:string,root:string)=>Promise<{relative:string}|{external:DiskFile}>;
     saveLocalMarkdown?:(document:DocumentWrite)=>Promise<DocumentWriteResult>;
     chooseLocalFile?:()=>Promise<string|null>;
+    openRepositoryText?:(path: string, workspaceId: string)=>Promise<string|null>;
     readLocalText?:(path:string,encoding?:PlainTextEncoding,refresh?:boolean)=>Promise<LocalPlainText>;
     saveLocalText?:(path:string,update:LocalPlainTextWrite)=>Promise<{baseline:string}>;
     saveLocalTextCopy?:(path:string,update:LocalPlainTextWrite)=>Promise<{name:string}|null>;

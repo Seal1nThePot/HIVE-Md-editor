@@ -7,7 +7,8 @@ static class RepositoryDocumentPaths
 {
     static readonly char[] InvalidPartCharacters = ":*?\"<>|\0".ToCharArray();
 
-    public static bool Browsable(string path) => Document(path) || OfficeFormats.Supports(path);
+    public static bool PlainText(string path) => Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase);
+    public static bool Browsable(string path) => Document(path) || PlainText(path) || OfficeFormats.Supports(path);
 
     public static void ValidateRelative(string relative) =>
         Require(!string.IsNullOrWhiteSpace(relative) && !Path.IsPathRooted(relative) &&
