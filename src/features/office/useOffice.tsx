@@ -421,7 +421,7 @@ export function useOffice(onFocus?: () => void) {
     editable, busy, composing: document.composing, draft: wordState.draft,
     canUndo: wordState.canUndo, canRedo: wordState.canRedo,
     canSave: document.dirty && !wordState.pending, canDiscard: wordState.dirty,
-    status: wordState.pending ? '操作待确认' : busy ? '处理中…' : !editable ? '只读预览' :
+    status: busy ? '处理中…' : wordState.pending ? '操作待确认' : !editable ? '只读预览' :
       wordState.conflict ? '磁盘文件有外部修改' : document.dirty ? '有未保存的修改' : status || '可编辑',
     error: error || (wordState.conflict ? wordConflictMessage : ''),
     begin: beginWordEdit, change: changeWordEdit, compose: composeWordEdit, cancel: cancelWordEdit,
