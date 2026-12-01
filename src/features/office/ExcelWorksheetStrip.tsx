@@ -5,11 +5,12 @@ import type { ExcelActionKind, ExcelDailySheet, ExcelEditorResult } from './exce
 type Props = {
   sheets: ExcelDailySheet[]; selected: string; editable: boolean; busy: boolean; gridId: string;
   switchSheet: (id: string) => Promise<boolean>;
+  addSheet: () => Promise<void>;
   action: (kind: ExcelActionKind, id?: string, args?: object) => Promise<ExcelEditorResult | null>;
   zoom: number; changeZoom: (zoom: number) => void;
 };
 
-export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, switchSheet, action, zoom, changeZoom }: Props) {
+export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, switchSheet, addSheet, action, zoom, changeZoom }: Props) {
   const id = useId();
   const strip = useRef<HTMLDivElement>(null);
   const menuPanel = useRef<HTMLDivElement>(null);
@@ -75,16 +76,6 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
         .find(element => element.dataset.sheetId === sheetId);
       button?.focus({ preventScroll: true });
     }
-  }
-
-  async function add() {
-    const existing = new Set(sheets.map(sheet => sheet.name.toLowerCase()));
-    let index = 1;
-    while (existing.has('工作表' + index)) index++;
-    const name = '工作表' + index;
-    const result = await action('addSheet', undefined, { name });
-    const added = result?.content.sheets.find(sheet => sheet.name === name);
-    if (added) await activate(added.id);
   }
 
   function showMenu(sheet: string, anchor: HTMLButtonElement, rename = false) {
@@ -163,7 +154,7 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
         onDragOver={event => onTabDrag(event, sheet.id)} onDrop={event => onTabDrop(event, sheet.id)}
         onDragEnd={() => { dragging.current = null; setDrop(null); }}>{sheet.name}</button>)}
     </div>
-    <button type="button" className="excel-add-sheet" title="新增工作表" aria-label="新增工作表" disabled={!canStructure} onClick={() => void add()}><Plus size={15}/></button>
+    <button type="button" className="excel-add-sheet" title="新增工作表" aria-label="新增工作表" disabled={!canStructure} onClick={() => void addSheet()}><Plus size={15}/></button>
     {menu && menuSheet && <div className="excel-sheet-menu" ref={menuPanel} role="dialog" aria-label={menuSheet.name + ' 工作表操作'}>
       {menu.rename ? <form onSubmit={event => void rename(event)}>
         <label htmlFor={id}>工作表名称</label><input autoFocus id={id} name="name" maxLength={31} required defaultValue={menuSheet.name}

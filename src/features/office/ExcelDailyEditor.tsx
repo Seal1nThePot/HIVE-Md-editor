@@ -1,9 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Bold, ClipboardPaste, Copy, Italic, Scissors, Underline } from 'lucide-react';
 import { fitTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
-import { ExcelDailyCommands, excelNumberFormats, type ExcelRibbonTab } from './ExcelDailyCommands';
+import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
 import { ExcelDailyGrid, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
@@ -1011,8 +1010,15 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     requestAnimationFrame(() => formula?.setSelectionRange(text.length - 1, text.length - 1));
   }
 
-  function ribbonFormat(args: object) {
-    void command('format', sheet.id, { range: rangeLabel, ...args }).then(result => { if (result) focusGrid(); });
+  async function addSheet() {
+    if (!document.structureEditable || editor.busy || composing.current) return;
+    const existing = new Set(document.sheets.map(item => item.name.toLowerCase()));
+    let index = 1;
+    while (existing.has('工作表' + index)) index++;
+    const name = '工作表' + index;
+    const result = await command('addSheet', undefined, { name });
+    const added = result?.content.sheets.find(item => item.name === name);
+    if (added && await switchSheet(added.id)) requestAnimationFrame(focusGrid);
   }
 
   return <>
@@ -1041,62 +1047,15 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       </div>
     </div>
     <div className="excel-daily-actions" id={gridId + '-commands'} role="tabpanel" aria-labelledby={gridId + '-ribbon-' + ribbon}>
-      {ribbon === 'home' && <div className="excel-home-groups">
-        <div className="excel-home-group" role="group" aria-label="剪贴板">
-          <div className="excel-start-buttons">
-            <button type="button" title="粘贴" aria-label="粘贴" disabled={editor.busy || !sheetWritable}
-              onClick={() => void menuPaste()}><ClipboardPaste size={15}/><span>粘贴</span></button>
-            <button type="button" title="剪切" aria-label="剪切" disabled={editor.busy || !sheetWritable}
-              onClick={() => void menuCopy(true)}><Scissors size={15}/></button>
-            <button type="button" title="复制" aria-label="复制" disabled={editor.busy || !hasVisibleCells}
-              onClick={() => void menuCopy(false)}><Copy size={15}/></button>
-            {clip?.localOnly && <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void pasteSelection(clip)}>粘贴内部选区</button>}
-          </div>
-          <span aria-hidden="true">剪贴板</span>
-        </div>
-        {bounds.width >= 615 && <>
-          <div className="excel-home-group" role="group" aria-label="字体">
-            <div className="excel-start-buttons">
-              <button type="button" aria-label="粗体" title="粗体" aria-pressed={!!currentCell?.style?.bold}
-                disabled={editor.busy || !sheetWritable} onClick={() => ribbonFormat({ bold: !currentCell?.style?.bold })}><Bold size={15}/></button>
-              <button type="button" aria-label="斜体" title="斜体" aria-pressed={!!currentCell?.style?.italic}
-                disabled={editor.busy || !sheetWritable} onClick={() => ribbonFormat({ italic: !currentCell?.style?.italic })}><Italic size={15}/></button>
-              <button type="button" aria-label="下划线" title="下划线" aria-pressed={!!currentCell?.style?.underline}
-                disabled={editor.busy || !sheetWritable} onClick={() => ribbonFormat({ underline: !currentCell?.style?.underline })}><Underline size={15}/></button>
-            </div>
-            <span aria-hidden="true">字体</span>
-          </div>
-          <div className="excel-home-group" role="group" aria-label="对齐">
-            <div className="excel-start-buttons">
-              {([[AlignLeft, 'left', '左对齐'], [AlignCenter, 'center', '居中'], [AlignRight, 'right', '右对齐']] as const).map(([Icon, direction, label]) =>
-                <button type="button" key={direction} aria-label={label} title={label}
-                  aria-pressed={currentCell?.style?.align === direction} disabled={editor.busy || !sheetWritable}
-                  onClick={() => ribbonFormat({ horizontalAlignment: direction })}><Icon size={15}/></button>)}
-              <button type="button" aria-pressed={!!currentCell?.style?.wrap} title="为选区切换自动换行"
-                disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void toggleWrap()}>自动换行</button>
-            </div>
-            <span aria-hidden="true">对齐</span>
-          </div>
-          <div className="excel-home-group" role="group" aria-label="数字格式">
-            <select aria-label="数字格式" value="" disabled={editor.busy || !sheetWritable} onChange={event => ribbonFormat({ numberFormat: event.target.value })}>
-              <option value="" disabled>选择格式</option>
-              {Object.entries(excelNumberFormats).map(([format, label]) => <option key={format} value={format}>{label}</option>)}
-            </select>
-            <span aria-hidden="true">数字</span>
-          </div>
-        </>}
-        <div className="excel-home-group" role="group" aria-label="单元格">
-          <button type="button" disabled={editor.busy || !sheetWritable} onClick={() => void clearSelection()}>清除内容</button>
-          {bounds.width < 615 && <button type="button" aria-pressed={!!currentCell?.style?.wrap}
-            disabled={editor.busy || !sheetWritable} onClick={() => void toggleWrap()}>自动换行</button>}
-          <span aria-hidden="true">单元格</span>
-        </div>
-      </div>}
       {ribbon === 'view' && <button type="button" aria-pressed={sheet.freeze?.rows === 1} title="冻结或取消冻结首行"
         disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void freezeFirstRow()}>冻结首行</button>}
-      <ExcelDailyCommands key={sheet.id + ':' + ribbon} tab={ribbon} sheet={sheet} range={range} merge={gridMerge(model, active)}
-        filterDefaultRange={rangeCellCount(range) === 1 ? sortableLabel ?? undefined : rangeLabel}
-        cell={currentCell}
+      <ExcelDailyCommands key={sheet.id + ':' + ribbon} tab={ribbon} sheet={sheet} sheets={document.sheets} width={bounds.width}
+        range={range} merge={gridMerge(model, active)} filterDefaultRange={rangeCellCount(range) === 1 ? sortableLabel ?? undefined : rangeLabel}
+        cell={currentCell} structureEditable={document.structureEditable === true} canCopy={hasVisibleCells}
+        clipboard={{ copy: cutting => void menuCopy(cutting), paste: () => void menuPaste(),
+          pasteInternal: clip?.localOnly ? () => void pasteSelection(clip) : undefined }}
+        toggleWrap={() => void toggleWrap()} clearContents={() => void clearSelection()} addSheet={addSheet}
+        switchSheet={switchSheet} freezeFirst={() => void freezeFirstRow()}
         disabled={editor.busy || composing.current} execute={command} startFormula={startFormula}
         locate={applyAddress} notice={setNotice} autoFit={autoFit} insertTracks={insertTracks}
         axisSelection={view.axis} reorderAxis={reorderAxis} restoreGridFocus={focusGrid}/>
@@ -1160,6 +1119,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     {openMenu?.kind === 'validation' && openMenu.address === address && validation && <ExcelValidationMenu key={sheet.id + ':' + address}
       address={address} rule={validation} anchor={openMenu.anchor} disabled={editor.busy} close={closeCellMenu} choose={chooseValidation}/>}
     <ExcelWorksheetStrip sheets={document.sheets} selected={sheet.id} editable={document.structureEditable === true}
-      busy={editor.busy || composing.current} gridId={gridId} switchSheet={switchSheet} action={command} zoom={view.zoom} changeZoom={changeZoom}/>
+      busy={editor.busy || composing.current} gridId={gridId} switchSheet={switchSheet} addSheet={addSheet} action={command} zoom={view.zoom} changeZoom={changeZoom}/>
   </>;
 }

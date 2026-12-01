@@ -67,7 +67,7 @@ export function ExcelListRules({ sheet, selectedAddress, readOnly, update, notic
   </details>;
 }
 
-export function ExcelConditionalRules({ sheet, selectedAddress, readOnly, update, notice }: Props) {
+export function ExcelConditionalRules({ sheet, selectedAddress, readOnly, update, notice, initialOpen }: Props & { initialOpen?: boolean }) {
   const [editing, setEditing] = useState<ExcelConditionalRule | null>(null);
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -83,7 +83,7 @@ export function ExcelConditionalRules({ sheet, selectedAddress, readOnly, update
     });
   }
 
-  return <details className="excel-daily-rules">
+  return <details className="excel-daily-rules" open={initialOpen || undefined}>
     <summary>条件格式</summary>
     {!!sheet.conditionalFormats?.length && <ul className="excel-rule-list">
       {sheet.conditionalFormats.map(rule => <li key={rule.priority}>
