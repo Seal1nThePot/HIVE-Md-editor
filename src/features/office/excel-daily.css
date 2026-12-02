@@ -23,7 +23,7 @@
   max-height: min(12rem, 35vh);
   line-height: 1.35;
 }
-.excel-daily-formula textarea[data-expanded] { min-height: 4rem; }
+.excel-daily-formula textarea[data-expanded] { min-height: calc(3lh + .46rem + 2px); }
 .excel-daily-formula .excel-formula-action { min-width: 25px; height: 25px; font-size: 1rem; line-height: 1; }
 
 .excel-daily-actions button,

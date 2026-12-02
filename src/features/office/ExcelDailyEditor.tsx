@@ -1164,6 +1164,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return true;
   }
 
+  function expandFormula() {
+    if (draftRef.current?.source !== 'bar') beginDraft(active, 'bar');
+    setFormulaExpanded(true);
+  }
+
   function startFormula(text: string) {
     if (!beginDraft(active, 'bar', text)) return;
     const formula = formulaBar.current;
@@ -1234,10 +1239,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       <textarea ref={formulaBar} id={gridId + '-formula'} aria-label="公式与单元格内容"
         rows={formulaExpanded ? 3 : 1} data-expanded={formulaExpanded || undefined}
         value={formulaValue} readOnly={!canWrite(active) || editor.busy}
-        {...inputEvents('bar')} onFocus={() => {
-          beginDraft(active, 'bar');
-          setFormulaExpanded(true);
-        }} onBlur={() => { space.current = null; if (!draftRef.current) setFormulaExpanded(false); }}/>
+        {...inputEvents('bar')} onFocus={expandFormula} onClick={expandFormula}
+        onBlur={() => { space.current = null; if (!draftRef.current) setFormulaExpanded(false); }}/>
       {draft && <>
         <ToolbarTooltip label="应用输入" description="将输入应用到当前单元格。" anchor=".excel-daily-formula">{trigger =>
           <button {...trigger} type="button" className="excel-formula-action" aria-label="应用输入" disabled={editor.busy}
