@@ -20,7 +20,8 @@ import { useExcelFormatting } from './useExcelFormatting';
 import { useExcelWorksheetView } from './useExcelWorksheetView';
 import './excel-daily.css';
 
-type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid'; richEdits?: ExcelRichEdit[]; richUncertain?: boolean };
+type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid'; richEdits?: ExcelRichEdit[];
+  richUncertain?: boolean; postFormatGeneration?: number };
 type AxisSelection = ExcelAxisBlock & { anchor: number };
 type SheetView = { selection: ExcelSelection; x: number; y: number; zoom: number; axis?: AxisSelection };
 type HeaderDrag = { block: AxisSelection; pointer: number; capture: HTMLElement; x: number; y: number; moved: boolean };
@@ -195,6 +196,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       } else if (edit === undefined) next = { ...next, richUncertain: true };
       if (value === draftText(next.original)) next = { ...next, richEdits: [], richUncertain: false };
     }
+    if (next?.postFormatGeneration !== undefined && next.value !== next.original) next = { ...next, postFormatGeneration: undefined };
     if (composing.current || next?.source !== 'grid' || prior?.value !== next.value) setQuickText(null);
     draftRef.current = next;
     setDraft(next);
@@ -345,7 +347,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       wrapText: multiline || undefined, autoFit: fitted?.sizes.length ? fitted : undefined });
     if (!result || draftRef.current !== current || displayedSheet.current !== sheet.id) return false;
     if (selection) {
-      const saved = { ...current, original: current.value, richEdits: [], richUncertain: false };
+      const saved = { ...current, original: current.value, richEdits: [], richUncertain: false, postFormatGeneration: result.generation };
       updateDraft(saved);
       setQuickText({ ...selection.range, generation: result.generation });
       const { field, anchorStart, anchorEnd, backwards } = selection.range;
@@ -359,6 +361,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
 
   const commitRef = useRef(commitDraft);
   commitRef.current = commitDraft;
+  const selectComposer = useRef(onComposerSelect);
+  selectComposer.current = onComposerSelect;
   useEffect(() => editor.registerDraftCommit(() => commitRef.current()), [editor.registerDraftCommit]);
 
   useEffect(() => {
@@ -369,8 +373,14 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       richInput.current = current?.richEdits ? { field, draft: current,
         input: composerEditRange(current.value, field.selectionStart, field.selectionEnd, (event as InputEvent).inputType) } : null;
     };
+    const composer = input.current;
+    const select = () => { if (composer) selectComposer.current(composer); };
     fields.forEach(field => field?.addEventListener('beforeinput', capture));
-    return () => fields.forEach(field => field?.removeEventListener('beforeinput', capture));
+    composer?.addEventListener('select', select);
+    return () => {
+      fields.forEach(field => field?.removeEventListener('beforeinput', capture));
+      composer?.removeEventListener('select', select);
+    };
   }, []);
 
   function composerEditRange(value: string, start: number, end: number, type: string) {
@@ -1060,6 +1070,19 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       if (draftRef.current) void commitDraft(true).then(ok => { if (ok) focusGrid(); });
       return;
     }
+    const retained = draftRef.current;
+    if (source === 'grid' && retained?.postFormatGeneration === editor.currentGeneration() &&
+      (event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      event.stopPropagation();
+      const redo = event.key.toLowerCase() === 'y' || event.shiftKey;
+      if (redo ? editor.canRedo : editor.canUndo) void editor.action(redo ? 'redo' : 'undo').then(result => {
+        if (!result || draftRef.current !== retained) return;
+        updateDraft(null);
+        closeQuickTools(true);
+      });
+      return;
+    }
     if (draftRef.current) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1344,7 +1367,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         style={composerStyle} wrap={gridWrap ? 'soft' : 'off'}
         ref={input} value={draft?.source === 'grid' ? draft.value : ''} readOnly={!canWrite(active, true) || editor.busy}
         {...inputEvents('grid')} onCopy={event => onClipboardWrite(event, false)}
-        onCut={event => onClipboardWrite(event, true)} onPaste={onPaste} onSelect={event => onComposerSelect(event.currentTarget)}/>
+        onCut={event => onClipboardWrite(event, true)} onPaste={onPaste}/>
     </ExcelDailyGrid>
     {currentQuickCell && <ExcelQuickTools
       key={contextRequest.current} id={gridId + '-quick-cell'} anchor={currentQuickCell.anchor} mode="cell" style={quickStyle(currentQuickCell.current)}
