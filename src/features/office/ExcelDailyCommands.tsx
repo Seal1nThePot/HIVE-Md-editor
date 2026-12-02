@@ -22,6 +22,7 @@ type Commands = {
   merge?: ExcelRange;
   cell?: ExcelDailyCell;
   disabled: boolean;
+  colorBusy: boolean;
   structureEditable: boolean;
   clipboard: { paste: () => void; pasteInternal?: () => void };
   brush: { armed: boolean; toggle: () => void };
@@ -131,7 +132,8 @@ function RibbonButton({ icon, label, disabled, press, large = false, iconOnly = 
 }
 
 function RibbonColor({ icon, label, value, disabled, change, themeColors }: {
-  icon: 'text' | 'fill' | 'border'; label: string; value: string; disabled: boolean; change: (color: string) => void; themeColors?: string[];
+  icon: 'text' | 'fill' | 'border'; label: string; value: string; disabled: boolean; change: (color: string) => Promise<ExcelEditorResult | null>;
+  themeColors?: string[];
 }) {
   const callback = useRef(change);
   const [recent, setRecent] = useState<string>();
@@ -141,22 +143,26 @@ function RibbonColor({ icon, label, value, disabled, change, themeColors }: {
   useEffect(() => {
     const element = input.current;
     if (!element) return;
-    const apply = () => callback.current(element.value);
+    const apply = () => void callback.current(element.value);
     element.addEventListener('change', apply);
     return () => element.removeEventListener('change', apply);
   }, [value]);
   return <div className="excel-ribbon-color" style={{ '--ribbon-ink': current } as CSSProperties}>
-    <RibbonButton icon={icon} label={'应用' + label} disabled={disabled} iconOnly press={() => change(current)}/>
+    <RibbonButton icon={icon} label={'应用' + label} disabled={disabled} iconOnly press={() => void change(current)}/>
     {icon === 'fill' ? <ToolbarTooltip label={'选择' + label} description={'选择要应用到所选单元格的' + label + '。'} anchor={ribbonTooltipAnchor}>{trigger =>
       <label {...trigger} className="excel-ribbon-color-picker">
         <ExcelRibbonIcon name="arrow" small/><input key={value} type="color" ref={input} defaultValue={value} aria-label={label} disabled={disabled}/>
       </label>}
     </ToolbarTooltip> : <ExcelRibbonColorArrow label={label} value={current} disabled={disabled} themeColors={themeColors}
-      tooltipAnchor={ribbonTooltipAnchor} choose={color => { setRecent(color); change(color); }}/>}
+      tooltipAnchor={ribbonTooltipAnchor} choose={async color => {
+        if (!await change(color)) return false;
+        setRecent(color);
+        return true;
+      }}/>}
   </div>;
 }
 
-export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDefaultRange, merge, cell, disabled, structureEditable,
+export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDefaultRange, merge, cell, disabled, colorBusy, structureEditable,
   clipboard, brush, defaultFontFamily, defaultFontSize, themeColors, toggleWrap, clearContents, addSheet, switchSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
   insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
@@ -562,11 +568,11 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
             <RibbonButton icon="italic" label="斜体" disabled={readOnly} iconOnly pressed={!!cell?.style?.italic} press={() => void format({ italic: !cell?.style?.italic })}/>
             <RibbonButton icon="underline" label="下划线" disabled={readOnly} iconOnly pressed={!!cell?.style?.underline} press={() => void format({ underline: !cell?.style?.underline })}/>
             <RibbonButton icon="strike" label="删除线" disabled={readOnly} iconOnly pressed={!!cell?.style?.strike} press={() => void format({ strike: !cell?.style?.strike })}/>
-            <RibbonColor icon="border" label="边框颜色" disabled={readOnly} value={color(borderColor, '#1b1c1e')}
-              themeColors={themeColors} change={borderColor => void format({ borderColor })}/>
-            <RibbonColor icon="fill" label="填充颜色" disabled={readOnly} value={color(cell?.style?.fill, '#e8c76b')} change={fillColor => void format({ fillColor })}/>
-            <RibbonColor icon="text" label="文字颜色" disabled={readOnly} value={color(cell?.style?.color, '#f3c782')}
-              themeColors={themeColors} change={textColor => void format({ textColor })}/>
+            <RibbonColor icon="border" label="边框颜色" disabled={readOnly || colorBusy} value={color(borderColor, '#1b1c1e')}
+              themeColors={themeColors} change={borderColor => format({ borderColor })}/>
+            <RibbonColor icon="fill" label="填充颜色" disabled={readOnly || colorBusy} value={color(cell?.style?.fill, '#e8c76b')} change={fillColor => format({ fillColor })}/>
+            <RibbonColor icon="text" label="文字颜色" disabled={readOnly || colorBusy} value={color(cell?.style?.color, '#f3c782')}
+              themeColors={themeColors} change={textColor => format({ textColor })}/>
             <RibbonButton icon="noFill" label="取消填充" disabled={readOnly} iconOnly press={() => void format({ fillColor: 'none' })}/>
           </>)}
         </>, 'excel-ribbon-stack')}

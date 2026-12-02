@@ -30,14 +30,14 @@ function tint(color: string, row: number) {
   return hex(channels.map(channel => adjusted * 255 + (channel - lightness * 255) * contrast));
 }
 
-export function ExcelColorPalette({ themeColors, value, choose, openCustom }: {
-  themeColors?: string[]; value: string; choose: (value: string) => void; openCustom: () => void;
+export function ExcelColorPalette({ themeColors, value, choose, openCustom, disabled }: {
+  themeColors?: string[]; value: string; choose: (value: string) => void; openCustom: () => void; disabled?: boolean;
 }) {
   const theme = defaultTheme.map((fallback, index) => excelHexColor.test(themeColors?.[index] ?? '') ? themeColors![index] : fallback);
   const swatch = (color: string, name: string, kind: string) => {
     const label = name + ' ' + color;
     return <button type="button" key={name} className="excel-color-swatch" data-color={color} data-color-kind={kind}
-      aria-label={label} title={label} aria-pressed={color.toUpperCase() === value.toUpperCase()}
+      aria-label={label} title={label} aria-pressed={color.toUpperCase() === value.toUpperCase()} disabled={disabled}
       style={{ backgroundColor: color }} onClick={() => choose(color)}/>;
   };
   return <>
@@ -51,7 +51,7 @@ export function ExcelColorPalette({ themeColors, value, choose, openCustom }: {
     <div className="excel-color-swatches" role="group" aria-label="标准色">
       {standardColors.map((color, index) => swatch(color, standardNames[index], 'standard'))}
     </div>
-    <button className="excel-color-picker-link" type="button" onClick={openCustom}>
+    <button className="excel-color-picker-link" type="button" disabled={disabled} onClick={openCustom}>
       <ExcelRibbonIcon name="colorPicker" small/>取色器
     </button>
   </>;
@@ -80,8 +80,8 @@ function hsvHex({ hue, saturation, brightness }: Hsv) {
   return hex([channel(5), channel(3), channel(1)]);
 }
 
-export function ExcelCustomColorPicker({ value, choose, back }: {
-  value: string; choose: (value: string) => void; back: () => void;
+export function ExcelCustomColorPicker({ value, choose, back, disabled }: {
+  value: string; choose: (value: string) => void; back: () => void; disabled?: boolean;
 }) {
   const [shade, setShade] = useState(() => hsv(rgb(value), 0));
   const [typedHex, setTypedHex] = useState<string>();
@@ -95,7 +95,7 @@ export function ExcelCustomColorPicker({ value, choose, back }: {
       brightness: 1 - unit((event.clientY - bounds.top) / bounds.height) });
     setTypedHex(undefined);
   };
-  return <form onSubmit={event => { event.preventDefault(); choose(current); }}>
+  return <form onSubmit={event => { event.preventDefault(); if (!disabled) choose(current); }}>
     <div className="excel-custom-color-area" style={{ backgroundColor: 'hsl(' + shade.hue + ' 100% 50%)' }}
       onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); chooseLocation(event); }}
       onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) chooseLocation(event); }}>
@@ -125,7 +125,7 @@ export function ExcelCustomColorPicker({ value, choose, back }: {
     </div>
     <div className="excel-custom-color-actions">
       <button type="button" onClick={back}>返回色板</button>
-      <button type="submit" disabled={typedHex !== undefined && !excelHexColor.test(typedHex)}>应用颜色</button>
+      <button type="submit" disabled={disabled || typedHex !== undefined && !excelHexColor.test(typedHex)}>应用颜色</button>
     </div>
   </form>;
 }

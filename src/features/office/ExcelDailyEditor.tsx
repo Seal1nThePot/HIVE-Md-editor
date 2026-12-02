@@ -1078,7 +1078,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize} themeColors={document.themeColors}
         toggleWrap={() => void toggleWrap()} clearContents={() => void clearSelection()} addSheet={addSheet}
         switchSheet={switchSheet} freezeFirst={() => void freezeFirstRow()}
-        disabled={ribbonBusy || composing.current} execute={command} startFormula={startFormula}
+        disabled={ribbonBusy || composing.current} colorBusy={editor.busy} execute={command} startFormula={startFormula}
         locate={applyAddress} notice={setNotice} autoFit={autoFit} insertTracks={insertTracks}
         axisSelection={view.axis} reorderAxis={reorderAxis} restoreGridFocus={focusGrid}/>
     </div>

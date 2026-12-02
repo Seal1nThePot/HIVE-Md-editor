@@ -6,13 +6,16 @@ import { ExcelRibbonIcon } from './ExcelRibbonIcon';
 import './excel-color.css';
 
 export function ExcelRibbonColorArrow({ label, value, themeColors, disabled, choose, tooltipAnchor }: {
-  label: string; value: string; themeColors?: string[]; disabled: boolean; choose: (value: string) => void; tooltipAnchor: string;
+  label: string; value: string; themeColors?: string[]; disabled: boolean; choose: (value: string) => Promise<boolean>; tooltipAnchor: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef(false);
   const [mode, setMode] = useState<'palette' | 'custom'>();
+  const [applying, setApplying] = useState(false);
+  const busy = disabled || applying;
   const paletteId = useId();
   const pickerId = useId();
 
@@ -43,6 +46,11 @@ export function ExcelRibbonColorArrow({ label, value, themeColors, disabled, cho
       }
     }
     place();
+    if (mode === 'custom') picker.current?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      palette.current.querySelector<HTMLButtonElement>('.excel-color-picker-link')?.focus({ preventScroll: true });
+    }
     const frame = view.requestAnimationFrame(place);
     const observer = new view.ResizeObserver(place);
     observer.observe(owner);
@@ -73,14 +81,18 @@ export function ExcelRibbonColorArrow({ label, value, themeColors, disabled, cho
   }, [mode]);
 
   function back() {
+    returnFocus.current = true;
     setMode('palette');
-    root.current?.ownerDocument.defaultView?.requestAnimationFrame(() =>
-      palette.current?.querySelector<HTMLButtonElement>('.excel-color-picker-link')?.focus({ preventScroll: true }));
   }
 
-  function finish(color: string) {
-    setMode(undefined);
-    choose(color);
+  async function apply(color: string) {
+    if (busy) return;
+    setApplying(true);
+    try {
+      if (await choose(color)) setMode(undefined);
+    } finally {
+      setApplying(false);
+    }
   }
 
   return <div className="excel-ribbon-color-arrow" ref={root} onKeyDown={event => {
@@ -97,20 +109,16 @@ export function ExcelRibbonColorArrow({ label, value, themeColors, disabled, cho
       <button {...trigger} ref={triggerRef} type="button" className="excel-ribbon-button excel-ribbon-color-picker"
         aria-label={'选择' + label} aria-haspopup="dialog" aria-expanded={!!mode}
         aria-controls={mode === 'custom' ? pickerId : mode ? paletteId : undefined}
-        disabled={disabled} onClick={() => setMode(mode ? undefined : 'palette')}>
+        disabled={busy} onClick={() => setMode(mode ? undefined : 'palette')}>
         <ExcelRibbonIcon name="arrow" small/>
       </button>}
     </ToolbarTooltip>
     {mode && <div className="excel-color-popover" id={paletteId} ref={palette} role="dialog" aria-label={label + '色板'}
       inert={mode === 'custom' || undefined} aria-hidden={mode === 'custom' || undefined}>
-      <ExcelColorPalette themeColors={themeColors} value={value} choose={finish} openCustom={() => {
-        setMode('custom');
-        root.current?.ownerDocument.defaultView?.requestAnimationFrame(() =>
-          picker.current?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true }));
-      }}/>
+      <ExcelColorPalette themeColors={themeColors} value={value} disabled={busy} choose={color => void apply(color)} openCustom={() => setMode('custom')}/>
     </div>}
     {mode === 'custom' && <div className="excel-color-popover excel-custom-color" id={pickerId} ref={picker} role="dialog" aria-label={label + '取色器'}>
-      <ExcelCustomColorPicker value={value} choose={finish} back={back}/>
+      <ExcelCustomColorPicker value={value} disabled={busy} choose={color => void apply(color)} back={back}/>
     </div>}
   </div>;
 }

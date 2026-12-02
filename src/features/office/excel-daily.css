@@ -294,6 +294,7 @@
   align-items: stretch;
   overflow-x: auto;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--hive-ribbon-title-text, #f3f4f6) 35%, transparent) var(--hive-ribbon-title-bg, #282c33);
 }
 .excel-ribbon-group {
   position: relative;
@@ -372,8 +373,9 @@
   flex-direction: column;
   min-width: 57px;
   min-height: 50px;
-  padding: 4px 6px;
+  padding: 4px 3px;
   gap: 3px;
+  font-size: .75rem;
 }
 .excel-ribbon-group-trigger > span { display: flex; align-items: center; gap: 2px; }
 .excel-ribbon-group-trigger > span > svg { width: 9px; height: 9px; }
