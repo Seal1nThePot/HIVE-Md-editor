@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
-import { autoFitIndices, fitTracks, fitWorksheetTracks, fitWrappedRows } from './excelAutoFit';
+import { fitTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
@@ -9,15 +9,15 @@ import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
 import { containsPosition, excelAddress, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
   selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
-import { ExcelFitLimitError, type ExcelActionKind, type ExcelAutoFit, type ExcelAxis, type ExcelAxisBlock, type ExcelAxisMode,
-  type ExcelChange, type ExcelDailyDocument, type ExcelFormatPatch, type ExcelDailySheet, type ExcelEditorModel, type ExcelFilterColumn, type ExcelScalar } from './excelDailyTypes';
-import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelFormatStyle, excelTextDecoration } from './excelTypography';
+import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelChange, ExcelDailyDocument, ExcelFormatPatch,
+  ExcelDailySheet, ExcelEditorModel, ExcelFilterColumn, ExcelScalar } from './excelDailyTypes';
+import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
 import { COLUMN_HEADER_HEIGHT, EXCEL_COLUMNS, EXCEL_ROWS, ROW_HEADER_WIDTH, excelAxisView } from './excelVirtualGeometry';
+import { useExcelFormatting } from './useExcelFormatting';
 import { useExcelWorksheetView } from './useExcelWorksheetView';
 import './excel-daily.css';
 
 type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
-type FormatBrush = { sheetId: string; generation: number; source: string };
 type AxisSelection = ExcelAxisBlock & { anchor: number };
 type SheetView = { selection: ExcelSelection; x: number; y: number; zoom: number; axis?: AxisSelection };
 type HeaderDrag = { block: AxisSelection; pointer: number; capture: HTMLElement; x: number; y: number; moved: boolean };
@@ -48,7 +48,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const [panning, setPanning] = useState(false);
   const [addressDraft, setAddressDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const [formatBrush, setFormatBrush] = useState<FormatBrush | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [formulaExpanded, setFormulaExpanded] = useState(false);
   const [clip, setClip] = useState<SelectedClipboard | null>(null);
@@ -69,14 +68,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const space = useRef<{ used: boolean } | null>(null);
   const scrollFrame = useRef<number | null>(null);
   const filterRequest = useRef<AbortController | null>(null);
-  const fitRequest = useRef<AbortController | null>(null);
   const syncScroll = useRef(false);
 
   const summary = document.sheets.find(candidate => candidate.id === sheetId) ?? document.sheets[document.active] ?? document.sheets[0];
   const view = views[summary.id] ?? defaultView();
   const { sheet, rows, columns, vertical, horizontal, model, viewport, viewportFailed, paintFormat, paintCell, ribbonBusy,
     runVisualEdit, clearVisualEdit } = useExcelWorksheetView(summary, editor, view, bounds, draft?.cell);
-  const brush = formatBrush?.sheetId === sheet.id && formatBrush.generation === editor.generation ? formatBrush : null;
   const fallback = { row: rows.at(0), column: columns.at(0) };
   const filterRange = sheet.filter && parseExcelRange(sheet.filter.range);
   function visiblePosition(position: ExcelPosition) {
@@ -285,6 +282,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   commitRef.current = commitDraft;
   useEffect(() => editor.registerDraftCommit(() => commitRef.current()), [editor.registerDraftCommit]);
 
+  const { brushArmed, formatCells, autoFit, resizeTracks, toggleWrap, toggleBrush, applyBrush, clearBrush, abortFit } = useExcelFormatting({
+    editor, sheet, sheetWritable, active, range, currentCell, composing, scroll, commitDraft, knowsCell: viewport.knowsCell,
+    guardHidden, runVisualEdit, setNotice, focusGrid,
+  });
+
   function reveal(position: ExcelPosition, center = false) {
     setCamera(horizontal.reveal(position.column, center), vertical.reveal(position.row, center));
   }
@@ -413,7 +415,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       element.ownerDocument.defaultView?.removeEventListener('blur', release);
       if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
       filterRequest.current?.abort();
-      fitRequest.current?.abort();
+      abortFit();
     };
   }, []);
 
@@ -597,75 +599,9 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (gesture?.pointer !== event.pointerId) return;
     drag.current = null;
     if (gesture.capture.hasPointerCapture(event.pointerId)) gesture.capture.releasePointerCapture(event.pointerId);
-    if (!brush || event.type !== 'pointerup') return;
+    if (!brushArmed || event.type !== 'pointerup') return;
     const hit = gridPointerPosition(event, true);
     if (hit) void applyBrush(selectionRange({ anchor: gesture.anchor, focus: visiblePosition(hit) }));
-  }
-
-  async function autoFit(axis: ExcelAxis, indices?: number[]) {
-    if (!sheetWritable || editor.busy || composing.current || !await commitDraft() || !scroll.current) return false;
-    const owner = scroll.current.ownerDocument;
-    fitRequest.current?.abort();
-    const controller = new AbortController();
-    fitRequest.current = controller;
-    const generation = editor.currentGeneration();
-    try {
-      const selected = indices ?? autoFitIndices(axis, axis === 'row' ? range.top : range.left,
-        axis === 'row' ? range.bottom : range.right);
-      const dimensions = await fitWorksheetTracks(owner, sheet, editor, axis, selected, controller.signal);
-      if (controller.signal.aborted || generation !== editor.currentGeneration()) return false;
-      const applied = !dimensions.sizes.length || !!await editor.action('autoFit', sheet.id, dimensions);
-      if (applied) { setNotice(''); focusGrid(); }
-      return applied;
-    } catch (error) {
-      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      if (fitRequest.current === controller) fitRequest.current = null;
-    }
-  }
-
-  async function resizeTracks(axis: ExcelAxis, start: number, end: number, size: number, pixels: number) {
-    if (!sheetWritable || editor.busy || composing.current) return;
-    const result = await runVisualEdit(axis === 'row' ? 'resizeRows' : 'resizeColumns', sheet.id, { start, end, size },
-      { resize: { axis, start, end, pixels } });
-    if (result) { setNotice(''); focusGrid(); }
-  }
-
-  async function toggleWrap() {
-    if (!sheetWritable || editor.busy || composing.current || !await commitDraft()) return;
-    const wrapText = !currentCell?.style?.wrap;
-    fitRequest.current?.abort();
-    const controller = new AbortController();
-    fitRequest.current = controller;
-    const generation = editor.currentGeneration();
-    let dimensions: ExcelAutoFit | undefined;
-    let feedback = '';
-    try {
-      if (wrapText) {
-        const owner = scroll.current?.ownerDocument;
-        if (!owner) throw new Error('工作表尚未就绪，请重新设置自动换行。');
-        try {
-          const fit = await fitWrappedRows(owner, sheet.id, editor, range, controller.signal);
-          dimensions = fit.dimensions;
-          if (fit.capped) feedback = '部分选中行已达到 Excel 409 磅上限，内容可能未完整显示。';
-        } catch (error) {
-          if (!(error instanceof ExcelFitLimitError)) throw error;
-          feedback = `自动换行已应用。${error.message}行高保持当前值。`;
-        }
-      }
-      if (controller.signal.aborted) return;
-      if (generation !== editor.currentGeneration()) {
-        setNotice('工作表已更新，请重新设置自动换行。');
-        return;
-      }
-      const args = { range: rangeLabel, wrapText, autoFit: dimensions?.sizes.length ? dimensions : undefined };
-      if (await formatCells(sheet.id, args)) { setNotice(feedback); focusGrid(); }
-    } catch (error) {
-      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (fitRequest.current === controller) fitRequest.current = null;
-    }
   }
 
   async function doubleClick(target: HTMLElement) {
@@ -871,31 +807,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     }
   }
 
-  function formatCells(target: string, patch: ExcelFormatPatch) {
-    const range = parseExcelRange(patch.range);
-    if (!range) return Promise.resolve(null);
-    return runVisualEdit('format', target, patch, { format: { range, apply: style => excelFormatStyle(style, patch) } });
-  }
-
-  async function toggleBrush() {
-    if (brush) { setFormatBrush(null); setNotice(''); focusGrid(); return; }
-    if (!sheetWritable || editor.busy || composing.current || !viewport.knowsCell(active) || !await commitDraft()) return;
-    setFormatBrush({ sheetId: sheet.id, generation: editor.currentGeneration(), source: address });
-    focusGrid();
-  }
-
-  async function applyBrush(destination: ExcelRange) {
-    if (!brush || editor.busy || composing.current) return;
-    setFormatBrush(null);
-    if (rangeCellCount(destination) > MAX_EXCEL_ACTION_CELLS) {
-      setNotice('选区超出单次格式刷上限。');
-      return;
-    }
-    if (guardHidden(destination)) return;
-    const result = await runVisualEdit('copyFormat', sheet.id, { source: brush.source, range: excelRangeAddress(destination) }, {});
-    if (result) { setNotice(''); focusGrid(); }
-  }
-
   async function command(kind: ExcelActionKind, target?: string, args?: object) {
     if (composing.current || editor.busy) return null;
     if (kind === 'discard') {
@@ -987,9 +898,9 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       setAxisBlock({ ...block, anchor: block.start });
       return;
     }
-    if (brush && (event.key === 'Escape' || event.key === 'Enter')) {
+    if (brushArmed && (event.key === 'Escape' || event.key === 'Enter')) {
       event.preventDefault();
-      if (event.key === 'Escape') setFormatBrush(null);
+      if (event.key === 'Escape') clearBrush();
       else void applyBrush(range);
       return;
     }
@@ -1106,9 +1017,9 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (composing.current || editor.busy || !await commitDraft()) return false;
     if (scrollFrame.current !== null) { cancelAnimationFrame(scrollFrame.current); scrollFrame.current = null; }
     filterRequest.current?.abort();
-    fitRequest.current?.abort();
+    abortFit();
     setSheetId(next);
-    setFormatBrush(null);
+    clearBrush();
     clearVisualEdit();
     setCellMenu(null);
     setAddressDraft(null);
@@ -1163,7 +1074,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         cell={paintedCell} structureEditable={document.structureEditable === true} canCopy={hasVisibleCells}
         clipboard={{ copy: cutting => void menuCopy(cutting), paste: () => void menuPaste(),
           pasteInternal: clip?.localOnly ? () => void pasteSelection(clip) : undefined }}
-        brush={{ armed: !!brush, toggle: () => void toggleBrush() }}
+        brush={{ armed: brushArmed, toggle: () => void toggleBrush() }}
         defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize}
         toggleWrap={() => void toggleWrap()} clearContents={() => void clearSelection()} addSheet={addSheet}
         switchSheet={switchSheet} freezeFirst={() => void freezeFirstRow()}
