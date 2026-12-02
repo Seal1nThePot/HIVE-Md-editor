@@ -2,7 +2,7 @@ import { memo, type CSSProperties, type HTMLAttributes, type PointerEvent, type 
 import { formulaTooltip } from './ExcelPreview';
 import type { ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, type ExcelPosition, type ExcelRange } from './excelSelection';
-import { excelFontFamily } from './excelTypography';
+import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
 import { EXCEL_COLUMNS, EXCEL_ROWS, type ExcelTrack, type excelAxisView } from './excelVirtualGeometry';
 import { useExcelTrackSizing, type ExcelTrackSizing } from './useExcelTrackSizing';
 import './excel-sizing.css';
@@ -114,7 +114,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
         aria-colindex={position.column} aria-selected={!!isSelected}
         data-row={position.row} data-column={position.column} data-cell={fragment ? undefined : address} data-formula-cache={cell?.cache}
         data-excel-active={isActive || undefined} data-excel-frozen={frozen ? '' : undefined}
-        data-excel-loading={!known || undefined}
+        data-excel-loading={!known || undefined} data-excel-vertical={style?.verticalAlign ?? 'top'}
         data-excel-filter-header={canFilter ? '' : undefined}
         data-excel-has-validation={showValidation && !fragment ? '' : undefined}
         data-excel-cut={cut && containsPosition(cut, position) || undefined}
@@ -126,8 +126,9 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
           height: rowTrack.frozen ? Math.min(height, vertical.bodyOrigin - rowTrack.start) : height,
           zIndex: frozen ? (rowTrack.frozen && columnTrack.frozen ? 4 : 3) : 1,
           clipPath: clip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
-          fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize,
-          fontStyle: style?.italic ? 'italic' : undefined, textDecoration: style?.underline ? 'underline' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) }}>
+          fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize === undefined ? undefined : style.fontSize * horizontal.scale,
+          '--excel-cell-font-size': style?.fontSize === undefined ? undefined : style.fontSize + 'px',
+          fontStyle: style?.italic ? 'italic' : undefined, textDecoration: excelTextDecoration(style), textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) } as CSSProperties}>
         <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{fragment ? undefined : labels.text}</div>
         {canFilter && !fragment && <button type="button" className="excel-grid-cell-action excel-grid-filter" aria-haspopup="dialog"
           aria-expanded={filter.expanded === column} aria-label={excelColumnName(column) + ' 列筛选'}
@@ -170,17 +171,19 @@ type ExcelGridProps = {
   root: RefObject<HTMLDivElement | null>;
   panning: boolean;
   sizing?: ExcelTrackSizing;
+  defaultFontFamily?: string;
+  defaultFontSize?: number;
   events: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' |
     'onPointerLeave' | 'onLostPointerCapture' | 'onDoubleClick' | 'onScroll'>;
   children: ReactNode;
 };
 
 export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort, filter, validation,
-  vertical, horizontal, bounds, ready, panning, sizing }: ExcelGridProps) {
+  vertical, horizontal, bounds, ready, panning, sizing, defaultFontFamily, defaultFontSize }: ExcelGridProps) {
   const resize = useExcelTrackSizing(sheet.id, vertical, horizontal, bounds, axisSelection, sizing);
   const axisSelected = (axis: ExcelAxis, index: number) => axisSelection?.axis === axis &&
     index >= axisSelection.start && index < axisSelection.start + axisSelection.count;
-  return <div className="excel-preview-scroll excel-daily-grid" data-panning={panning || undefined} data-excel-resizing={resize.guide?.axis}
+  return <div className="excel-preview-scroll excel-daily-grid" data-panning={panning || undefined}
     ref={root} {...events} onPointerDown={event => { if (!resize.start(event)) events.onPointerDown?.(event); }}
     onPointerMove={event => { if (!resize.move(event)) events.onPointerMove?.(event); }}
     onPointerUp={event => { if (!resize.end(event)) events.onPointerUp?.(event); }}
@@ -190,7 +193,9 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
     onDoubleClick={event => { if (!resize.fit(event)) events.onDoubleClick?.(event); }}>
     <div className="excel-virtual-spacer" style={{ width: horizontal.extent, height: vertical.extent }}>
     <div className="excel-virtual-stage" style={{ width: bounds.width, height: bounds.height,
-      '--excel-grid-scale': horizontal.scale, '--excel-grid-font': 13 * horizontal.scale + 'px' } as CSSProperties}>
+      '--excel-grid-scale': horizontal.scale, '--excel-grid-font-logical': (defaultFontSize ?? DEFAULT_EXCEL_FONT_SIZE) + 'px',
+      '--excel-grid-font': (defaultFontSize ?? DEFAULT_EXCEL_FONT_SIZE) * horizontal.scale + 'px',
+      '--excel-grid-font-family': excelFontFamily(defaultFontFamily) } as CSSProperties}>
     <table id={id} className="excel-preview-grid" role="grid" aria-label={sheet.name + ' 工作表'}
       aria-rowcount={EXCEL_ROWS} aria-colcount={EXCEL_COLUMNS} aria-multiselectable="true">
       <thead><tr role="row"><th className="excel-preview-corner" aria-label="行列标题"
@@ -223,13 +228,8 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
     </table>
     {axisGuide && <div className="excel-axis-guide" data-axis={axisGuide.axis} data-mode={axisGuide.mode}
       data-target={axisGuide.target} aria-hidden="true" style={axisGuide.style}/>}
-    {resize.guide && <>
-      <div className="excel-track-resize-guide" data-axis={resize.guide.axis} aria-hidden="true"
-        style={resize.guide.axis === 'row' ? { top: resize.guide.edge } : { left: resize.guide.edge }}/>
-      <div className="excel-track-resize-measure" aria-hidden="true" style={{ top: resize.guide.top, left: resize.guide.left }}>
-        {resize.guide.axis === 'row' ? `行高 ${resize.guide.size} 磅` : `列宽 ${resize.guide.size} 字符`} · {Math.round(resize.guide.pixels)} px
-      </div>
-    </>}
+    <div ref={resize.line} className="excel-track-resize-guide" aria-hidden="true" hidden/>
+    <div ref={resize.measure} className="excel-track-resize-measure" aria-hidden="true" hidden/>
     {children}
     </div>
     </div>

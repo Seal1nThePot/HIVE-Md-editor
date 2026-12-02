@@ -65,11 +65,16 @@
   position: absolute;
   z-index: 8;
   box-sizing: border-box;
-  border: 2px solid var(--hive-accent, #4369ee);
-  padding: 0 3px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 2px var(--hive-accent, #4369ee);
+  margin: 0;
+  padding: 0 5px;
+  overflow-wrap: anywhere;
   overflow: hidden;
   resize: none;
-  font: 13px/1.35 "Microsoft YaHei", sans-serif;
+  font: var(--excel-cell-font-size, var(--excel-grid-font-logical, 13px))/1.35 var(--excel-grid-font-family, "Microsoft YaHei", sans-serif);
+  zoom: var(--excel-grid-scale, 1);
   color: var(--office-preview-ink);
   background: var(--office-preview-paper);
   opacity: 0;
@@ -177,9 +182,13 @@
   background: var(--hive-accent, #4369ee);
   border-color: var(--hive-accent, #4369ee);
 }
-.excel-daily-grid td:is([data-excel-filter-header], [data-excel-has-validation]) { padding-right: 21px; }
-.excel-daily-grid td[data-excel-filter-header][data-excel-has-validation] { padding-right: 40px; }
-.excel-daily-grid td[data-excel-filter-header] .excel-grid-validation { right: 21px; }
+.excel-virtual-stage .excel-preview-grid td:is([data-excel-filter-header], [data-excel-has-validation]) {
+  padding-right: calc(21px * var(--excel-grid-scale, 1));
+}
+.excel-virtual-stage .excel-preview-grid td[data-excel-filter-header][data-excel-has-validation] {
+  padding-right: calc(40px * var(--excel-grid-scale, 1));
+}
+.excel-daily-grid td[data-excel-filter-header] .excel-grid-validation { right: calc(21px * var(--excel-grid-scale, 1)); }
 
 .excel-cell-popup {
   position: fixed;
@@ -368,6 +377,8 @@
   position: absolute;
   inset: 0;
   font-size: var(--excel-grid-font, 13px);
+  font-family: var(--excel-grid-font-family, "Microsoft YaHei", sans-serif);
+  line-height: 1.35;
 }
 .excel-virtual-stage .excel-preview-grid :is(thead, tbody, tr) { display: contents; }
 .excel-virtual-stage .excel-preview-grid :is(td, th) {
@@ -378,14 +389,23 @@
   box-sizing: border-box;
 }
 .excel-virtual-stage .excel-preview-grid th { justify-content: center; }
-.excel-virtual-stage .excel-preview-grid td:not([data-excel-filter-header], [data-excel-has-validation]) {
+.excel-virtual-stage .excel-preview-grid td {
+  align-items: flex-start;
+  border: 0;
+  box-shadow: inset -1px 0 var(--office-preview-grid-line), inset 0 -1px var(--office-preview-grid-line);
   padding: 0 calc(5px * var(--excel-grid-scale, 1));
 }
-.excel-virtual-stage .excel-preview-grid td > div { width: 100%; }
+.excel-virtual-stage .excel-preview-grid td[data-excel-vertical=center] { align-items: center; }
+.excel-virtual-stage .excel-preview-grid td[data-excel-vertical=bottom] { align-items: flex-end; }
+.excel-virtual-stage .excel-preview-grid td > div {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--excel-cell-font-size, var(--excel-grid-font-logical, 13px));
+  zoom: var(--excel-grid-scale, 1);
+}
 .excel-virtual-stage .excel-preview-grid td[data-excel-loading] {
   background: color-mix(in srgb, var(--office-preview-grid-line) 18%, var(--office-preview-paper));
 }
-.excel-virtual-stage .excel-daily-composer { font-size: var(--excel-grid-font, 13px); }
 .excel-virtual-stage .excel-daily-composer[data-offscreen=true] { opacity: 0; pointer-events: none; }
 .excel-virtual-stage .excel-grid-cell-action {
   width: clamp(9px, calc(16px * var(--excel-grid-scale)), 32px);

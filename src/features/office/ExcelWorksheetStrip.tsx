@@ -176,7 +176,7 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
       <input type="range" aria-label="缩放比例" aria-valuetext={zoom + '%'} min={25} max={200} value={zoom}
         onChange={event => changeZoom(Number(event.currentTarget.value))}/>
       <button type="button" title="放大" aria-label="放大" disabled={zoom >= 200} onClick={() => changeZoom(zoom + 10)}><Plus size={14}/></button>
-      <button type="button" title="恢复 100%" aria-label="恢复 100%" onClick={() => changeZoom(100)}>100%</button>
+      <button type="button" title="恢复 100%" aria-label="恢复 100%" onClick={() => changeZoom(100)}>重置</button>
     </div>
   </div>;
 }

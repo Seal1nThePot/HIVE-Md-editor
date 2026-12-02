@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 import type { ExcelAxis, ExcelAxisBlock } from './excelDailyTypes';
 import type { excelAxisView } from './excelVirtualGeometry';
 
@@ -10,7 +10,7 @@ export type ExcelTrackSizing = {
   skipPointer?: () => boolean;
   notice?: (message: string) => void;
   before?: () => boolean | Promise<boolean>;
-  commit: (axis: ExcelAxis, start: number, end: number, size: number) => unknown;
+  commit: (axis: ExcelAxis, start: number, end: number, size: number, pixels: number) => unknown;
   fit: (axis: ExcelAxis, indices?: number[]) => unknown;
 };
 
@@ -39,15 +39,16 @@ type Gesture = {
   pointer: number;
   grid: HTMLDivElement;
   block: ExcelAxisBlock;
-  pane: 'fixed' | 'body';
   scale: number;
   initialPixels: number;
   initialPointer: number;
   initialEdge: number;
+  minimum: number;
+  latestPointer: number;
   moved: boolean;
+  frame: number | null;
   removeCancel: () => void;
 };
-type Guide = { axis: ExcelAxis; edge: number; pixels: number; size: number; top: number; left: number };
 
 function divider(target: EventTarget | null) {
   return (target as Element | null)?.closest?.<HTMLElement>('[data-excel-resize-axis][data-excel-resize-index]') ?? null;
@@ -79,7 +80,8 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
   const scope = useRef(sheetId);
   scope.current = sheetId;
   const suppressFit = useRef(0);
-  const [guide, setGuide] = useState<Guide | null>(null);
+  const line = useRef<HTMLDivElement>(null);
+  const measure = useRef<HTMLDivElement>(null);
   const enabled = sizing != null && !sizing.disabled;
 
   function clear() {
@@ -87,7 +89,10 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     active.current = null;
     if (!gesture) return;
     gesture.removeCancel();
-    setGuide(null);
+    if (gesture.frame !== null) cancelAnimationFrame(gesture.frame);
+    delete gesture.grid.dataset.excelResizing;
+    if (line.current) line.current.hidden = true;
+    if (measure.current) measure.current.hidden = true;
     if (gesture.grid.hasPointerCapture(gesture.pointer)) gesture.grid.releasePointerCapture(gesture.pointer);
   }
 
@@ -102,38 +107,57 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     const track = view.tracks.find(item => item.index === index);
     if (!track) return false;
     const header = handle.parentElement!.getBoundingClientRect();
+    const frame = event.currentTarget.getBoundingClientRect();
     clear();
     active.current = {
-      pointer: event.pointerId, grid: event.currentTarget, block: resizeBlock(axis, index, selection), pane: track.frozen ? 'fixed' : 'body',
+      pointer: event.pointerId, grid: event.currentTarget, block: resizeBlock(axis, index, selection),
       scale: view.scale, initialPixels: view.axis.size(index), initialPointer: coordinate(axis, event),
-      initialEdge: axis === 'row' ? header.bottom : header.right, moved: false,
+      initialEdge: axis === 'row' ? header.bottom - frame.top : header.right - frame.left,
+      minimum: track.frozen ? view.header : view.bodyOrigin, latestPointer: coordinate(axis, event), moved: false, frame: null,
       removeCancel: bindResizeCancel(event.currentTarget.ownerDocument.defaultView, clear),
     };
     event.preventDefault();
     return true;
   }
 
-  function dimensions(gesture: Gesture, event: GridPointer) {
-    return trackDimensions(gesture.block.axis, gesture.initialPixels +
-      (coordinate(gesture.block.axis, event) - gesture.initialPointer) / gesture.scale);
+  function dimensions(gesture: Gesture, pointer: number) {
+    return trackDimensions(gesture.block.axis, gesture.initialPixels + (pointer - gesture.initialPointer) / gesture.scale);
+  }
+
+  function paint(gesture: Gesture) {
+    gesture.frame = null;
+    const guide = line.current;
+    const label = measure.current;
+    if (!guide || !label || active.current !== gesture) return;
+    const axis = gesture.block.axis;
+    const row = axis === 'row';
+    const { size, pixels } = dimensions(gesture, gesture.latestPointer);
+    const endpoint = gesture.initialEdge + (pixels - gesture.initialPixels) * gesture.scale;
+    const edge = Math.max(gesture.minimum, Math.min((row ? bounds.height : bounds.width) - 1, endpoint));
+    const top = row ? Math.max(vertical.header, Math.min(bounds.height - 25, edge - 27)) : vertical.header + 5;
+    const left = row ? horizontal.header + 5 : Math.max(horizontal.header, Math.min(bounds.width - 145, edge + 6));
+    const position = row ? 'translateY(' + edge + 'px)' : 'translateX(' + edge + 'px)';
+    guide.style.transform = position;
+    label.style.transform = 'translate(' + left + 'px, ' + top + 'px)';
+    label.textContent = (row ? '行高 ' + size + ' 磅' : '列宽 ' + size + ' 字符') + ' · ' + Math.round(pixels) + ' px';
+    if (guide.hidden) {
+      gesture.grid.dataset.excelResizing = axis;
+      guide.dataset.axis = axis;
+      guide.hidden = false;
+      label.hidden = false;
+    }
   }
 
   function move(event: GridPointer) {
     const gesture = active.current;
     if (!gesture || gesture.pointer !== event.pointerId) return false;
-    const axis = gesture.block.axis;
-    if (!gesture.moved && Math.abs(coordinate(axis, event) - gesture.initialPointer) < 3) return true;
-    if (!gesture.grid.hasPointerCapture(gesture.pointer)) gesture.grid.setPointerCapture(gesture.pointer);
-    gesture.moved = true;
-    const result = dimensions(gesture, event);
-    const frame = gesture.grid.getBoundingClientRect();
-    const view = axis === 'row' ? vertical : horizontal;
-    const minimum = gesture.pane === 'fixed' ? view.header : view.bodyOrigin;
-    const endpoint = gesture.initialEdge + (result.pixels - gesture.initialPixels) * gesture.scale - (axis === 'row' ? frame.top : frame.left);
-    const edge = Math.max(minimum, Math.min((axis === 'row' ? bounds.height : bounds.width) - 1, endpoint));
-    const top = axis === 'row' ? Math.max(vertical.header, Math.min(bounds.height - 25, edge - 27)) : vertical.header + 5;
-    const left = axis === 'row' ? horizontal.header + 5 : Math.max(horizontal.header, Math.min(bounds.width - 145, edge + 6));
-    setGuide({ axis, edge, ...result, top, left });
+    gesture.latestPointer = coordinate(gesture.block.axis, event);
+    if (!gesture.moved) {
+      if (Math.abs(gesture.latestPointer - gesture.initialPointer) < 3) return true;
+      if (!gesture.grid.hasPointerCapture(gesture.pointer)) gesture.grid.setPointerCapture(gesture.pointer);
+      gesture.moved = true;
+    }
+    if (gesture.frame === null) gesture.frame = requestAnimationFrame(() => paint(gesture));
     return true;
   }
 
@@ -143,7 +167,7 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     clear();
     if (!gesture.moved || event.type !== 'pointerup' || !sizing) return true;
     suppressFit.current = Date.now() + 350;
-    const { size, pixels } = dimensions(gesture, event);
+    const { size, pixels } = dimensions(gesture, coordinate(gesture.block.axis, event));
     const { axis, start, count } = gesture.block;
     if (count > MAX_DRAG_RESIZE_TRACKS) {
       sizing.notice?.('每次最多可拖动调整 100,000 个行列。');
@@ -153,7 +177,7 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     void (async () => {
       try {
         if (sizing.before && !await sizing.before()) return;
-        if (scope.current === sheetId) await sizing.commit(axis, start, start + count - 1, size);
+        if (scope.current === sheetId) await sizing.commit(axis, start, start + count - 1, size, pixels);
       } catch (error) {
         sizing.notice?.(error instanceof Error ? error.message : String(error));
       }
@@ -185,5 +209,5 @@ export function useExcelTrackSizing(sheetId: string, vertical: AxisView, horizon
     return true;
   }
 
-  return { enabled, guide, start, move, end, leave, fit };
+  return { enabled, line, measure, start, move, end, leave, fit };
 }

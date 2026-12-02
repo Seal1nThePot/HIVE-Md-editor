@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { autoFitIndices, fitTracks, fitWorksheetTracks, fitWrappedRows } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
@@ -10,6 +10,7 @@ import { containsPosition, excelAddress, excelRangeAddress, parseExcelAddress, p
   selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
 import { ExcelFitLimitError, type ExcelActionKind, type ExcelAutoFit, type ExcelAxis, type ExcelAxisBlock, type ExcelAxisMode,
   type ExcelChange, type ExcelDailyDocument, type ExcelDailySheet, type ExcelEditorModel, type ExcelFilterColumn, type ExcelScalar } from './excelDailyTypes';
+import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
 import { COLUMN_HEADER_HEIGHT, EXCEL_COLUMNS, EXCEL_ROWS, ROW_HEADER_WIDTH, excelAxis, excelAxisView } from './excelVirtualGeometry';
 import { excelViewportKey, useExcelViewport } from './useExcelViewport';
 import './excel-daily.css';
@@ -104,6 +105,19 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const rangeLabel = excelRangeAddress(range);
   const currentCell = gridCell(model, active);
   const currentValue = excelCellInput(currentCell);
+  const editedCell = draft?.source === 'grid' ? gridCell(model, draft.cell) : currentCell;
+  const editedStyle = editedCell?.style;
+  const gridWrap = !!editedStyle?.wrap || !!draft?.value.includes('\n');
+  const composerStyle = {
+    fontFamily: excelFontFamily(editedStyle?.fontFamily ?? document.defaultFontFamily),
+    '--excel-cell-font-size': (editedStyle?.fontSize ?? document.defaultFontSize ?? DEFAULT_EXCEL_FONT_SIZE) + 'px',
+    fontWeight: editedStyle?.bold ? 700 : undefined,
+    fontStyle: editedStyle?.italic ? 'italic' : undefined,
+    textAlign: editedStyle?.align ?? (editedCell?.numeric ? 'right' : undefined),
+    textDecoration: excelTextDecoration(editedStyle),
+    color: editedCell?.conditionalStyle?.color ?? editedStyle?.color,
+    backgroundColor: editedCell?.conditionalStyle?.fill ?? editedStyle?.fill,
+  } as CSSProperties;
   const validation = sheet.validations?.find(rule => rule.showDropdown !== false && rule.ranges.some(address => {
     const scope = parseExcelRange(address);
     return !!scope && containsPosition(scope, active);
@@ -316,14 +330,24 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (!cell) return;
     const frame = viewport.getBoundingClientRect();
     const bounds = cell.getBoundingClientRect();
-    target.style.left = (bounds.left - frame.left) + 'px';
-    target.style.top = (bounds.top - frame.top) + 'px';
-    const controls = cell.querySelectorAll('.excel-grid-cell-action').length * 19;
-    target.style.width = Math.max(1, bounds.width - controls) + 'px';
-    const lines = draftRef.current?.source === 'grid' ? draftRef.current.value.split(/\r\n|\r|\n/).length : 1;
-    const css = viewport.ownerDocument.defaultView?.getComputedStyle(target);
-    const lineHeight = Number.parseFloat(css?.lineHeight ?? '') || 18;
-    target.style.height = Math.max(1, bounds.height, Math.min(126, lines * lineHeight + 5)) + 'px';
+    const scale = horizontal.scale;
+    target.style.left = ((bounds.left - frame.left) / scale) + 'px';
+    target.style.top = ((bounds.top - frame.top) / scale) + 'px';
+    target.style.width = (bounds.width / scale) + 'px';
+    const cellCss = viewport.ownerDocument.defaultView!.getComputedStyle(cell);
+    target.style.paddingRight = (Number.parseFloat(cellCss.paddingRight) / scale) + 'px';
+    target.style.paddingTop = '0px';
+    const height = bounds.height / scale;
+    if (draftRef.current?.source !== 'grid') {
+      target.style.height = height + 'px';
+      return;
+    }
+    target.style.height = '0px';
+    const textHeight = target.scrollHeight;
+    const spare = Math.max(0, height - textHeight);
+    target.style.height = Math.max(height, Math.min(180, textHeight)) + 'px';
+    target.style.paddingTop = (cell.dataset.excelVertical === 'bottom' ? spare :
+      cell.dataset.excelVertical === 'center' ? spare / 2 : 0) + 'px';
   }
 
   useLayoutEffect(() => {
@@ -362,7 +386,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       if (Math.abs(view.x - x) >= 1 || Math.abs(view.y - y) >= 1) setCamera(x, y);
     }
     placeComposer();
-  }, [sheet.id, horizontal, vertical, active.row, active.column, draft?.source, draft?.cell.row, draft?.cell.column, draft?.value]);
+  }, [sheet.id, horizontal, vertical, active.row, active.column, draft?.source, draft?.cell.row, draft?.cell.column, draft?.value, editedStyle, document.defaultFontFamily, document.defaultFontSize]);
 
   const wheel = useRef<(event: WheelEvent) => void>(() => {});
   wheel.current = event => {
@@ -1142,6 +1166,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     </p>}
     <ExcelDailyGrid sheet={sheet} model={model} selection={range} axisSelection={view.axis} axisGuide={axisGuide}
       vertical={vertical} horizontal={horizontal} bounds={bounds} ready={viewport.knowsCell} panning={panning}
+      defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize}
       sizing={{ disabled: !sheetWritable || editor.busy || composing.current, before: commitDraft, notice: setNotice,
         skipPointer: () => !!space.current, commit: resizeTracks, fit: autoFit }}
       filter={filterRange ? { row: filterRange.top, first: filterRange.left, last: filterRange.right, expanded: openMenu?.kind === 'filter' ? openMenu.column : undefined,
@@ -1157,6 +1182,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         onLostPointerCapture: onPointerEnd, onDoubleClick: event => doubleClick(event.target as HTMLElement), onScroll }}>
       <textarea className="excel-daily-composer" data-editing={draft?.source === 'grid' || undefined}
         aria-label={sheet.name + ' ' + address + ' 单元格输入'} aria-controls={gridId} rows={1}
+        style={composerStyle} wrap={gridWrap ? 'soft' : 'off'}
         ref={input} value={draft?.source === 'grid' ? draft.value : ''} readOnly={!canWrite(active) || editor.busy}
         {...inputEvents('grid')} onCopy={event => onClipboardWrite(event, false)}
         onCut={event => onClipboardWrite(event, true)} onPaste={onPaste}/>
