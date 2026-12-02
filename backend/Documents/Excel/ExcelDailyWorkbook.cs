@@ -83,6 +83,12 @@ sealed class ExcelDailyWorkbook
                 {
                     ApplyFormatting(sheet.Document, args);
                 }
+                else if (kind == "copyFormat")
+                {
+                    var stylePath = package.PartOfType(package.MainPart, "styles");
+                    var styles = stylePath == null ? null : Part(stylePath, "styleSheet", workbookRoot.Name.Namespace).Document.Root;
+                    ExcelDailyEdit.CopyFormat(sheet.Document, styles, args);
+                }
                 else if (kind == "conditionalFormat")
                 {
                     ApplyConditionalFormatting(sheet.Document, args);

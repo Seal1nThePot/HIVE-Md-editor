@@ -19,7 +19,7 @@ export type ExcelConditionalRule = {
 };
 
 export type ExcelDailyCell = ExcelCell & {
-  readonly style?: ExcelCell['style'] & { underline?: boolean };
+  readonly style?: ExcelCell['style'] & { underline?: boolean; strike?: boolean; verticalAlign?: 'top' | 'center' | 'bottom' };
   readonly editable?: boolean;
   readonly raw?: { type: ExcelScalarType | 'error'; value: string };
   readonly conditionalStyle?: { fill?: string; color?: string };
@@ -36,7 +36,9 @@ export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {
   validations?: ExcelValidation[];
   conditionalFormats?: ExcelConditionalRule[];
 };
-export type ExcelDailyDocument = Omit<ExcelDocument, 'sheets'> & { sheets: ExcelDailySheet[]; editable?: boolean; structureEditable?: boolean };
+export type ExcelDailyDocument = Omit<ExcelDocument, 'sheets'> & {
+  sheets: ExcelDailySheet[]; editable?: boolean; structureEditable?: boolean; defaultFontFamily?: string; defaultFontSize?: number;
+};
 
 export type ExcelAxis = 'row' | 'column';
 export type ExcelAxisMode = 'move' | 'swap';
@@ -51,7 +53,7 @@ export type ExcelFitEntry = {
 export type ExcelFitSource = { sheetId: string; axis: ExcelAxis; generation: number; revision: number; defaultPixels: number;
   tracks: ExcelFitTrack[]; entries: ExcelFitEntry[] };
 
-export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
+export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'copyFormat' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
   'merge' | 'split' | 'sort' | 'filter' | 'find' | 'replace' | 'insertRows' | 'deleteRows' | 'insertColumns' |
   'validation' | 'conditionalFormat' | 'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
 

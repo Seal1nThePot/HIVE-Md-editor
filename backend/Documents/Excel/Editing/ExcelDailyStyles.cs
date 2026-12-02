@@ -99,6 +99,16 @@ internal static partial class ExcelDailyEdit
         return "FF" + value[1..].ToUpperInvariant();
     }
 
+    static bool ValidFontName(string value) => value.Length is > 0 and <= 64 && value.Any(char.IsLetterOrDigit) &&
+        value.All(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '_');
+
+    static void FontProperty(XElement font, string name, string value)
+    {
+        var property = Element(font, name);
+        if (property == null) font.Add(new XElement(font.Name.Namespace + name, new XAttribute("val", value)));
+        else property.SetAttributeValue("val", value);
+    }
+
     static void FontFlag(XElement font, string name, bool? value)
     {
         if (value is null) return;
@@ -136,14 +146,23 @@ internal static partial class ExcelDailyEdit
         var bold = StyleBool(args, "bold");
         var italic = StyleBool(args, "italic");
         var underline = StyleBool(args, "underline");
+        var strike = StyleBool(args, "strike");
+        var fontFamily = OptionalString(args, "fontFamily")?.Trim();
+        var fontSize = Property(args, "fontSize").ValueKind == JsonValueKind.Undefined
+            ? (double?)null : ReadDouble(args, "fontSize", 1, 409);
+        Require(fontFamily == null || ValidFontName(fontFamily), "Excel 字体名称无效。");
         var wrap = StyleBool(args, "wrapText");
         var horizontal = OptionalString(args, "horizontalAlignment");
+        var vertical = OptionalString(args, "verticalAlignment");
         var numberFormat = OptionalString(args, "numberFormat");
         var text = StyleColor(args, "textColor", false);
         var fill = StyleColor(args, "fillColor", true);
         Require(horizontal is null or "general" or "left" or "center" or "right", "Excel 对齐方式无效。");
-        Require(bold is not null || italic is not null || underline is not null || wrap is not null || horizontal is not null ||
-            numberFormat is not null || text is not null || fill is not null, "请选择要改动的 Excel 格式。");
+        Require(vertical is null or "top" or "center" or "bottom", "Excel 垂直对齐方式无效。");
+        var fontChange = bold is not null || italic is not null || underline is not null || strike is not null ||
+            fontFamily is not null || fontSize is not null || text is not null;
+        Require(fontChange || wrap is not null || horizontal is not null || vertical is not null ||
+            numberFormat is not null || fill is not null, "请选择要改动的 Excel 格式。");
         if (numberFormat is not null)
             Require(ValidXmlText(numberFormat, 255).Length > 0, "Excel 数字格式为空。");
 
@@ -164,16 +183,25 @@ internal static partial class ExcelDailyEdit
         foreach (var old in original.Select(item => item.Style).Distinct())
         {
             var xf = new XElement(known[old]);
-            if (bold is not null || italic is not null || underline is not null || text is not null)
+            if (fontChange)
             {
                 var fonts = EnsureStyleTable(stylesheet, "fonts", DefaultFont(ns));
-                var fontId = xf.Attribute("fontId")?.Value.Integer(-1) ?? 0;
+                var basis = Element(stylesheet, "cellStyleXfs")?.Elements(ns + "xf").ElementAtOrDefault(xf.Attr("xfId").Integer(-1));
+                var fontId = (xf.Attr("applyFont") is "0" or "false" ? basis.Attr("fontId") :
+                    xf.Attr("fontId") ?? basis.Attr("fontId"))?.Integer(-1) ?? 0;
                 var source = fontId < 0 ? null : fonts.Elements(ns + "font").ElementAtOrDefault(fontId);
                 Require(source is not null, "单元格字体索引无效。", 409);
                 var font = new XElement(source);
                 FontFlag(font, "b", bold);
                 FontFlag(font, "i", italic);
                 FontFlag(font, "u", underline);
+                FontFlag(font, "strike", strike);
+                if (fontFamily is not null)
+                {
+                    FontProperty(font, "name", fontFamily);
+                    Element(font, "scheme")?.Remove();
+                }
+                if (fontSize is double newSize) FontProperty(font, "sz", newSize.ToString(CultureInfo.InvariantCulture));
                 if (text is not null)
                 {
                     Element(font, "color")?.Remove();
@@ -192,19 +220,20 @@ internal static partial class ExcelDailyEdit
                 xf.SetAttributeValue("fillId", SaveStyle(fills, painted));
                 xf.SetAttributeValue("applyFill", 1);
             }
-            if (horizontal is not null || wrap is not null)
+            if (horizontal is not null || vertical is not null || wrap is not null)
             {
                 var current = Element(xf, "alignment");
                 var alignment = xf.Attr("applyAlignment") is "0" or "false" ? null : current;
                 if (alignment == null)
                 {
-                    var basis = Element(stylesheet, "cellStyleXfs")?.Elements(ns + "xf").ElementAtOrDefault(xf.Attr("xfId").Integer());
+                    var basis = Element(stylesheet, "cellStyleXfs")?.Elements(ns + "xf").ElementAtOrDefault(xf.Attr("xfId").Integer(-1));
                     var inherited = basis.Child("alignment");
                     alignment = inherited == null ? new XElement(ns + "alignment") : new XElement(inherited);
                     current?.Remove();
                     xf.AddFirst(alignment);
                 }
                 if (horizontal != null) alignment.SetAttributeValue("horizontal", horizontal);
+                if (vertical != null) alignment.SetAttributeValue("vertical", vertical);
                 if (wrap is bool enabled) alignment.SetAttributeValue("wrapText", enabled ? 1 : 0);
                 xf.SetAttributeValue("applyAlignment", 1);
             }
@@ -223,6 +252,32 @@ internal static partial class ExcelDailyEdit
             if (cell is null) grid.Put(point, new XElement(ns + "c", new XAttribute("s", style)));
             else cell.SetAttributeValue("s", style);
         }
-        grid.UpdateDimension();
+        if (original.Any(item => item.Cell is null && changed[item.Style] != item.Style)) grid.UpdateDimension();
+    }
+
+    internal static void CopyFormat(XDocument target, XElement? styles, JsonElement args)
+    {
+        Object(args);
+        var sheet = EditableWorksheet(target);
+        var point = Address(ReadString(args, "source"));
+        var destination = Range(ReadString(args, "range"));
+        var grid = new Grid(sheet);
+        var style = grid.Get(point).Attr("s")?.Integer(-1) ?? 0;
+        var formats = styles.Child("cellXfs").Children("xf").Count();
+        Require(style == 0 || style > 0 && style < formats, "格式刷来源的单元格格式无效。", 409);
+        var created = false;
+        foreach (var item in destination.Points())
+        {
+            var cell = grid.Get(item);
+            if (cell is null)
+            {
+                if (style == 0) continue;
+                grid.Put(item, new XElement(sheet.Name.Namespace + "c", new XAttribute("s", style)));
+                created = true;
+            }
+            else if ((cell.Attr("s")?.Integer(-1) ?? 0) != style)
+                cell.SetAttributeValue("s", style == 0 ? null : style);
+        }
+        if (created) grid.UpdateDimension();
     }
 }

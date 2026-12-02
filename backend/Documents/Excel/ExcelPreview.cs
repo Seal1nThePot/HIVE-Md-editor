@@ -8,7 +8,7 @@ using static Hive.J;
 namespace Hive.Documents.Excel;
 
 sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IEnumerable<string> Warnings, ExcelFormulaSummary? FormulaCalculation,
-    bool Editable, bool StructureEditable);
+    bool Editable, bool StructureEditable, string? DefaultFontFamily, double? DefaultFontSize);
 sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
     Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns,
@@ -21,7 +21,7 @@ sealed record ExcelCell(int Row, int Column, string Text, string? Formula, strin
 sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
 sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap,
-    string? FontFamily = null, double? FontSize = null);
+    string? FontFamily = null, double? FontSize = null, bool Strike = false, string? VerticalAlign = null);
 
 sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
@@ -39,6 +39,8 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
     readonly List<(int Format, CellStyle? Style)> styles = [];
     string[] strings = [];
     bool[] plainStrings = [];
+    string? defaultFontFamily;
+    double? defaultFontSize;
     bool date1904;
     bool manualCalculation;
     int totalCells;
@@ -94,7 +96,8 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         var summary = calculation?.Limited == true || recalculated != 0 || skipped != 0
             ? new ExcelFormulaSummary(recalculated, skipped, calculation?.Limited == true) : null;
         var structureEditable = editAllowed && workbook.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true");
-        return new("cell", sheets, active, package.Warnings, summary, sheets.Any(sheet => sheet.Editable) || structureEditable, structureEditable);
+        return new("cell", sheets, active, package.Warnings, summary, sheets.Any(sheet => sheet.Editable) || structureEditable,
+            structureEditable, defaultFontFamily, defaultFontSize);
     }
 
     void ReadWorkbookSettings(XElement workbook)
@@ -123,23 +126,25 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         var defaultFormat = formats.FirstOrDefault();
         var defaultBasis = At(bases, defaultFormat.Attr("xfId").Integer(-1));
         var defaultFont = defaultFormat == null ? At(fonts, 0) : At(fonts, FormatAttribute(defaultFormat, defaultBasis, "fontId", "applyFont"));
-        var defaultFamily = FontFamily(defaultFont);
-        var defaultPixels = FontPixels(defaultFont);
+        defaultFontFamily = FontFamily(defaultFont);
+        defaultFontSize = FontPixels(defaultFont);
         foreach (var format in formats)
         {
             var basis = At(bases, format.Attr("xfId").Integer(-1));
             var font = At(fonts, FormatAttribute(format, basis, "fontId", "applyFont"));
             var family = FontFamily(font);
             var pixels = FontPixels(font);
-            // Keep the grid's current normal font for equivalent cell formats, including bold-only changes.
-            var distinctFont = !string.Equals(family, defaultFamily, StringComparison.OrdinalIgnoreCase) || pixels != defaultPixels;
+            var distinctFamily = !string.Equals(family, defaultFontFamily, StringComparison.OrdinalIgnoreCase);
+            var distinctSize = pixels != defaultFontSize;
             var fill = At(fills, FormatAttribute(format, basis, "fillId", "applyFill")).Child("patternFill");
             var alignment = (format.Attr("applyAlignment") is "0" or "false" ? null : format.Child("alignment")) ?? basis.Child("alignment");
             var style = new CellStyle(fill.Attr("patternType") == "solid" ? XmlValues.Hex(fill.Child("fgColor").Attr("rgb")) : null,
                 XmlValues.Hex(font.Child("color").Attr("rgb")), font.Child("b")?.Enabled() == true, font.Child("i")?.Enabled() == true,
                 font.Child("u") is { } underline && underline.Attr("val") != "none" && underline.Enabled(),
                 alignment.Attr("horizontal") switch { "left" => "left", "center" => "center", "right" => "right", _ => null },
-                alignment.Attr("wrapText") is "1" or "true", distinctFont ? family : null, distinctFont ? pixels : null);
+                alignment.Attr("wrapText") is "1" or "true", distinctFamily ? family : null, distinctSize ? pixels : null,
+                font.Child("strike")?.Enabled() == true,
+                alignment.Attr("vertical") switch { "top" => "top", "center" => "center", "bottom" => "bottom", _ => null });
             styles.Add((FormatAttribute(format, basis, "numFmtId", "applyNumberFormat"),
                 style == new CellStyle(null, null, false, false, false, null, false) ? null : style));
         }
