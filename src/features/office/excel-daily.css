@@ -1,3 +1,5 @@
+.office-panel:has(.excel-daily-formula) { container: excel-editor / inline-size; }
+
 .excel-daily-actions,
 .excel-daily-formula {
   flex: none;
@@ -24,6 +26,7 @@
   line-height: 1.35;
 }
 .excel-daily-formula textarea[data-expanded] { min-height: calc(3lh + .46rem + 2px); }
+.excel-formula-actions { display: flex; flex: none; gap: 4px; align-items: center; }
 .excel-daily-formula .excel-formula-action { min-width: 25px; height: 25px; font-size: 1rem; line-height: 1; }
 
 .excel-daily-actions button,
@@ -269,7 +272,7 @@
 .excel-rule-list { display: grid; gap: 4px; margin: 0 0 4px; padding: 0; list-style: none; }
 .excel-rule-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 
-.excel-ribbon-tabs, .excel-workbook-footer, .excel-workbook-zoom, .excel-workbook-navigation {
+.excel-ribbon-tabs, .excel-workbook-footer, .excel-zoom-controls, .excel-workbook-navigation {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -416,7 +419,7 @@
   overflow-y: hidden;
   scrollbar-width: none;
 }
-.excel-workbook-footer .excel-preview-tabs > button { position: relative; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
+.excel-workbook-footer .excel-preview-tabs > button { position: relative; max-width: min(12rem, 100%); overflow: hidden; text-overflow: ellipsis; }
 .excel-workbook-footer .excel-preview-tabs > button[data-drop-edge]::after {
   content: "";
   position: absolute;
@@ -441,8 +444,49 @@
 }
 .excel-workbook-footer button:disabled { opacity: .46; }
 .excel-workbook-footer :is(button, input):focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
+.excel-workbook-footer .excel-zoom-trigger { display: none; }
 .excel-workbook-zoom output { min-width: 3.1em; text-align: right; font-variant-numeric: tabular-nums; }
-.excel-workbook-zoom input { width: min(8vw, 88px); min-width: 30px; accent-color: var(--hive-accent); }
+.excel-workbook-zoom input { width: 88px; min-width: 30px; accent-color: var(--hive-accent); }
+
+@container excel-editor (max-width: 420px) {
+  .excel-daily-formula .excel-daily-address { flex-basis: 5.5rem; width: 5.5rem; }
+  .excel-daily-formula:has(.excel-formula-actions) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+  .excel-daily-formula:has(.excel-formula-actions) .excel-daily-address {
+    grid-area: 1 / 1 / 2 / 3;
+    width: min(100%, 7rem);
+    box-sizing: border-box;
+  }
+  .excel-daily-formula .excel-formula-actions { grid-area: 1 / 3 / 2 / 4; }
+  .excel-daily-formula label { grid-area: 2 / 1 / 3 / 2; }
+  .excel-daily-formula textarea { grid-area: 2 / 2 / 3 / 4; }
+  .excel-daily-formula textarea[data-expanded] { max-height: calc(3lh + .46rem + 2px); }
+
+  .excel-workbook-footer .excel-zoom-trigger {
+    display: inline-flex;
+    min-width: 3.6em;
+    font-variant-numeric: tabular-nums;
+  }
+  .excel-workbook-zoom .excel-zoom-controls {
+    display: none;
+    position: absolute;
+    z-index: 10;
+    right: 6px;
+    bottom: calc(100% + 4px);
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    padding: 5px;
+    border: 1px solid var(--hive-ribbon-border);
+    border-radius: 5px;
+    background: var(--hive-popup-bg);
+    box-shadow: 0 5px 16px #0004;
+  }
+  .excel-workbook-zoom[data-open] .excel-zoom-controls { display: flex; }
+  .excel-zoom-controls output { display: none; }
+  .excel-zoom-controls input { flex: 1 1 88px; }
+}
 
 .excel-daily-grid { overscroll-behavior: contain; }
 .excel-daily-grid[data-panning] { cursor: grabbing; }

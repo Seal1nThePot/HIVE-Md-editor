@@ -11,9 +11,12 @@ type Props = WorksheetCommands & {
 export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, switchSheet, addSheet, action, zoom, changeZoom }: Props) {
   const strip = useRef<HTMLDivElement>(null);
   const menuPanel = useRef<HTMLDivElement>(null);
+  const zoomGroup = useRef<HTMLDivElement>(null);
+  const zoomTrigger = useRef<HTMLButtonElement>(null);
   const [overflow, setOverflow] = useState({ left: false, right: false });
   const [menu, setMenu] = useState<{ sheet: string; rename: boolean; anchor: HTMLButtonElement } | null>(null);
   const [drop, setDrop] = useState<{ sheet: string; after: boolean } | null>(null);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const dragging = useRef<string | null>(null);
   const canStructure = editable && !busy;
   const menuSheet = sheets.find(sheet => sheet.id === menu?.sheet);
@@ -29,18 +32,34 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
   useEffect(() => {
     const list = strip.current;
     if (!list) return;
-    const observer = new ResizeObserver(checkOverflow);
+    const update = () => {
+      const active = list.querySelector<HTMLElement>('[aria-selected=true]');
+      if (active) {
+        if (active.offsetLeft < list.scrollLeft) list.scrollLeft = active.offsetLeft;
+        else if (active.offsetLeft + active.offsetWidth > list.scrollLeft + list.clientWidth)
+          list.scrollLeft = active.offsetLeft + active.offsetWidth - list.clientWidth;
+      }
+      checkOverflow();
+    };
+    const observer = new ResizeObserver(update);
     observer.observe(list);
     for (const tab of list.children) observer.observe(tab);
-    checkOverflow();
-    const active = list.querySelector<HTMLElement>('[aria-selected=true]');
-    if (active) {
-      if (active.offsetLeft < list.scrollLeft) list.scrollLeft = active.offsetLeft;
-      else if (active.offsetLeft + active.offsetWidth > list.scrollLeft + list.clientWidth)
-        list.scrollLeft = active.offsetLeft + active.offsetWidth - list.clientWidth;
-    }
+    update();
     return () => observer.disconnect();
   }, [sheets, selected]);
+
+  useEffect(() => {
+    const group = zoomGroup.current;
+    if (!zoomOpen || !group) return;
+    const owner = group.ownerDocument;
+    const outside = (event: Event) => { if (!group.contains(event.target as Node)) setZoomOpen(false); };
+    owner.addEventListener('pointerdown', outside);
+    owner.addEventListener('focusin', outside);
+    return () => {
+      owner.removeEventListener('pointerdown', outside);
+      owner.removeEventListener('focusin', outside);
+    };
+  }, [zoomOpen]);
 
   useLayoutEffect(() => {
     const anchor = menu?.anchor;
@@ -185,13 +204,25 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
       <ExcelWorksheetMenu key={menuSheet.id + ':' + menu.rename} sheet={menuSheet} sheets={sheets} editable={editable} busy={busy}
         addSheet={addSheet} action={action} close={closeMenu} initialMode={menu.rename ? 'rename' : 'actions'}/>
     </div>}
-    <div className="excel-workbook-zoom" role="group" aria-label="工作表缩放">
-      <output aria-live="polite">{zoom}%</output>
-      <button type="button" title="缩小" aria-label="缩小" disabled={zoom <= 25} onClick={() => changeZoom(zoom - 10)}><Minus size={14}/></button>
-      <input type="range" aria-label="缩放比例" aria-valuetext={zoom + '%'} min={25} max={200} value={zoom}
-        onChange={event => changeZoom(Number(event.currentTarget.value))}/>
-      <button type="button" title="放大" aria-label="放大" disabled={zoom >= 200} onClick={() => changeZoom(zoom + 10)}><Plus size={14}/></button>
-      <button type="button" title="恢复 100%" aria-label="恢复 100%" onClick={() => changeZoom(100)}>重置</button>
+    <div className="excel-workbook-zoom" data-open={zoomOpen || undefined} ref={zoomGroup}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !zoomOpen || !zoomTrigger.current?.getClientRects().length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setZoomOpen(false);
+        zoomTrigger.current.focus({ preventScroll: true });
+      }}>
+      <button type="button" className="excel-zoom-trigger" ref={zoomTrigger} title="工作表缩放"
+        aria-label={'工作表缩放 ' + zoom + '%'} aria-expanded={zoomOpen} aria-controls={gridId + '-zoom-controls'}
+        onClick={() => setZoomOpen(open => !open)}>{zoom}%</button>
+      <div className="excel-zoom-controls" id={gridId + '-zoom-controls'} role="group" aria-label="工作表缩放">
+        <output aria-live="polite">{zoom}%</output>
+        <button type="button" title="缩小" aria-label="缩小" disabled={zoom <= 25} onClick={() => changeZoom(zoom - 10)}><Minus size={14}/></button>
+        <input type="range" aria-label="缩放比例" aria-valuetext={zoom + '%'} min={25} max={200} value={zoom}
+          onChange={event => changeZoom(Number(event.currentTarget.value))}/>
+        <button type="button" title="放大" aria-label="放大" disabled={zoom >= 200} onClick={() => changeZoom(zoom + 10)}><Plus size={14}/></button>
+        <button type="button" title="恢复 100%" aria-label="恢复 100%" onClick={() => changeZoom(100)}>重置</button>
+      </div>
     </div>
   </div>;
 }

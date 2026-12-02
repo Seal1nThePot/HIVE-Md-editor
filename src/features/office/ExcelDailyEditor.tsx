@@ -4,7 +4,7 @@ import { fitTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
-import { ExcelDailyGrid, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, type ExcelAxisGuide } from './ExcelDailyGrid';
+import { ExcelDailyGrid, excelCellClip, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { ExcelQuickTools, type ExcelQuickToolStyle } from './ExcelQuickTools';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
@@ -295,6 +295,17 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const current = draftRef.current;
     if (!current) return true;
     if (composing.current || editor.busy) return false;
+    const field = current.source === 'bar' ? formulaBar.current : input.current;
+    const trigger = field?.ownerDocument.activeElement;
+    const applied = await applyDraft(current, fillSelection);
+    if (applied || !field?.isConnected || draftRef.current !== current || displayedSheet.current !== sheet.id) return applied;
+    const owner = field.ownerDocument;
+    // A control that was disabled while the draft was checked can leave focus on the document body.
+    if (owner.activeElement === trigger || owner.activeElement === owner.body) field.focus({ preventScroll: true });
+    return false;
+  }
+
+  async function applyDraft(current: Draft, fillSelection: boolean) {
     const origin = excelAddress(current.cell);
     const scalar = excelScalar(current.value);
     const bulk = fillSelection && rangeCellCount(range) > 1;
@@ -446,6 +457,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const frame = viewport.getBoundingClientRect();
     const bounds = cell.getBoundingClientRect();
     const scale = horizontal.scale;
+    const displayed = gridMerge(model, position)?.displayed ?? position;
+    const cutTop = vertical.tracks.find(track => track.index === displayed.row)?.cut ?? 0;
+    const cutLeft = horizontal.tracks.find(track => track.index === displayed.column)?.cut ?? 0;
+    target.style.clipPath = excelCellClip(cutTop / scale, cutLeft / scale) ?? '';
     target.style.left = ((bounds.left - frame.left) / scale) + 'px';
     target.style.top = ((bounds.top - frame.top) / scale) + 'px';
     target.style.width = (bounds.width / scale) + 'px';
@@ -721,14 +736,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const rect = anchor.getBoundingClientRect();
     if (composing.current || editor.busy) return;
     const request = ++contextRequest.current;
-    const pending = draftRef.current;
-    if (!await commitDraft()) {
-      if (pending && draftRef.current === pending && request === contextRequest.current && displayedSheet.current === sheet.id) {
-        if (pending.source === 'bar') formulaBar.current?.focus({ preventScroll: true });
-        else focusGrid();
-      }
-      return;
-    }
+    if (!await commitDraft()) return;
     if (request !== contextRequest.current || displayedSheet.current !== sheet.id || !anchor.isConnected) return;
     closeCellMenu();
     setQuickText(null);
@@ -1337,7 +1345,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         value={formulaValue} readOnly={!canWrite(active, true) || editor.busy}
         {...inputEvents('bar')} onFocus={expandFormula} onClick={expandFormula}
         onBlur={() => { space.current = null; if (!draftRef.current) setFormulaExpanded(false); }}/>
-      {draft && <>
+      {draft && <div className="excel-formula-actions">
         <ToolbarTooltip label="应用输入" description="将输入应用到当前单元格。" anchor=".excel-daily-formula">{trigger =>
           <button {...trigger} type="button" className="excel-formula-action" aria-label="应用输入" disabled={editor.busy}
             onClick={() => void commitDraft().then(ok => { if (ok) focusGrid(); })}>✓</button>}
@@ -1351,7 +1359,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
           <button {...trigger} type="button" className="excel-formula-action" aria-label="取消输入" disabled={editor.busy}
             onClick={() => { if (!composing.current) { updateDraft(null); focusGrid(); } }}>×</button>}
         </ToolbarTooltip>
-      </>}
+      </div>}
     </div>
     {notice && <p className="excel-daily-notice" role="status">{notice}</p>}
     {viewportFailed && <p className="excel-daily-notice excel-viewport-error" role="status">

@@ -58,7 +58,7 @@ export function cellLabels(cell: ExcelDailyCell | undefined) {
   return { text, title: formulaTooltip(cell, false) };
 }
 
-function clip(top: number, left: number) {
+export function excelCellClip(top: number, left: number) {
   return top || left ? `inset(${top}px 0 0 ${left}px)` : undefined;
 }
 
@@ -88,7 +88,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
     <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row}
       data-excel-axis-selected={headingSelected || undefined}
       title="双击自动行高，拖动移动，Alt+拖动交换" style={{ left: 0, top: rowTrack.start, width: horizontal.header,
-        height: rowTrack.size, zIndex: rowTrack.frozen ? 6 : 5, clipPath: clip(rowTrack.cut, 0) }}>{row}
+        height: rowTrack.size, zIndex: rowTrack.frozen ? 6 : 5, clipPath: excelCellClip(rowTrack.cut, 0) }}>{row}
       {sizingEnabled && <TrackDivider axis="row" index={row}/>}
     </th>
     {horizontal.tracks.map(columnTrack => {
@@ -132,7 +132,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
           height: rowTrack.frozen ? Math.min(height, vertical.bodyOrigin - rowTrack.start) : height,
           zIndex: frozen ? (rowTrack.frozen && columnTrack.frozen ? 4 : 3) : 1,
           ...excelCellBorderStyle(style?.borders, horizontal.scale),
-          clipPath: clip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
+          clipPath: excelCellClip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
           fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize === undefined ? undefined : style.fontSize * horizontal.scale,
           '--excel-cell-font-size': style?.fontSize === undefined ? undefined : style.fontSize + 'px',
           fontStyle: style?.italic ? 'italic' : undefined, textDecoration: cell?.richText ? undefined : excelTextDecoration(style),
@@ -218,7 +218,7 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
         return <th key={column} scope="col" role="columnheader" data-excel-axis="column" data-excel-index={column}
           data-excel-axis-selected={axisSelected('column', column) || undefined}
           title="双击自动列宽，拖动移动，Alt+拖动交换" style={{ left: track.start, top: 0, width: track.size, height: vertical.header,
-            zIndex: track.frozen ? 6 : 5, clipPath: clip(0, track.cut) }}>
+            zIndex: track.frozen ? 6 : 5, clipPath: excelCellClip(0, track.cut) }}>
           {excelColumnName(column)}
           {quickSort && column >= quickSort.range.left && column <= quickSort.range.right &&
             <button type="button" className="excel-header-sort"
