@@ -113,7 +113,8 @@ sealed partial class ExcelDailyWorkbook
                     ApplyConditionalFormatting(sheet.Document, args);
                 }
                 else affected = ExcelDailyEdit.Apply(sheet.Document, kind, args,
-                    kind is "sort" or "filter" or "replace" ? Strings() : null);
+                    kind is "sort" or "filter" or "replace" ? Strings() : null,
+                    date1904: kind == "sort" && workbookRoot.Child("workbookPr").Attr("date1904") is "1" or "true");
 
                 if (kind == "setCells" && args.TryGetProperty("wrapText", out var wrap))
                 {

@@ -1,0 +1,164 @@
+.excel-sort-dialog {
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: hidden;
+  color: var(--hive-popup-text);
+  background: var(--hive-popup-bg);
+  border: 1px solid var(--hive-popup-border);
+  border-radius: 8px;
+  box-shadow: var(--hive-popup-shadow);
+  font-size: calc(13px * var(--text-scale, 1));
+}
+
+.excel-sort-dialog::backdrop {
+  background: var(--hive-popup-overlay, rgb(0 0 0 / 42%));
+}
+
+.excel-sort-dialog > form {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100dvh - 26px);
+  padding: 14px;
+}
+
+.excel-sort-heading, .excel-sort-actions, .excel-sort-options, .excel-sort-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.excel-sort-heading {
+  justify-content: space-between;
+}
+
+.excel-sort-heading h2 {
+  margin: 0;
+  font-size: calc(16px * var(--text-scale, 1));
+}
+
+.excel-sort-heading span, .excel-sort-level-header, .excel-sort-priority, .excel-sort-message {
+  color: var(--hive-muted-text, var(--hive-popup-text));
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.excel-sort-dialog .secondary-button,
+.excel-sort-dialog .gold-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: inherit;
+}
+
+.excel-sort-header, .excel-sort-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.excel-sort-header {
+  margin-inline-start: auto;
+}
+
+.excel-sort-header input, .excel-sort-options input {
+  margin: 0;
+  accent-color: var(--hive-accent);
+}
+
+.excel-sort-options {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--hive-input-bg);
+}
+
+.excel-sort-levels {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--hive-popup-border);
+  border-radius: 5px;
+}
+
+.excel-sort-level-header, .excel-sort-level {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+}
+
+.excel-sort-level-header {
+  border-bottom: 1px solid var(--hive-popup-border);
+}
+
+.excel-sort-criteria {
+  box-sizing: border-box;
+  min-height: 0;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.excel-sort-level[data-active] {
+  background: color-mix(in srgb, var(--hive-accent) 15%, transparent);
+}
+
+.excel-sort-level select {
+  width: 100%;
+  min-width: 0;
+  padding: 4px;
+  color: var(--hive-input-text);
+  background: var(--hive-input-bg);
+  border: 1px solid var(--hive-input-border);
+  border-radius: 4px;
+  font: inherit;
+}
+
+.excel-sort-basis {
+  overflow-wrap: anywhere;
+}
+
+.excel-sort-message {
+  flex: none;
+  margin: 0;
+}
+
+.excel-sort-error {
+  color: var(--hive-danger);
+}
+
+.excel-sort-footer {
+  justify-content: flex-end;
+}
+
+@media (max-width: 440px) {
+  .excel-sort-dialog > form {
+    gap: 8px;
+    padding: 9px;
+  }
+
+  .excel-sort-level-header, .excel-sort-level {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr) minmax(0, 1fr);
+  }
+
+  .excel-sort-level-header > :first-child {
+    display: none;
+  }
+
+  .excel-sort-priority {
+    grid-column: 1 / -1;
+  }
+
+  .excel-sort-header {
+    margin-inline-start: 0;
+  }
+}

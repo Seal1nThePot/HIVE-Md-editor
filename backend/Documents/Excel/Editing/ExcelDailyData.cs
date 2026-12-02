@@ -43,12 +43,23 @@ internal static partial class ExcelDailyEdit
         };
     }
 
-    static Scalar ReadKey(XElement? cell, IReadOnlyList<string>? sharedStrings)
+    static readonly string[] SortDateFormats = ["yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mmK"];
+
+    static Scalar ReadSortKey(XElement? cell, IReadOnlyList<string>? sharedStrings, bool date1904)
     {
         Require(cell is null || Element(cell, "f") is null &&
             cell.Attribute("cm") is null && cell.Attribute("vm") is null,
             "排序和筛选暂时只支持直接输入的数据列。公式结果可能还未重算。", 409);
-        return ReadScalar(cell, sharedStrings);
+        var scalar = ReadScalar(cell, sharedStrings);
+        if (scalar.Kind != ScalarKind.Text) return scalar;
+        if (scalar.Text.Length == 0) return new(ScalarKind.Blank, "");
+        if (cell?.Attribute("t")?.Value != "d" || !DateTimeOffset.TryParseExact(scalar.Text, SortDateFormats,
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) return scalar;
+
+        // Normal date cells store numeric serials. Compare ISO date cells on that same scale.
+        var epoch = date1904 ? new DateTime(1904, 1, 1) : new DateTime(1899, 12, 31);
+        var serial = (date.UtcDateTime - epoch).TotalDays;
+        return new(ScalarKind.Number, scalar.Text, serial + (!date1904 && serial >= 60 ? 1 : 0));
     }
     static Scalar ReadShared(string indexText, IReadOnlyList<string>? sharedStrings)
     {
@@ -58,30 +69,73 @@ internal static partial class ExcelDailyEdit
         return new(ScalarKind.Text, sharedStrings[index]);
     }
 
-    static IReadOnlyList<string> Sort(XElement sheet, JsonElement args, IReadOnlyList<string>? sharedStrings)
+    readonly record struct SortCriterion(int Column, bool Descending);
+
+    static SortCriterion[] ReadSortCriteria(JsonElement args, CellRange range)
+    {
+        SortCriterion Criterion(JsonElement value) => new(ReadInt(value, "keyColumn", range.Start.Column, range.End.Column),
+            ReadBool(value, "descending"));
+
+        var configured = Property(args, "criteria");
+        if (configured.ValueKind == JsonValueKind.Undefined) return [Criterion(args)];
+        Require(configured.ValueKind == JsonValueKind.Array && configured.GetArrayLength() is > 0 and <= MaxColumns,
+            "请至少添加一条排序条件。排序条件数量不能超过工作表列数。");
+        Require(Property(args, "keyColumn").ValueKind == JsonValueKind.Undefined &&
+            Property(args, "descending").ValueKind == JsonValueKind.Undefined, "请使用同一种排序参数格式。");
+
+        var criteria = new List<SortCriterion>();
+        var columns = new HashSet<int>();
+        foreach (var value in configured.EnumerateArray())
+        {
+            Object(value);
+            var criterion = Criterion(value);
+            // A duplicate column never breaks a tie after its first comparison.
+            if (columns.Add(criterion.Column)) criteria.Add(criterion);
+        }
+        return criteria.ToArray();
+    }
+
+    static IReadOnlyList<string> Sort(XElement sheet, JsonElement args, IReadOnlyList<string>? sharedStrings, bool date1904)
     {
         var range = Range(ReadString(args, "range"));
-        var key = ReadInt(args, "keyColumn", range.Start.Column, range.End.Column);
-        var descending = ReadBool(args, "descending");
+        var criteria = ReadSortCriteria(args, range);
         var header = ReadBool(args, "header");
+        var textComparer = ReadBool(args, "caseSensitive") ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         var firstDataRow = range.Start.Row + (header ? 1 : 0);
         Require(firstDataRow < range.End.Row && range.Count <= MaxCellsPerOperation, "请选择要排序的多个数据行。");
         var grid = new Grid(sheet);
         Require(!Merges(sheet).Any(merge => merge.Range.Overlaps(range)) &&
             !SpecialFormulaRanges(grid).Any(range.Overlaps), UnsafeCell, 409);
         RequireSortStructure(sheet, range);
+        if (ReadBool(args, "completeRecords")) RequireCompleteSortRecords(sheet, grid, range, sharedStrings);
 
-        var ordered = Enumerable.Range(firstDataRow, range.End.Row - firstDataRow + 1)
-            .Select(row => (Row: row, SortValue: ReadKey(grid.Get(new(row, key)), sharedStrings)))
-            .OrderBy(item => item.SortValue.Kind == ScalarKind.Blank)
-            .ThenBy(item => item.SortValue, Comparer<Scalar>.Create((left, right) =>
-                descending ? CompareScalars(right, left) : CompareScalars(left, right)))
-            .ToArray();
+        var ordered = Enumerable.Range(firstDataRow, range.End.Row - firstDataRow + 1).ToArray();
+        var keys = new Scalar[ordered.Length * criteria.Length];
+        foreach (var row in ordered)
+            for (var index = 0; index < criteria.Length; index++)
+                keys[(row - firstDataRow) * criteria.Length + index] = ReadSortKey(
+                    grid.Get(new(row, criteria[index].Column)), sharedStrings, date1904);
+
+        System.Array.Sort(ordered, (leftRow, rightRow) =>
+        {
+            var leftStart = (leftRow - firstDataRow) * criteria.Length;
+            var rightStart = (rightRow - firstDataRow) * criteria.Length;
+            for (var index = 0; index < criteria.Length; index++)
+            {
+                var left = keys[leftStart + index];
+                var right = keys[rightStart + index];
+                var blankOrder = (left.Kind == ScalarKind.Blank).CompareTo(right.Kind == ScalarKind.Blank);
+                if (blankOrder != 0) return blankOrder;
+                var comparison = criteria[index].Descending ? CompareScalars(right, left, textComparer) : CompareScalars(left, right, textComparer);
+                if (comparison != 0) return comparison;
+            }
+            return leftRow.CompareTo(rightRow);
+        });
         var changes = new Dictionary<Point, XElement?>();
         for (var i = 0; i < ordered.Length; i++)
         {
             var destination = firstDataRow + i;
-            var source = ordered[i].Row;
+            var source = ordered[i];
             if (source == destination) continue;
             for (var column = range.Start.Column; column <= range.End.Column; column++)
             {
@@ -103,12 +157,12 @@ internal static partial class ExcelDailyEdit
         return WriteCells(grid, changes);
     }
 
-    static int CompareScalars(Scalar left, Scalar right)
+    static int CompareScalars(Scalar left, Scalar right, StringComparer textComparer)
     {
         var kind = left.Kind.CompareTo(right.Kind);
         if (kind != 0) return kind;
         return left.Kind is ScalarKind.Number or ScalarKind.Boolean ? left.Number.CompareTo(right.Number) :
-            StringComparer.OrdinalIgnoreCase.Compare(left.Text, right.Text);
+            textComparer.Compare(left.Text, right.Text);
     }
 
     static void RequireSortStructure(XElement sheet, CellRange sort)
@@ -120,6 +174,45 @@ internal static partial class ExcelDailyEdit
         foreach (var link in Element(sheet, "hyperlinks")?.Elements(sheet.Name.Namespace + "hyperlink") ?? [])
             Require(!Range(link.Attribute("ref")?.Value ?? "").Overlaps(sort), "排序范围包含超链接，无法安全排序。", 409);
     }
+
+    static void RequireCompleteSortRecords(XElement sheet, Grid grid, CellRange range, IReadOnlyList<string>? sharedStrings)
+    {
+        const string hidden = "选区包含隐藏的行或列。请选择连续可见的区域后重试。";
+        const string partial = "选区左右仍有相邻数据。请扩展选区以包含每条完整记录后重试。";
+        var format = Element(sheet, "sheetFormatPr");
+        var rowsHiddenByDefault = format.Attr("zeroHeight") is "1" or "true" || format.Attr("defaultRowHeight").Number() is <= 0;
+        var visibleRowOverrides = 0;
+        foreach (var (number, row) in grid.Rows)
+        {
+            if (number < range.Start.Row) continue;
+            if (number > range.End.Row) break;
+            var height = row.Attr("ht").Number();
+            Require(!IsHidden(row) && height is not <= 0, hidden, 409);
+            if (height is > 0) visibleRowOverrides++;
+            Require((range.Start.Column == 1 || !HasSortBoundaryValue(grid.Get(new(number, range.Start.Column - 1)), sharedStrings)) &&
+                (range.End.Column == MaxColumns || !HasSortBoundaryValue(grid.Get(new(number, range.End.Column + 1)), sharedStrings)), partial, 409);
+        }
+        Require(!rowsHiddenByDefault || visibleRowOverrides == range.End.Row - range.Start.Row + 1, hidden, 409);
+
+        var visibleColumnOverrides = format.Attr("defaultColWidth").Number() is <= 0
+            ? new bool[range.End.Column - range.Start.Column + 1] : null;
+        foreach (var column in Element(sheet, "cols").Children("col"))
+        {
+            var min = Math.Max(1, column.Attr("min").Integer(1));
+            var max = Math.Min(MaxColumns, column.Attr("max").Integer(min));
+            var first = Math.Max(min, range.Start.Column);
+            var last = Math.Min(max, range.End.Column);
+            if (last < first) continue;
+            var width = column.Attr("width").Number();
+            Require(column.Attr("hidden") is not ("1" or "true") && width is not <= 0, hidden, 409);
+            if (visibleColumnOverrides is not null && width is > 0)
+                System.Array.Fill(visibleColumnOverrides, true, first - range.Start.Column, last - first + 1);
+        }
+        Require(visibleColumnOverrides is null || visibleColumnOverrides.All(visible => visible), hidden, 409);
+    }
+
+    static bool HasSortBoundaryValue(XElement? cell, IReadOnlyList<string>? sharedStrings) =>
+        cell is not null && (Element(cell, "f") is not null || ReadScalar(cell, sharedStrings).Text.Length > 0);
 
     static void AllowEditingMetadata(XElement sheet)
     {

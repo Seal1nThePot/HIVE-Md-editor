@@ -27,7 +27,8 @@ internal static partial class ExcelDailyEdit
         "legacyDrawingHF", "picture", "oleObjects", "controls", "webPublishItems", "tableParts", "extLst",
     ];
 
-    internal static IReadOnlyList<string> Apply(XDocument worksheet, string kind, JsonElement args, IReadOnlyList<string>? sharedStrings = null)
+    internal static IReadOnlyList<string> Apply(XDocument worksheet, string kind, JsonElement args,
+        IReadOnlyList<string>? sharedStrings = null, bool date1904 = false)
     {
         var sheet = EditableWorksheet(worksheet);
         Object(args);
@@ -42,7 +43,7 @@ internal static partial class ExcelDailyEdit
             "freeze" => Layout(() => Freeze(sheet, args)),
             "merge" => Merge(sheet, Range(ReadString(args, "range"))),
             "split" => Layout(() => Split(sheet, Range(ReadString(args, "range")))),
-            "sort" => Sort(sheet, args, sharedStrings),
+            "sort" => Sort(sheet, args, sharedStrings, date1904),
             "filter" => Layout(() => Filter(sheet, args, sharedStrings)),
             "validation" => Layout(() => ChangeValidation(sheet, args)),
             "replace" => Replace(sheet, args, sharedStrings),
