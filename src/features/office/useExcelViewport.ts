@@ -74,7 +74,7 @@ function rememberGeometry(previous: Geometry | undefined, windows: ExcelViewport
     defaultWidth: source?.defaultWidth ?? previous?.defaultWidth, freeze: source?.freeze ?? previous?.freeze };
 }
 
-export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorModel) {
+export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorModel, previousGeneration?: number) {
   const [cache, setCache] = useState<Cache>(() => new Map());
   const [failure, setFailure] = useState<{ scope: string; requests: string }>();
   const [retry, setRetry] = useState(0);
@@ -82,11 +82,22 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
   const geometry = useRef(new Map<string, Geometry>());
   const scope = `${sheet.id}/${editor.generation}/${editor.revision}/`;
   const request = editor.viewport;
+  const previousScope = previousGeneration === undefined ? undefined : sheet.id + '/' + previousGeneration + '/' + editor.revision + '/';
   const windows = useMemo(() => {
     const result = new Map<string, ExcelViewport>();
     for (const [key, window] of cache) if (key.startsWith(scope)) result.set(key.slice(scope.length), window);
     return result;
   }, [cache, scope]);
+
+  const earlierWindows = useMemo(() => {
+    const result = new Map<string, ExcelViewport>();
+    if (previousScope && previousScope !== scope) {
+      for (const [key, window] of cache) {
+        if (key.startsWith(previousScope)) result.set(key.slice(previousScope.length), window);
+      }
+    }
+    return result;
+  }, [cache, previousScope, scope]);
 
   const load = useCallback((requests: string) => {
     const controller = new AbortController();
@@ -135,12 +146,24 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
     const defaultHeight = source?.defaultHeight ?? prior?.defaultHeight ?? 23;
     const merged = new Map(sheet.merges.map(merge => [merge.row + ',' + merge.column, merge]));
     const cells = new Map(sheet.cells.map(cell => [cell.row + ':' + cell.column, cell]));
-    const widths = { ...sheet.widths, ...source?.widths };
-    const heights = { ...sheet.heights, ...source?.heights };
+    const previous = previousScope ? geometry.current.get(previousScope) : undefined;
+    const widths = { ...previous?.widths, ...sheet.widths, ...source?.widths };
+    const heights = { ...previous?.heights, ...sheet.heights, ...source?.heights };
     const manualRows = new Set([...(sheet.manualRows ?? []), ...(source?.manualRows ?? [])]);
     const hiddenRows = new Set([...sheet.hiddenRows, ...(source?.hiddenRows ?? [])]);
     const hiddenColumns = new Set([...sheet.hiddenColumns, ...(source?.hiddenColumns ?? [])]);
     const blocked: ExcelViewport['merges'] = [];
+    const retained = new Set([...earlierWindows].filter(([key]) => !windows.has(key)).map(([, page]) => page));
+    for (const window of retained) {
+      for (const merge of window.merges) {
+        const address = merge.row + ',' + merge.column;
+        if (!merged.has(address)) merged.set(address, merge);
+      }
+      for (const cell of window.cells) {
+        if (cell.row > EXCEL_PREVIEW_ROWS || cell.column > EXCEL_PREVIEW_COLUMNS) cells.set(cell.row + ':' + cell.column, cell);
+      }
+      if (window.blocked) blocked.push(...window.blocked);
+    }
     for (const window of new Set(windows.values())) {
       for (const merge of window.merges) merged.set(merge.row + ',' + merge.column, merge);
       for (const cell of window.cells) cells.set(cell.row + ':' + cell.column, cell);
@@ -148,7 +171,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
     }
     return { sheet: { ...sheet, cells: [...cells.values()], merges: [...merged.values()], widths, heights, manualRows: [...manualRows], hiddenRows: [...hiddenRows],
       hiddenColumns: [...hiddenColumns], freeze: source?.freeze ?? sheet.freeze, defaultWidth, defaultHeight }, defaultWidth, defaultHeight, blocked, cells };
-  }, [sheet, windows, scope]);
+  }, [sheet, windows, earlierWindows, scope, previousScope]);
 
   function known(range: ExcelRange) {
     if (base(range)) return true;
@@ -164,6 +187,8 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
   const knowsCell = (position: ExcelPosition) => base({ top: position.row, left: position.column, bottom: position.row, right: position.column }) ||
     windows.has(start(position.row, TILE_ROWS) + ',' + start(position.column, TILE_COLUMNS));
 
-  return { ...data, known, knowsCell, load, failed: (key: string) => failure?.scope === scope && failure.requests === key,
+  const displaysCell = (position: ExcelPosition) => knowsCell(position) ||
+    earlierWindows.has(start(position.row, TILE_ROWS) + ',' + start(position.column, TILE_COLUMNS));
+  return { ...data, known, knowsCell, displaysCell, load, loaded: (keys: string) => keys.split('|').every(key => windows.has(key)), failed: (key: string) => failure?.scope === scope && failure.requests === key,
     retry: () => setRetry(count => count + 1) };
 }

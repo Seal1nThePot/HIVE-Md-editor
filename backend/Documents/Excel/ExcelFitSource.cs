@@ -105,7 +105,7 @@ sealed partial class ExcelPreview
             if (cell.Text.Length == 0 || cell.FormulaStatus is "skipped" or "unverified") continue;
             entries.Add(new(rows ? point.Row : point.Column, cell.Text, wrap != null || cell.Style?.Wrap == true, cell.Style?.Bold == true,
                 cell.Style?.Italic == true, rows ? mergedWidths.GetValueOrDefault(point, widths[point.Column]) : null,
-                cell.Style?.FontFamily, cell.Style?.FontSize));
+                cell.Style?.FontFamily ?? defaultFontFamily, cell.Style?.FontSize ?? defaultFontSize));
         }
         return new(request.SheetId, request.Axis, generation, revision, defaultPixels,
             tracks.OrderBy(track => track.Key).Select(track => new ExcelFitTrack(track.Key, track.Value)).ToArray(), entries);

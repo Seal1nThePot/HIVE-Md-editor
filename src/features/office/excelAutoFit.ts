@@ -6,7 +6,7 @@ import { DEFAULT_EXCEL_FONT_FAMILY, DEFAULT_EXCEL_FONT_SIZE, EXCEL_CELL_LINE_HEI
 import { EXCEL_COLUMNS, EXCEL_ROWS, excelAxis } from './excelVirtualGeometry';
 import { trackDimensions } from './useExcelTrackSizing';
 
-type Overrides = { texts?: ReadonlyMap<string, string>; wrapRange?: ExcelRange; growOnly?: boolean };
+type Overrides = { texts?: ReadonlyMap<string, string>; wrapRange?: ExcelRange; growOnly?: boolean; defaultFont?: FontMetrics };
 type FontMetrics = { bold?: boolean; italic?: boolean; fontFamily?: string; fontSize?: number };
 const trackCap = (axis: ExcelAxis) => axis === 'row' ? 300 : 100;
 
@@ -122,7 +122,8 @@ export function fitTracks(owner: Document, sheet: ExcelDailySheet, axis: ExcelAx
     if (!adjustable.length) return;
     const right = merge?.lastColumn ?? at.column;
     const width = wrap ? Math.max(1, columns.offset(right + 1) - columns.offset(at.column) - 11) : 0;
-    const pixels = ruler.measure(row, text, width, font);
+    const metrics = { ...font, fontFamily: font?.fontFamily ?? overrides.defaultFont?.fontFamily, fontSize: font?.fontSize ?? overrides.defaultFont?.fontSize };
+    const pixels = ruler.measure(row, text, width, metrics);
     if (first === last) sizes.set(first, Math.max(sizes.get(first)!, pixels));
     else spans.push({ adjustable, pixels, fixed: tracks.offset(last + 1) - tracks.offset(first) -
       adjustable.reduce((total, index) => total + tracks.size(index), 0) });

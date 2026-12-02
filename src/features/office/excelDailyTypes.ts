@@ -24,6 +24,12 @@ export type ExcelDailyCell = ExcelCell & {
   readonly raw?: { type: ExcelScalarType | 'error'; value: string };
   readonly conditionalStyle?: { fill?: string; color?: string };
 };
+export type ExcelFormatPatch = {
+  range: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; wrapText?: boolean;
+  fontFamily?: string; fontSize?: number; horizontalAlignment?: 'left' | 'center' | 'right';
+  verticalAlignment?: 'top' | 'center' | 'bottom'; textColor?: string; fillColor?: string;
+};
+
 export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {
   id: string;
   editable: boolean;

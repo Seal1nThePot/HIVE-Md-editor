@@ -12,11 +12,19 @@
 }
 
 .excel-daily-actions { flex-wrap: wrap; }
-.excel-daily-formula { min-height: 32px; }
+.excel-daily-formula { min-height: 32px; align-items: flex-start; }
 .excel-daily-formula .excel-daily-address { flex: 0 0 7rem; width: 7rem; }
 .excel-daily-formula label { padding: 0 .25rem; font: italic 1rem Georgia, serif; }
-.excel-daily-formula textarea { flex: 1; resize: vertical; min-height: 1.5rem; max-height: 10rem; }
-.excel-daily-confirm { display: flex; gap: 4px; }
+.excel-daily-formula textarea {
+  flex: 1;
+  box-sizing: border-box;
+  resize: none;
+  min-height: 1.5rem;
+  max-height: min(12rem, 35vh);
+  line-height: 1.35;
+}
+.excel-daily-formula textarea[data-expanded] { min-height: 4rem; }
+.excel-daily-formula .excel-formula-action { min-width: 25px; height: 25px; font-size: 1rem; line-height: 1; }
 
 .excel-daily-actions button,
 .excel-daily-formula button,
@@ -245,7 +253,7 @@
   min-width: 0;
 }
 .excel-ribbon-tabs { overflow-x: auto; scrollbar-width: thin; }
-.excel-ribbon-tabs > button, .excel-history > button { flex: none; white-space: nowrap; }
+.excel-ribbon-tabs > button { flex: none; white-space: nowrap; }
 .excel-daily-actions { flex-wrap: nowrap; }
 .excel-ribbon-heading { justify-content: space-between; }
 .excel-ribbon-heading .excel-ribbon-tabs > button { border-color: transparent; background: transparent; }
@@ -254,11 +262,51 @@
   border-bottom-color: var(--hive-accent);
   background: var(--hive-popup-bg);
 }
-.excel-history { display: flex; gap: 4px; align-items: center; flex: none; }
 .excel-daily-command-groups { flex: none; flex-wrap: nowrap; }
-.excel-ribbon-band { flex: 1 1 auto; min-width: 0; min-height: 52px; gap: 6px; align-items: stretch; }
-.excel-ribbon-group { display: flex; align-items: center; gap: 2px; flex: none; padding-inline-end: 6px; border-inline-end: 1px solid var(--hive-ribbon-border); }
+.excel-ribbon-band { flex: 1 1 auto; flex-wrap: wrap; min-width: 0; min-height: 52px; gap: 6px; align-items: stretch; }
+.excel-ribbon-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-inline-end: 6px;
+  border-inline-end: 1px solid var(--hive-ribbon-border);
+}
 .excel-ribbon-group:last-child { border-inline-end: 0; }
+.excel-ribbon-group-tools { display: flex; align-items: center; gap: 2px; width: max-content; }
+.excel-ribbon-group-tools.excel-ribbon-stack { align-items: stretch; }
+.excel-ribbon-group:not([data-collapsed]) .excel-ribbon-group-trigger,
+.excel-ribbon-group[data-collapsed]:not([data-group-open]) .excel-ribbon-group-tools {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.excel-ribbon-group[data-group-open] { z-index: 14; }
+.excel-ribbon-group[data-group-open] .excel-ribbon-group-tools {
+  position: absolute;
+  inset: var(--excel-group-top, calc(100% + 4px)) auto auto var(--excel-group-left, 0);
+  min-width: max-content;
+  padding: 5px;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 5px;
+  background: var(--hive-popup-bg, #25272a);
+  box-shadow: 0 5px 16px #0004;
+}
+.excel-daily-actions .excel-ribbon-group-trigger { min-height: 42px; }
+.excel-ribbon-group-trigger > svg:last-child { width: 10px; height: 10px; }
+.excel-ribbon-field {
+  box-sizing: border-box;
+  width: 93px;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 4px;
+  background: var(--hive-popup-bg);
+  color: inherit;
+  font: inherit;
+}
+.excel-ribbon-point-size { width: 40px; text-align: center; }
 .excel-ribbon-stack { display: flex; flex-direction: column; align-items: stretch; align-self: center; gap: 3px; }
 .excel-ribbon-row { display: flex; align-items: center; gap: 2px; }
 .excel-daily-actions .excel-ribbon-button, .excel-ribbon-color-picker {
@@ -302,9 +350,6 @@
 .excel-ribbon-select select { appearance: none; width: 100%; height: 24px; padding: 0 16px 0 5px; border: 1px solid var(--hive-ribbon-border);
   border-radius: 4px; color: inherit; background: var(--hive-popup-bg); font: inherit; }
 .excel-ribbon-select > .excel-ribbon-icon { position: absolute; right: 4px; top: 7px; width: 10px; height: 10px; pointer-events: none; }
-.excel-ribbon-overflow-item { border-bottom: 1px solid var(--hive-ribbon-border); padding-bottom: 3px; }
-.excel-ribbon-overflow-item summary { padding: 3px 0; cursor: pointer; }
-.excel-ribbon-overflow-item summary .excel-ribbon-icon { display: inline-block; vertical-align: middle; margin-inline-end: 4px; }
 
 .excel-workbook-footer {
   flex: none;

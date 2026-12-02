@@ -59,9 +59,12 @@ function clip(top: number, left: number) {
   return top || left ? `inset(${top}px 0 0 ${left}px)` : undefined;
 }
 
+export type ExcelPaintFormat = { range: ExcelRange; apply: (style: ExcelDailyCell['style']) => ExcelDailyCell['style'] };
+
 type GridRow = {
   headingSelected: boolean;
   sizingEnabled: boolean;
+  paintFormat?: ExcelPaintFormat;
   model: ExcelGridModel; sheet: ExcelDailySheet; row: number; selection?: ExcelRange; cut?: ExcelRange; active?: ExcelPosition; id: string;
   filter?: GridFilter;
   validation?: GridValidation;
@@ -77,7 +80,7 @@ function TrackDivider({ axis, index }: { axis: ExcelAxis; index: number }) {
     aria-hidden="true" title={axis === 'row' ? '拖动调整行高，双击自动适应' : '拖动调整列宽，双击自动适应'}/>;
 }
 const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, cut, active, id, headingSelected, filter, validation,
-  sizingEnabled, rowTrack, vertical, horizontal, ready }: GridRow) {
+  sizingEnabled, paintFormat, rowTrack, vertical, horizontal, ready }: GridRow) {
   return <tr role="row" aria-rowindex={row} style={{ height: rowTrack.size }}>
     <th scope="row" role="rowheader" data-excel-axis="row" data-excel-index={row}
       data-excel-axis-selected={headingSelected || undefined}
@@ -96,7 +99,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
       const position = merge?.original ?? displayed;
       const address = excelAddress(position);
       const cell = gridCell(model, position);
-      const style = cell?.style;
+      const style = paintFormat && containsPosition(paintFormat.range, position) ? paintFormat.apply(cell?.style) : cell?.style;
       const conditional = cell?.conditionalStyle;
       const isActive = active && sameExcelPosition(active, position);
       const canFilter = filter && column >= filter.first && column <= filter.last;
@@ -142,7 +145,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
   </tr>;
 }, (previous, next) => previous.id === next.id && previous.sheet === next.sheet && previous.model === next.model &&
   previous.horizontal === next.horizontal && previous.vertical === next.vertical && previous.ready === next.ready &&
-  previous.filter === next.filter && previous.validation === next.validation &&
+  previous.filter === next.filter && previous.validation === next.validation && previous.paintFormat === next.paintFormat &&
   previous.row === next.row && previous.headingSelected === next.headingSelected && previous.sizingEnabled === next.sizingEnabled &&
   previous.active?.row === next.active?.row && previous.active?.column === next.active?.column &&
   previous.selection?.left === next.selection?.left && previous.selection?.right === next.selection?.right &&
@@ -171,6 +174,7 @@ type ExcelGridProps = {
   root: RefObject<HTMLDivElement | null>;
   panning: boolean;
   sizing?: ExcelTrackSizing;
+  paintFormat?: ExcelPaintFormat;
   defaultFontFamily?: string;
   defaultFontSize?: number;
   events: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' |
@@ -179,7 +183,7 @@ type ExcelGridProps = {
 };
 
 export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort, filter, validation,
-  vertical, horizontal, bounds, ready, panning, sizing, defaultFontFamily, defaultFontSize }: ExcelGridProps) {
+  vertical, horizontal, bounds, ready, panning, sizing, paintFormat, defaultFontFamily, defaultFontSize }: ExcelGridProps) {
   const resize = useExcelTrackSizing(sheet.id, vertical, horizontal, bounds, axisSelection, sizing);
   const axisSelected = (axis: ExcelAxis, index: number) => axisSelection?.axis === axis &&
     index >= axisSelection.start && index < axisSelection.start + axisSelection.count;
@@ -219,7 +223,7 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
         const row = track.index;
         return <ExcelGridRow key={row} id={id} row={row} rowTrack={track} vertical={vertical} horizontal={horizontal}
           ready={ready} model={model} sheet={sheet} headingSelected={axisSelected('row', row)}
-          sizingEnabled={resize.enabled}
+          sizingEnabled={resize.enabled} paintFormat={paintFormat && row >= paintFormat.range.top && row <= paintFormat.range.bottom ? paintFormat : undefined}
           filter={filter?.row === row ? filter : undefined} validation={row === (gridMerge(model, active)?.displayed.row ?? active.row) ? validation : undefined}
           selection={row >= selection.top && row <= selection.bottom ? selection : undefined}
           cut={cut && row >= cut.top && row <= cut.bottom ? cut : undefined}
