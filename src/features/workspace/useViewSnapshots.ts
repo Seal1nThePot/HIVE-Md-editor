@@ -7,6 +7,7 @@ import type { EditorSession } from '../editor/editorSessionTypes';
 import { makeState } from '../editor/Editor';
 import { matchesViewEditor, omitTransientDocumentTabs, remapViewLayout, type ViewPreset, type ViewSnapshot } from './viewPresets';
 import type { usePanelWorkspace } from './usePanelWorkspace';
+import { PRIMARY_EDITOR } from './workspacePolicy';
 
 const uid = () => crypto.randomUUID();
 
@@ -41,6 +42,7 @@ type ViewSnapshotsOptions = {
 export function useViewSnapshots({ workspace, sessions, activeSession, bindings, activateEditor, api, appearance, statusPreferences, appAlive, viewApplying, switching, fileBusy, filter, setFilter, collapsed, setCollapsed, redraw }: ViewSnapshotsOptions) {
     function captureView(): ViewSnapshot {
         const transientTabs=new Set([...sessions.current.values()].filter(session=>session.external||session.plainText||session.office).map(session=>session.id));
+        const transientPrimary=transientTabs.delete(PRIMARY_EDITOR);
         const layout = omitTransientDocumentTabs(workspace.capture(),transientTabs);
         const activeEditor=sessions.current.get(activeSession.current)?.trashPreview||transientTabs.has(activeSession.current)?
             [...layout.open,...layout.minimized].find(id=>sessions.current.has(id))??'editor':activeSession.current;
@@ -48,6 +50,8 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
         return {
             layout,
             editors: [...sessions.current.values()].filter(session => !session.trashPreview&&!transientTabs.has(session.id)&&included.has(session.id)).map(session => {
+                if(transientPrimary&&session.id===PRIMARY_EDITOR)
+                    return {id:session.id,file:null,anchor:0,head:0,scrollTop:0,landing:true,typewriter:!!session.typewriter,displayMode:session.displayMode||'live'};
                 captureEditorView(session);
                 const state = session.view?.state || session.state, range = state?.selection.main;
                 return { id: session.id, file: session.disk?.path || null, imagePath:session.imagePath, anchor: range?.anchor || 0, head: range?.head || 0, scrollTop: session.restoreScroll ?? 0,scrollLeft:session.restoreScrollLeft??0, typewriter: !!session.typewriter, displayMode: session.displayMode || 'live', landing: !!session.landing };
@@ -70,9 +74,12 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
             if (fileBusy || switching.current)
                 throw new Error('文件正在载入或保存，请稍后应用视图。');
             const mapping = new Map<string, string>(), used = new Set<string>(), created: EditorSession[] = [], missing = new Set<string>();
+            const matchesDescriptor=(session:EditorSession,descriptor:ViewSnapshot['editors'][number]) =>
+                matchesViewEditor(session,descriptor) ||
+                session.id===PRIMARY_EDITOR&&descriptor.id===PRIMARY_EDITOR&&!!descriptor.landing&&!!session.plainText;
             for (const descriptor of saved.editors) {
-                const same = [...sessions.current.values()].find(session => !used.has(session.id) && session.id === descriptor.id && matchesViewEditor(session, descriptor))
-                    || [...sessions.current.values()].find(session => !used.has(session.id) && matchesViewEditor(session, descriptor));
+                const same = [...sessions.current.values()].find(session => !used.has(session.id) && session.id === descriptor.id && matchesDescriptor(session, descriptor))
+                    || [...sessions.current.values()].find(session => !used.has(session.id) && matchesDescriptor(session, descriptor));
                 const id = same?.id || 'editor:' + uid();
                 mapping.set(descriptor.id, id);
                 used.add(id);
@@ -93,7 +100,7 @@ export function useViewSnapshots({ workspace, sessions, activeSession, bindings,
                 throw new Error('写作空间已经变化，请重新选择视图。');
             for (const descriptor of saved.editors) {
                 const existing = sessions.current.get(mapping.get(descriptor.id)!);
-                if (existing && !matchesViewEditor(existing, descriptor))
+                if (existing && !matchesDescriptor(existing, descriptor))
                     throw new Error('打开的文档已变化，请重新应用视图。');
             }
             for (const descriptor of saved.editors) {

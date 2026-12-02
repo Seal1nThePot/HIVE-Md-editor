@@ -9,8 +9,8 @@ import { normalizeStatus, type StatusKey, type CountMode } from '../editor/statu
 
 export type ViewEditor={id:string;file:string|null;anchor:number;head:number;scrollTop:number;scrollLeft?:number;imagePath?:string;typewriter?:boolean;displayMode?:EditorDisplayMode;landing?:boolean};
 // A saved blank tab must never reuse an untitled manuscript buffer.
-export function matchesViewEditor(session:{disk:{path:string}|null;landing?:boolean;imagePath?:string;trashPreview?:unknown;external?:unknown;plainText?:unknown},descriptor:ViewEditor){
-  return !session.trashPreview&&!session.external&&!session.plainText&&(session.disk?.path||null)===descriptor.file&&!!session.landing===!!descriptor.landing&&(session.imagePath||null)===(descriptor.imagePath||null);
+export function matchesViewEditor(session:{disk:{path:string}|null;landing?:boolean;imagePath?:string;trashPreview?:unknown;external?:unknown;plainText?:unknown;office?:boolean},descriptor:ViewEditor){
+  return !session.trashPreview&&!session.external&&!session.plainText&&!session.office&&(session.disk?.path||null)===descriptor.file&&!!session.landing===!!descriptor.landing&&(session.imagePath||null)===(descriptor.imagePath||null);
 }
 
 export function omitTransientDocumentTabs(layout:WorkspaceLayout,transientTabs=new Set<string>()):WorkspaceLayout {

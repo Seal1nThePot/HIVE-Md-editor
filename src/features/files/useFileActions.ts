@@ -115,6 +115,11 @@ export function useFileActions(options: FileActionsOptions) {
     }
     const landingIsUsable = (id: string, owner?: Document) =>
         options.canUseLanding?.(id, owner) ?? !!sessions.current.get(id)?.landing;
+    const requireLanding = (id: string, owner?: Document) => {
+        if(landingIsUsable(id,owner))return true;
+        setError('等待读取时目标标签或窗口已变化，请完成当前输入后重新打开。');
+        return false;
+    };
     function addOpenedTab(session: EditorSession, parent: string) {
         sessions.current.set(session.id, session);
         if (workspace.openDocumentTab(session.id, parent) === 'succeeded') return;
@@ -146,7 +151,7 @@ export function useFileActions(options: FileActionsOptions) {
     }
     function showFile(data: DiskFile, targetId = activeSession.current) {
         let session=sessions.current.get(targetId);if(!session)return;
-        if(session.trashPreview||session.external||session.plainText){
+        if(session.trashPreview||session.external||session.plainText||session.office){
             const parent=targetId;
             targetId='editor:'+uid();
             session={id:targetId,disk:null,state:null,view:null,dirty:false};
@@ -206,7 +211,7 @@ export function useFileActions(options: FileActionsOptions) {
         finally{ticket.cancel();}
     }
     function safeSwitch(action: () => void) {
-        if (sessions.current.get(activeSession.current)?.dirty)
+        if (!openPlacement().landing&&sessions.current.get(activeSession.current)?.dirty)
             setConfirm({
                 text: '当前文档尚未保存。继续会放弃本次手改；也可以取消后先按 Ctrl+S 保存。',
                 action,
@@ -216,7 +221,7 @@ export function useFileActions(options: FileActionsOptions) {
     }
     function openSaveAs(path?: string) {
         const current = sessions.current.get(activeSession.current);
-        if(current?.trashPreview||current?.external||current?.plainText)return;
+        if(current?.trashPreview||current?.external||current?.plainText||current?.office)return;
         const name = path ?? (current?.imagePath || current?.disk?.path || '未命名.md');
         if (name)
             setDialog({ kind: 'saveAs', title: '另存为 Markdown', value: name.replace(/\.md$/i, '-副本.md') });
@@ -245,7 +250,7 @@ export function useFileActions(options: FileActionsOptions) {
         try{
             await fileWorkspace.flush();if(!requireRead(ticket))return;
             const data=await api<DiskFile>('/file?path='+encodeURIComponent(path));
-            if(requireRead(ticket) && landingIsUsable(id,owner) && showFile(data,id)!==false)workspace.open(id);
+            if(requireRead(ticket) && requireLanding(id,owner) && showFile(data,id)!==false)workspace.open(id);
         }
         catch(error){if(ticket.current())throw error;}
         finally{ticket.cancel();}
@@ -303,7 +308,7 @@ export function useFileActions(options: FileActionsOptions) {
                 if(focusExisting())return;
                 const session:EditorSession={id:targetId,imagePath:path,disk:null,state:null,view:null,dirty:false};
                 if(landing){
-                    if(!landingIsUsable(landing,owner))return;
+                    if(!requireLanding(landing,owner))return;
                     Object.assign(sessions.current.get(landing)!,session,{landing:false});
                     workspace.open(landing);
                     setOutline([]);setSelection({from:0,to:0,text:''});
@@ -325,7 +330,7 @@ export function useFileActions(options: FileActionsOptions) {
             const data=await api<DiskFile>('/file?path='+encodeURIComponent(path));if(!requireRead(ticket))return;
             if(focusExisting()||!reconcileKnownFile(data))return;
             if(landing){
-                if(landingIsUsable(landing,owner)&&showFile(data,targetId)!==false)workspace.open(targetId);
+                if(requireLanding(landing,owner)&&showFile(data,targetId)!==false)workspace.open(targetId);
             }else{
                 addOpenedTab({id:targetId,disk:null,state:null,view:null,dirty:false},parent);
                 showFile(data,targetId);
@@ -354,7 +359,7 @@ export function useFileActions(options: FileActionsOptions) {
             const state=makeState(target.external.text,bindings(id).onUpdate,undefined,'preview');
             const session:EditorSession={id,disk:null,external:{disk:target.external,editable:false},state,view:null,dirty:false};
             if(landing){
-                if(!landingIsUsable(landing,owner))return;
+                if(!requireLanding(landing,owner))return;
                 Object.assign(sessions.current.get(landing)!,session,{landing:false});
                 workspace.open(landing);
             }else addOpenedTab(session,parent);
@@ -596,7 +601,7 @@ export function useFileActions(options: FileActionsOptions) {
             if(data.hash!==saved.hash)throw new Error('导入副本在读取前发生外部变化，当前正文未替换。');
             if(sessions.current.get(targetId)?.office)await openExplorerFile(data.path,true,true,owner);
             else if(!landing)showFile(data,targetId);
-            else if(landingIsUsable(landing,owner)&&showFile(data,targetId)!==false)workspace.open(targetId);
+            else if(requireLanding(landing,owner)&&showFile(data,targetId)!==false)workspace.open(targetId);
             await refresh();if(scope())inform(saved.warning ?? '已将文件副本导入工作空间。');
         }catch(error){if(ticket.current())setError((error as Error).message);}
         finally{ticket.cancel();}
