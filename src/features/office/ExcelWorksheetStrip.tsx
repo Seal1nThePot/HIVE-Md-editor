@@ -126,9 +126,10 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
 
   function closeMenu() {
     const trigger = menu?.anchor;
-    setMenu(null);
+    setMenu(current => current === menu ? null : current);
     if (!trigger) return;
     requestAnimationFrame(() => {
+      if (menuPanel.current) return;
       const fallback = strip.current?.querySelector<HTMLButtonElement>('[aria-selected=true]');
       (trigger.isConnected ? trigger : fallback)?.focus({ preventScroll: true });
     });
