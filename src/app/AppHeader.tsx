@@ -59,7 +59,7 @@ export function AppHeader({ workspace, openSettings, openHistory, switchReposito
             </ToolbarTooltip>}
           </div>
           <HeaderButton className="header-help" label="使用指南" description="查看界面操作与键盘快捷键。" onClick={()=>setHelp(true)}><CircleHelp size={17}/></HeaderButton>
-          <HeaderButton className="header-help" label="历史记录" description="查看笔记快照、人工修改和 AI 操作。" onClick={openHistory}><Icon name="history.open" size={17}/></HeaderButton>
+          <HeaderButton className="header-help" label="历史记录" description="查看笔记快照、人工修改和 AI 操作。" onClick={()=>openHistory()}><Icon name="history.open" size={17}/></HeaderButton>
         </div>
         </div>
         <div className="header-right"><div className="header-actions">
