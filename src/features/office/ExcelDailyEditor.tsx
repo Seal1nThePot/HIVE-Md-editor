@@ -1258,7 +1258,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       top: explicit ? target.top : Math.max(1, target.top - 1), bottom: explicit ? target.bottom : Math.min(EXCEL_ROWS, target.bottom + 1),
       left: Math.max(1, target.left - 1), right: Math.min(EXCEL_COLUMNS, target.right + 1),
     };
-    if (!explicit && guardKnown(vicinity) || guardHidden(target)) return;
+    if ((!explicit && guardKnown(vicinity)) || guardHidden(target)) return;
     if (!hasClearSortSides(target, read, EXCEL_COLUMNS)) {
       setNotice('排序区域两侧存在相邻数据，请选中每条记录的完整列。');
       return;
@@ -1284,7 +1284,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   async function submitSort(args: ExcelSortRequest) {
-    if (!sortDialog || sortDialog.sheetId !== sheet.id || !await editor.action('sort', sheet.id, { ...args, completeRecords: true })) return false;
+    if (!sortDialog || sortDialog.sheetId !== sheet.id || editor.busy) return false;
+    if (!await editor.action('sort', sheet.id, { ...args, completeRecords: true })) {
+      const reason = editor.operationError();
+      if (reason) throw new Error(reason);
+      return false;
+    }
     setSortDialog(null);
     setNotice('');
     sortDialog.owner.defaultView?.requestAnimationFrame(focusGrid);

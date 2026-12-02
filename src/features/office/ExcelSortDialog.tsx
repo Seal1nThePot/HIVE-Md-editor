@@ -57,7 +57,7 @@ export default function ExcelSortDialog({ owner, range, initialColumn, initialHe
       element.close();
       if (restore) {
         if (previous && previous !== owner.body && previous.isConnected && previous.getClientRects().length) previous.focus({ preventScroll: true });
-        else fallbackFocus.current?.();
+        if (!previous || previous === owner.body || owner.activeElement !== previous) fallbackFocus.current?.();
       }
     };
   }, [owner]);

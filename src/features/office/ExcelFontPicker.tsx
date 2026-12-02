@@ -136,7 +136,7 @@ export function ExcelFontPicker({ value, disabled, choose, tooltipAnchor }: {
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Enter') { event.preventDefault(); applyManual(); }
-          if (event.key === 'ArrowDown' && event.altKey) { event.preventDefault(); show(); }
+          if (event.key === 'ArrowDown' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); show(); }
           if (event.key === 'Escape' && draft !== undefined) { event.stopPropagation(); setDraft(undefined); }
         }}/>
     }</ToolbarTooltip>

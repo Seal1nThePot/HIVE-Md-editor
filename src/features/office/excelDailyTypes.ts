@@ -90,6 +90,7 @@ export type ExcelEditorModel = {
   canUndo: boolean;
   canRedo: boolean;
   action: (kind: ExcelActionKind, sheetId?: string, args?: object) => Promise<ExcelEditorResult | null>;
+  operationError: () => string;
   viewport: (request: ExcelViewportRequest, signal?: AbortSignal) => Promise<ExcelViewport | null>;
   fitSource: (request: ExcelFitSourceRequest, signal?: AbortSignal) => Promise<ExcelFitSource | null>;
   setDraftState: (state: ExcelDraftState) => void;

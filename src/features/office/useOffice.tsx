@@ -531,7 +531,7 @@ export function useOffice(onFocus?: () => void) {
     busy, generation: document.excel.generation, revision: document.session.revision,
     dirty: document.dirty, canUndo: document.excel.canUndo, canRedo: document.excel.canRedo,
     currentGeneration: () => active.current?.excel?.generation ?? -1,
-    action: excelAction, viewport: excelViewport, fitSource: excelFitSource, setDraftState: setExcelDraftState,
+    action: excelAction, operationError: () => operationError.current, viewport: excelViewport, fitSource: excelFitSource, setDraftState: setExcelDraftState,
     registerDraftCommit: registerExcelDraftCommit,
   } : undefined;
   const surface = document && <section className="office-panel" aria-label={word ? 'Word 文档' : excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
