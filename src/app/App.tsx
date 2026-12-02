@@ -203,6 +203,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   const [newFilePicker,setNewFilePicker]=useState<string>();
   const recentOpen=!!recentOwner;
   const [ownedSearch,setOwnedSearch]=useState<Record<string,{replace:boolean;token:number}>>({});
+  const textFind=useRef(new WeakMap<NonNullable<EditorSession['plainText']>,number>());
   const [propertiesOwner,setPropertiesOwner]=useState<string>();
   const creatingNote=useRef(false);
   const activeSession = useRef(initialPlacement?.activeEditor??PRIMARY_EDITOR), syncingSessions = useRef(false);
@@ -1030,13 +1031,26 @@ function WritingApp({initialPlacement,capturePlacement}:{
         target?.closest?.<HTMLElement>('[data-panel-id]')?.dataset.panelId;
       const owner=explicitOwner&&(explicitOwner===SCRATCH_TOOLBAR||sessions.current.has(explicitOwner))?explicitOwner:
         activeTextSource.current==='scratch'?SCRATCH_TOOLBAR:activeSession.current;
+      const hasLocalTarget=target?.closest?.('.cm-content,.find-replace-content');
+      const editing=target?.closest?.('input,textarea');
+      if(matches('find')&&!dialogOpen&&!dialog&&!confirm&&!help&&!recentOpen&&!hasLocalTarget){
+        const tab=target?.closest?.<HTMLElement>('[data-panel-tab][aria-selected="true"]')?.dataset.panelTab;
+        const nativeHost=[...desktopPanels.windows].find(([,child])=>child.document===doc)?.[0];
+        const textOwner=explicitOwner&&sessions.current.has(explicitOwner)?explicitOwner:
+          tab??(nativeHost?desktopPanels.panelForHost(nativeHost):owner);
+        const model=sessions.current.get(textOwner)?.plainText;
+        const panel=model&&workspace.panel(textOwner).ref.current;
+        if(model?.content&&panel?.ownerDocument===doc&&panel.getClientRects().length&&(!editing||panel.contains(editing))){
+          event.preventDefault();event.stopPropagation();
+          if(!event.repeat){textFind.current.set(model,(textFind.current.get(model)??0)+1);redraw();}
+          return;
+        }
+      }
       if(sessions.current.get(owner)?.office){
         if(matches('save')){event.preventDefault();event.stopPropagation();if(!dialogOpen)void saveDocumentTarget(owner);}
         else if(matches('openFiles')&&!dialogOpen&&!event.repeat){event.preventDefault();event.stopPropagation();openDocumentList();}
         return;
       }
-      const hasLocalTarget=target?.closest?.('.cm-content,.find-replace-content');
-      const editing=target?.closest?.('input,textarea');
       if(!dialogOpen&&!dialog&&!confirm&&!help&&!recentOpen){
         if(matches('newNote')&&!target?.closest?.('.file-explorer [role="treeitem"]')){
           event.preventDefault();event.stopPropagation();
@@ -1260,7 +1274,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
           {documentPath&&fileConflicts[documentPath]&&<div className="file-conflict" role="alert"><span>{fileConflicts[documentPath]}</span><button type="button" onClick={()=>reloadFromDisk(id)}>重新读取磁盘</button>{!external&&<button type="button" onClick={()=>{activateEditor(id);openSaveAs(documentPath);}}>另存本地副本</button>}</div>}
           {session.office?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} editable={office.editable} status={office.status} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty}
               close={()=>void officeTabs.close()}/>}{office.surface}</>:session.plainText?<>
-            <PlainTextView model={session.plainText} ownerId={id} label={panelLabel(id)} onRead={encoding=>textTabs.read(id,encoding)} onSaveCopy={()=>void textTabs.save(id,true)}
+            <PlainTextView model={session.plainText} ownerId={id} label={panelLabel(id)} findRequest={textFind.current.get(session.plainText)}
+              onRead={encoding=>textTabs.read(id,encoding)} onSaveCopy={()=>void textTabs.save(id,true)}
               onEdit={value=>{if(!viewApplying.current&&!committingWorkspace.current&&!closing.current)session.plainText?.edit(value);}}
               onFocus={()=>activateEditor(id)}/>
             {emptyPanelFooter('TXT 纯文本')}
