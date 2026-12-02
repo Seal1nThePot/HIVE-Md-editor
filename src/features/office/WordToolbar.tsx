@@ -4,7 +4,6 @@ import type { WordParagraphSide } from './wordSession';
 
 const accent = 'var(--hive-accent, #c2a970)';
 const icons = {
-  save: <><path d="M5 3h12l3 3v15H4V3h1Z"/><path d="M8 3v6h8V3M8 21v-7h8v7" stroke={accent}/></>,
   undo: <><path d="m9 5-5 5 5 5M4 10h10a5 5 0 0 1 0 10h-3"/><path d="M4 10h5" stroke={accent}/></>,
   redo: <><path d="m15 5 5 5-5 5m5-5H10a5 5 0 0 0 0 10h3"/><path d="M15 10h5" stroke={accent}/></>,
   edit: <><path d="M12 5H5v14h14v-7M10 14l1-4 7-7 3 3-7 7-4 1Z"/><path d="m16 5 3 3" stroke={accent}/></>,
@@ -49,12 +48,11 @@ export function WordToolbar({ editor, hasSelection, insertion, begin, insert, hi
   const zoomIndex = wordZoomLevels.indexOf(zoom);
   return <div className="word-toolbar" role="group" aria-label="Word 文档操作">
     {editor.editable && <>
-      <div className="word-toolbar-group" role="group" aria-label="文件">
-        <Command icon="save" label="保存文档" disabled={blocked || !editor.canSave} onClick={() => void editor.save()}/>
+      {(editor.retryPending || editor.needsResync && !editor.draft || editor.canDiscard) && <div className="word-toolbar-group" role="group" aria-label="文件">
         {editor.retryPending && <Command icon="retry" label="重试上一次操作" onClick={retry}/>}
         {editor.needsResync && !editor.draft && <Command icon="retry" label="重新读取编辑状态" disabled={inputBlocked} onClick={() => void editor.resync()}/>}
         {editor.canDiscard && <Command icon="cancel" label="放弃未保存修改" disabled={blocked} onClick={() => setConfirmDiscard(true)}/>}
-      </div>
+      </div>}
       <div className="word-toolbar-group" role="group" aria-label="编辑历史">
         <Command icon="undo" label="撤销" shortcut="Ctrl+Z" disabled={blocked || !editor.canUndo || !!editor.draft} onClick={() => history('undo')}/>
         <Command icon="redo" label="重做" shortcut="Ctrl+Y" disabled={blocked || !editor.canRedo || !!editor.draft} onClick={() => history('redo')}/>

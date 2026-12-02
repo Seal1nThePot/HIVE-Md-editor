@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { EditorState } from "@codemirror/state";
 import Editor, { makeState } from "../editor/Editor";
-import { Download, Save } from "../../shared/icons";
+import { Download } from "../../shared/icons";
 import { minimalReplacement, visibleCount } from "../../shared/core";
 import {usePanelDocument} from '../../shared/panelDocument';
 type Snapshot = { text: string; hash: string | null };
@@ -210,15 +210,6 @@ export default function ScratchPad({
           }}
         >
           自由草稿.md
-        </button>
-        <button
-          className="icon-button"
-          aria-label="保存草稿"
-          title="保存草稿"
-          disabled={!ready}
-          onClick={() => void saveRef.current()}
-        >
-          <Save size={14} />
         </button>
         <button
           className="icon-button"

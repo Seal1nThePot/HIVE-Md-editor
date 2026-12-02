@@ -9,7 +9,6 @@ import PanelControl from './PanelControl';
 import type { usePanelWorkspace } from './usePanelWorkspace';
 import { DesktopPanel, useDesktopPanels } from './DesktopPanels';
 import type {PanelAction} from './PanelControl';
-import { OFFICE_EDITOR } from './workspacePolicy';
 
 export function nativeWindowActions(id?:string):PanelAction[] {
     return [
@@ -43,7 +42,7 @@ export function PanelControls({ chrome, id, groupMembers }: { chrome: PanelChrom
     const { workspace, sessions, editorIds, panelLabel, closeEditor, minimizeEditor, activateEditor, redraw, activeTextSource, ribbonCommand } = chrome;
     const panel = workspace.panel(id), isEditor = sessions.current.has(id);
     const session=sessions.current.get(id), hideMarkdownControls=!!(session?.trashPreview||session?.plainText);
-    const office = id === OFFICE_EDITOR;
+    const office = !!session?.office;
     const label = isEditor ? `正文 ${editorIds.indexOf(id) + 1}` : panelLabel(id);
     const primary = groupMembers?.includes('editor') || panel.primary;
     const close = () => { for (const member of groupMembers || [id])

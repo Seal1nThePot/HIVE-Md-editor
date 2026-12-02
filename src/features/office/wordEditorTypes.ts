@@ -32,12 +32,10 @@ export type WordEditorModel = {
   splitParagraph: (target: WordParagraphSplit & {sessionId: string; generation: number}) => Promise<boolean>;
   resync: () => Promise<boolean>;
   apply: () => Promise<boolean>;
-  save: () => Promise<boolean>;
   undo: () => Promise<boolean>;
   redo: () => Promise<boolean>;
   discard: () => Promise<boolean>;
   canDiscard: boolean;
-  canSave: boolean;
   retryPending: boolean;
   retry: () => Promise<boolean>;
 };

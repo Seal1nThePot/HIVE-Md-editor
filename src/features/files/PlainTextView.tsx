@@ -1,5 +1,4 @@
 import type { PlainTextDocument, PlainTextReadMode, LocalPlainText } from './plainTextDocument';
-import { Save } from '../../shared/icons';
 import './plain-text-view.css';
 
 const encodingNames: Record<LocalPlainText['encoding'], string> = {
@@ -14,22 +13,19 @@ type PlainTextViewProps = {
   ownerId: string;
   label: string;
   onRead: (encoding: PlainTextReadMode) => void;
-  onSave: (copy?: boolean) => void;
+  onSaveCopy: () => void;
   onEdit: (value: string) => void;
   onFocus: () => void;
 };
 
-export default function PlainTextView({ model, ownerId, label, onRead, onSave, onEdit, onFocus }: PlainTextViewProps) {
+export default function PlainTextView({ model, ownerId, label, onRead, onSaveCopy, onEdit, onFocus }: PlainTextViewProps) {
   const { content, busy, error, notice, request, dirty } = model;
   const status = busy === 'read' ? '正在读取…' : busy ? '正在保存…' : dirty ?
     notice === '已保存' ? '已更新磁盘，仍有未保存的修改' : [notice, '有未保存的修改'].filter(Boolean).join(' · ') : notice;
 
   return <section className="plain-text-view" aria-label="TXT 文档" onFocus={onFocus}>
     <div className="plain-text-heading" role="toolbar" aria-label={label+' · TXT 文档操作'} data-document-toolbar={ownerId} data-toolbar-format="txt">
-      {content && <>
-        <button type="button" onClick={() => onSave()} disabled={!dirty || !!busy}><Save size={14}/>保存</button>
-        <button type="button" onClick={() => onSave(true)} disabled={!!busy}>另存副本</button>
-      </>}
+      {content && <button type="button" onClick={onSaveCopy} disabled={!!busy}>另存副本</button>}
       <label>
         编码
         <select value={request} disabled={!!busy} onChange={event => onRead(event.target.value as PlainTextReadMode)}>

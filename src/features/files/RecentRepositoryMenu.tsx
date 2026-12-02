@@ -1,6 +1,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {Check,ChevronDown,Icon} from '../../shared/icons';
+import {ToolbarTooltip} from '../../shared/ToolbarTooltip';
 import {repositoryLabel,type WorkspaceInfo} from './WorkspaceContext';
 import {recentRepositoryItems,rememberRecentRepository} from './recentRepositories';
 import './recent-repositories.css';
@@ -77,7 +78,8 @@ export default function RecentRepositoryMenu({info,onSwitch,onManage,onError}: {
     finally{setPending(false);}
   }
   return <>
-    <button ref={anchor} type="button" className="workspace-switcher" aria-label="切换仓库" title={`切换仓库 · ${info.root}`}
+    <ToolbarTooltip label="切换仓库" description="打开最近使用的仓库或进入仓库管理。" anchor=".app-header" disabled={open}>
+    {trigger=><button {...trigger} ref={anchor} type="button" className="workspace-switcher" aria-label="切换仓库"
       aria-haspopup="menu" aria-expanded={open} aria-controls={open?menuId:undefined} disabled={pending}
       onClick={()=>{firstFocus.current='first';setOpen(value=>!value);}} onKeyDown={event=>{
         if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
@@ -86,7 +88,8 @@ export default function RecentRepositoryMenu({info,onSwitch,onManage,onError}: {
       <Icon name="panel.repositories" className="workspace-switcher-icon"/>
       <b>{currentLabel}</b>
       <ChevronDown className="workspace-switcher-chevron" aria-hidden="true"/>
-    </button>
+    </button>}
+    </ToolbarTooltip>
     {open&&anchor.current&&createPortal(<div ref={menu} className="recent-repositories-menu" id={menuId}
       style={position} role="menu" aria-label="最近使用的仓库" onKeyDown={navigate}>
       {items.map(item=><button key={item.id} type="button" role="menuitem" data-recent-repository={item.id}

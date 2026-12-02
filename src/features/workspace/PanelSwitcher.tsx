@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Lock, LockOpen, PanelsTopLeft, X } from "../../shared/icons";
+import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
 import { filterPanels, groupPanels, panelCategories, type PanelCategory, type PanelItem } from "./panelCatalog";
 export type { PanelCategory, PanelItem } from "./panelCatalog";
 import "./panel-switcher.css";
@@ -13,10 +14,12 @@ const hiddenPanelCategoryIds = new Set<string>(['documents','ai']);
 const isHiddenCategory=(category?:string)=>category!==undefined&&hiddenPanelCategoryIds.has(category);
 const visibleCategories=panelCategories.filter(group=>!isHiddenCategory(group.id)&&group.label!=='正文编辑区');
 
-export default function PanelSwitcher({items,onToggle,onToggleLock,onReveal}: {
+export default function PanelSwitcher({items,onToggle,onToggleLock,onReveal,workspaceViews}: {
   items:PanelItem[]; onToggle:(id:string)=>void; onToggleLock?:(id:string)=>void; onReveal?:(id:string)=>void;
+  workspaceViews:ReactNode;
 }) {
   const [open,setOpen]=useState(false),[position,setPosition]=useState<Position|null>(null);
+  const [section,setSection]=useState<'panels'|'views'>('panels');
   const [category,setCategory]=useState<PanelCategory|"all">("all"),[query,setQuery]=useState("");
   const visibleItems=items.filter(item=>!isHiddenCategory(item.category));
   const button=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDivElement>(null),search=useRef<HTMLInputElement>(null);
@@ -38,10 +41,14 @@ export default function PanelSwitcher({items,onToggle,onToggleLock,onReveal}: {
     if(rect)setPosition(constrain({x:(window.innerWidth-rect.width)/2,y:(window.innerHeight-rect.height)/2}));
     search.current?.focus();
     const outside=(event:globalThis.PointerEvent)=>{
+      if((event.target as Element)?.closest?.('.view-modal-backdrop,.office-close-dialog'))return;
       if(!dialog.current?.contains(event.target as Node)&&!button.current?.contains(event.target as Node))close();
     };
     const key=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);}
+      if(event.key==='Escape'&&!event.defaultPrevented&&
+        !(event.target as Element)?.closest?.('.view-modal-backdrop,dialog[open]')){
+        event.preventDefault();event.stopPropagation();close(true);
+      }
     };
     const resize=()=>setPosition(old=>old?constrain(old):old);
     document.addEventListener('pointerdown',outside);
@@ -75,14 +82,21 @@ export default function PanelSwitcher({items,onToggle,onToggleLock,onReveal}: {
     window.addEventListener('pointercancel',end);window.addEventListener('blur',end);
     element.addEventListener('lostpointercapture',end);
   }
-  return <><button ref={button} type="button" className="icon-button" aria-label="面板" title="面板" aria-haspopup="dialog" aria-expanded={open} onClick={()=>{
-    if(open)close();else {setPosition(null);setCategory('all');setQuery('');setOpen(true);}
-  }}><PanelsTopLeft size={17}/></button>
+  return <><ToolbarTooltip label="面板管理" description="管理面板的显示、位置与工作区视图。" anchor=".app-header" disabled={open}>
+    {trigger=><button {...trigger} ref={button} type="button" className="icon-button" aria-label="面板" aria-haspopup="dialog" aria-expanded={open} onClick={()=>{
+      if(open)close();else {setPosition(null);setCategory('all');setQuery('');setSection('panels');setOpen(true);}
+    }}><PanelsTopLeft size={17}/></button>}
+  </ToolbarTooltip>
     {open&&createPortal(<div ref={dialog} className="panel-manager" role="dialog" aria-label="面板管理" style={position?{left:position.x,top:position.y}:{left:'50%',top:'50%',transform:'translate(-50%, -50%)'}}>
       <div className="panel-manager-header" onPointerDown={beginDrag}>
         <span>面板管理</span>
         <button type="button" className="panel-manager-close" aria-label="关闭面板管理" title="关闭" onClick={()=>close(true)}><X size={16}/></button>
       </div>
+      <div className="panel-manager-sections" role="group" aria-label="管理内容">
+        <button type="button" aria-pressed={section==='panels'} onClick={()=>setSection('panels')}>面板</button>
+        <button type="button" aria-pressed={section==='views'} onClick={()=>setSection('views')}>工作区视图</button>
+      </div>
+      {section==='views'?<div className="panel-manager-views">{workspaceViews}</div>:<>
       <div className="panel-manager-search"><input ref={search} type="search" aria-label="搜索面板" placeholder="搜索面板名称、说明或关键词" value={query} onChange={event=>setQuery(event.target.value)} /></div>
       <div className="panel-manager-body">
         <nav className="panel-manager-categories" aria-label="面板分类">
@@ -104,6 +118,7 @@ export default function PanelSwitcher({items,onToggle,onToggleLock,onReveal}: {
           })()}
         </div>
       </div>
+      </>}
     </div>,document.body)}
   </>;
 }

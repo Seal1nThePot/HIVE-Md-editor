@@ -11,6 +11,7 @@ export type EditorSession = {
     disk: DiskFile | null;
     imagePath?: string;
     plainText?: PlainTextDocument;
+    office?: boolean;
     trashPreview?: TrashDocument;
     external?: {disk: DiskFile; editable: boolean};
     state: EditorState | null;

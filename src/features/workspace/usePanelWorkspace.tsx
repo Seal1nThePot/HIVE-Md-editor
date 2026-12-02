@@ -25,6 +25,8 @@ const upgradeLayout=(layout:WorkspaceLayout)=>omitWorkspacePanels(completeWorksp
 export type PanelWorkspacePlacement={layout:WorkspaceLayout;bounds:Rect};
 export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActivate?:(id:string)=>void,headerHeight=PANEL_HEADER_HEIGHT,lockGesture:PanelLockGesture='doubleClick',initial?:PanelWorkspacePlacement) {
   const desktop=useDesktopPanels();
+  const currentDesktop=useRef(desktop);
+  currentDesktop.current=desktop;
   const [rawLayout,setLayout]=useState(()=>initial?upgradeLayout(initial.layout):defaultWorkspace()),
     [bounds,setBounds]=useState(()=>initial?.bounds??{x:0,y:160,width:window.innerWidth,height:window.innerHeight-185}),
     [dragging,setDragging]=useState<string|null>(null),[dockFeedback,setDockFeedback]=useState<DockFeedback|null>(null);
@@ -262,6 +264,11 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
   }
   function openDocumentTab(id:string,target=PRIMARY_EDITOR){
     return transition('dock',[id],()=>{update(old=>placeWorkspacePanel(old,id,target,'center',suggestedRect(id)));onActivate?.(id);});
+  }
+  function documentTabIds(owner:Document){
+    const current=currentDesktop.current;
+    return latest.current.open.filter(id=>isEditorPanel(id)&&!lifecycle.opening(id)&&
+      !lifecycle.handoffs.has(id)&&!current.hiddenWindows.has(id)&&(current.windows.get(id)?.document??document)===owner);
   }
   function dockingScene(id:string):DockScene {
     const state=latest.current,nativeIds=new Set([...desktop.windows.keys(),...state.open.filter(panel=>lifecycle.opening(panel))]),tree=visibleDockTree(state.tree,nativeIds),docked=dockedPanels(tree),groups=visibleFloatingGroups(state.floatingGroups,nativeIds),grouped=new Set(groups.flatMap(group=>group.panels));
@@ -522,7 +529,7 @@ export function usePanelWorkspace(stage: RefObject<HTMLDivElement|null>,onActiva
     }
     return snapshot;
   }
-  return {panel,beginTabDrag,beginGroupDrag,groupFloat,groupDock,prepareNativeFloat,floatNativePanel,returnNativePanel,canPullRail:(edge:'left'|'right')=>canDockAutoHideRail(layout,edge),dockAutoHideRail:pullAutoHideRail,closePreservingAutoHide,open,reveal,splitEditor,openDocumentTab,isPositionLocked:(id:string)=>isPanelPositionLocked(layout,id),togglePositionLock,locked:!!layout.locked,toggleLocked:()=>{cleanup.current?.();stopDocking();update(old=>({...old,locked:!old.locked}));},close:(id:string)=>hide(id,false),minimize:(id:string)=>hide(id,true),toggle:(id:string)=>layout.open.includes(id)?hide(id,false):open(id),isOpen:(id:string)=>layout.open.includes(id),chrome,
+  return {panel,beginTabDrag,beginGroupDrag,groupFloat,groupDock,prepareNativeFloat,floatNativePanel,returnNativePanel,canPullRail:(edge:'left'|'right')=>canDockAutoHideRail(layout,edge),dockAutoHideRail:pullAutoHideRail,closePreservingAutoHide,open,reveal,splitEditor,openDocumentTab,documentTabIds,isPositionLocked:(id:string)=>isPanelPositionLocked(layout,id),togglePositionLock,locked:!!layout.locked,toggleLocked:()=>{cleanup.current?.();stopDocking();update(old=>({...old,locked:!old.locked}));},close:(id:string)=>hide(id,false),minimize:(id:string)=>hide(id,true),toggle:(id:string)=>layout.open.includes(id)?hide(id,false):open(id),isOpen:(id:string)=>layout.open.includes(id),chrome,
     capture:captureLayout,
     capturePlacement:():PanelWorkspacePlacement=>{
       const snapshot=captureLayout(),grouped=new Set(snapshot.floatingGroups.flatMap(group=>group.panels));

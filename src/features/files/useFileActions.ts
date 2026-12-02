@@ -24,13 +24,15 @@ import type { PanelWorkspaceApi } from '../workspace/PanelFrame';
 import type { useFileWorkspace } from './WorkspaceContext';
 import type { useTextAnnotations } from '../annotations/useTextAnnotations';
 import type { useReferenceSources } from '../chat/referenceSources';
-import { OFFICE_EDITOR } from '../workspace/workspacePolicy';
+import { PRIMARY_EDITOR } from '../workspace/workspacePolicy';
 
 type FileActionsOptions = {
     api: ApiClient;
     appAlive?:RefObject<boolean>;
     beforeWorkspaceCommit?:()=>((restoreFocus:boolean)=>void);
     prepareWorkspaceCommit?:()=>Promise<void>;
+    documentTabs?: (owner?: Document) => string[];
+    canUseLanding?: (id: string, owner?: Document) => boolean;
     dialogRef?:RefObject<Dialog|null>;
     uid: () => string;
     workspace: PanelWorkspaceApi;
@@ -104,6 +106,21 @@ export function useFileActions(options: FileActionsOptions) {
         return {...ticket,valid:()=>ticket.valid()&&proposalFor(id)===pending};
     };
     const requireRead=(ticket:ReturnType<typeof beginRead>)=>{if(ticket.valid())return true;if(ticket.current())setError('等待读取时标签或正文已变化，当前内容仍保留，请重新打开。');return false;};
+    function openPlacement(owner?: Document, preferred = activeSession.current) {
+        const ids = options.documentTabs?.(owner);
+        const parent = !ids || ids.includes(preferred) ? preferred : ids[0] ?? PRIMARY_EDITOR;
+        const landing = [parent, ...(ids ?? workspace.openIds)].find(id =>
+            options.canUseLanding?.(id, owner) ?? (sessions.current.get(id)?.landing && workspace.isOpen(id)));
+        return { parent, landing };
+    }
+    const landingIsUsable = (id: string, owner?: Document) =>
+        options.canUseLanding?.(id, owner) ?? !!sessions.current.get(id)?.landing;
+    function addOpenedTab(session: EditorSession, parent: string) {
+        sessions.current.set(session.id, session);
+        if (workspace.openDocumentTab(session.id, parent) === 'succeeded') return;
+        sessions.current.delete(session.id);
+        throw new Error('无法打开文档，请完成输入法组词或当前窗口操作后重试。');
+    }
     const refresh = async () => {
         if(!scope()||!treeSync.owns(fileWorkspace.info,treeOwner))return;
         const owner=sessions.current;
@@ -174,8 +191,13 @@ export function useFileActions(options: FileActionsOptions) {
         if(requireRead(ticket))showFile(data,targetId);
     }
     async function openFile(path: string,targetId=activeSession.current) {
-        if(targetId===OFFICE_EDITOR){
+        if(sessions.current.get(targetId)?.office){
             try{await openExplorerFile(path,true,true);}catch(error){setError((error as Error).message);}
+            return;
+        }
+        const {landing}=openPlacement(undefined,targetId);
+        if(landing){
+            try{await openInLanding(path,landing);}catch(error){setError((error as Error).message);}
             return;
         }
         const ticket=beginRead(targetId);
@@ -199,9 +221,6 @@ export function useFileActions(options: FileActionsOptions) {
         if (name)
             setDialog({ kind: 'saveAs', title: '另存为 Markdown', value: name.replace(/\.md$/i, '-副本.md') });
     }
-    async function save() {
-        await saveSession(activeSession.current);
-    }
     function openBlankTab(sourceId: string) {
         if (structuring.current || switching.current || viewApplying.current || creatingNote.current) {
             setError('请等待当前操作完成后再新建标签页。');
@@ -217,13 +236,17 @@ export function useFileActions(options: FileActionsOptions) {
         workspace.openDocumentTab(id, sourceId);
         redraw();
     }
-    async function openInLanding(path:string,id:string){
-        if(!sessions.current.get(id)?.landing)throw new Error('这个新标签页已经打开文档，请重新选择标签页。');
+    async function openInLanding(path:string,id:string,owner?:Document){
+        if(!landingIsUsable(id,owner))throw new Error('这个新标签页已变化，请重新选择标签页。');
         if(structuring.current||switching.current||viewApplying.current)throw new Error('请等待当前操作完成后再打开文件。');
         if(openPendingReview(path))return;
-        if(isImagePath(path)){await openExplorerFile(path);return;}
+        if(isImagePath(path)){await openExplorerFile(path,false,false,owner);return;}
         const ticket=beginRead(id);
-        try{await fileWorkspace.flush();if(!requireRead(ticket))return;await readFile(path,id,ticket);}
+        try{
+            await fileWorkspace.flush();if(!requireRead(ticket))return;
+            const data=await api<DiskFile>('/file?path='+encodeURIComponent(path));
+            if(requireRead(ticket) && landingIsUsable(id,owner) && showFile(data,id)!==false)workspace.open(id);
+        }
         catch(error){if(ticket.current())throw error;}
         finally{ticket.cancel();}
     }
@@ -253,39 +276,46 @@ export function useFileActions(options: FileActionsOptions) {
             if(options.appAlive?.current!==false)setNewNoteBusy(false);
         }
     }
-    async function openExplorerFile(path:string,newTab=false,reuseExisting=false){
+    async function openExplorerFile(path:string,newTab=false,reuseExisting=false,owner?:Document){
         if(structuring.current||switching.current||viewApplying.current)throw new Error('请等待文件操作完成后再打开。');
         if(openPendingReview(path))return;
+        const {parent,landing}=openPlacement(owner);
         const focusExisting=()=> {
-            if(!reuseExisting)return false;
-            const existing=[...sessions.current.values()].find(session=>session.disk?.path.toLowerCase()===path.toLowerCase()&&workspace.isOpen(session.id));
+            if(!reuseExisting && !landing)return false;
+            const existing=[...sessions.current.values()].find(session=>
+                (session.disk?.path||session.imagePath)?.toLowerCase()===path.toLowerCase()&&workspace.isOpen(session.id));
             if(!existing)return false;
             workspace.open(existing.id);
             return true;
         };
         if(focusExisting())return;
-        const active=sessions.current.get(activeSession.current);
-        newTab ||= active?.id===OFFICE_EDITOR||!!(active?.trashPreview||active?.external||active?.plainText);
+        const active=sessions.current.get(parent);
+        newTab ||= !active||!!(active.office||active.trashPreview||active.external||active.plainText);
         if(isImagePath(path)){
             const existing=[...sessions.current.values()].find(session=>session.imagePath===path);
             if(existing&&!newTab){workspace.open(existing.id);return;}
             // Images get a separate read-only tab. Opening one cannot replace an
             // unsaved manuscript, its history, or an in-progress chat.
-            const current=sessions.current.get(activeSession.current)!,targetId=current.landing&&!newTab?current.id:'editor:'+uid(),ticket=beginRead(targetId);
+            const targetId=landing??'editor:'+uid(),ticket=beginRead(targetId);
             try{
                 await fileWorkspace.flush();if(!requireRead(ticket))return;
                 await api('/image-file/info?path='+encodeURIComponent(path));if(!requireRead(ticket))return;
+                if(focusExisting())return;
                 const session:EditorSession={id:targetId,imagePath:path,disk:null,state:null,view:null,dirty:false};
-                sessions.current.set(targetId,session);
-                if(targetId===activeSession.current){setOutline([]);setSelection({from:0,to:0,text:''});}
-                workspace.openDocumentTab(targetId);redraw();
+                if(landing){
+                    if(!landingIsUsable(landing,owner))return;
+                    Object.assign(sessions.current.get(landing)!,session,{landing:false});
+                    workspace.open(landing);
+                    setOutline([]);setSelection({from:0,to:0,text:''});
+                }else addOpenedTab(session,parent);
+                redraw();
             }finally{ticket.cancel();}
             return;
         }
-        const targetId=newTab?'editor:'+uid():activeSession.current,ticket=beginRead(targetId);
+        const targetId=landing ?? (newTab?'editor:'+uid():parent),ticket=beginRead(targetId);
         try{
             await fileWorkspace.flush();if(!requireRead(ticket))return;
-            if(!newTab){
+            if(!newTab&&!landing){
                 const current=sessions.current.get(targetId)!;
                 if(proposalFor(targetId))throw new Error('请先审阅当前文档的建议，或在新标签页打开其他文档。');
                 if(current.dirty&&!await saveSession(targetId,true))throw new Error('当前文档尚未保存，请先处理保存冲突或另存未命名稿。');
@@ -294,7 +324,13 @@ export function useFileActions(options: FileActionsOptions) {
             }
             const data=await api<DiskFile>('/file?path='+encodeURIComponent(path));if(!requireRead(ticket))return;
             if(focusExisting()||!reconcileKnownFile(data))return;
-            sessions.current.set(targetId,{id:targetId,disk:null,state:null,view:null,dirty:false});showFile(data,targetId);workspace.openDocumentTab(targetId);redraw();
+            if(landing){
+                if(landingIsUsable(landing,owner)&&showFile(data,targetId)!==false)workspace.open(targetId);
+            }else{
+                addOpenedTab({id:targetId,disk:null,state:null,view:null,dirty:false},parent);
+                showFile(data,targetId);
+            }
+            redraw();
         }catch(error){if(ticket.current())throw error;}
         finally{ticket.cancel();}
     }
@@ -303,24 +339,25 @@ export function useFileActions(options: FileActionsOptions) {
         try{return await window.hiveDesktop.openLocalMarkdown(path,fileWorkspace.info.root);}
         catch(error){throw new Error(localDocumentError(error));}
     }
-    async function openDocumentPath(path:string){
-        if(!isDrivePath(path)){await openExplorerFile(path,true);return;}
+    async function openDocumentPath(path:string,owner?:Document){
+        if(!isDrivePath(path)){await openExplorerFile(path,true,false,owner);return;}
         if(structuring.current||switching.current||viewApplying.current)throw new Error('请等待文件操作完成后再打开。');
-        const parent=activeSession.current,id='editor:'+uid(),ticket=beginRead(id);
+        const {parent,landing}=openPlacement(owner),id=landing??'editor:'+uid(),ticket=beginRead(id);
         try{
             await fileWorkspace.flush();if(!requireRead(ticket))return;
             const target=await readLocalDocument(path);if(!requireRead(ticket)||!treeSync.owns(fileWorkspace.info,treeOwner))return;
-            if('relative' in target){await openExplorerFile(target.relative,true,true);return;}
+            if('relative' in target){await openExplorerFile(target.relative,true,true,owner);return;}
             const existing=[...sessions.current.values()].find(session=>session.external?.disk.path===target.external.path);
             if(existing){workspace.open(existing.id);return;}
-            if(workspace.openIds.filter(id=>sessions.current.has(id)).length>=48)
+            if(!landing&&workspace.openIds.filter(id=>sessions.current.has(id)).length>=48)
                 throw new Error('打开的文档标签已达 48 个，请先关闭不再使用的标签页。');
             const state=makeState(target.external.text,bindings(id).onUpdate,undefined,'preview');
-            sessions.current.set(id,{id,disk:null,external:{disk:target.external,editable:false},state,view:null,dirty:false});
-            if(workspace.openDocumentTab(id,parent)!=='succeeded'){
-                sessions.current.delete(id);
-                throw new Error('无法打开文稿，请完成当前窗口操作后重试。');
-            }
+            const session:EditorSession={id,disk:null,external:{disk:target.external,editable:false},state,view:null,dirty:false};
+            if(landing){
+                if(!landingIsUsable(landing,owner))return;
+                Object.assign(sessions.current.get(landing)!,session,{landing:false});
+                workspace.open(landing);
+            }else addOpenedTab(session,parent);
             redraw();
         }finally{ticket.cancel();}
     }
@@ -547,21 +584,22 @@ export function useFileActions(options: FileActionsOptions) {
         }catch(error){if(scope()&&dialogUnchanged()&&(!ticket||ticket.current()))setError((error as Error).message);}
         finally{release();}
     }
-    async function importFile(source:File){
+    async function importFile(source:File,owner?:Document){
         if(!/\.md$/i.test(source.name)){setError('请选择 Markdown（.md）文件。');return;}
         if(source.size>2000000){setError('文件超过 2 MB。');return;}
-        const targetId=activeSession.current,ticket=beginRead(targetId,false);
+        const {parent,landing}=openPlacement(owner),targetId=landing??parent,ticket=beginRead(targetId,false);
         try{
             const raw=await source.text();if(!requireRead(ticket))return;
             const saved=await writeDocument(api,{path:source.name,text:raw.replace(/^\uFEFF/,'').replace(/\r\n/g,'\n'),baseline:null,eol:raw.includes('\r\n')?'CRLF':'LF',bom:raw.startsWith('\uFEFF')});
             if(!requireRead(ticket))return;
             const data=await api<DiskFile>('/file?path='+encodeURIComponent(source.name));if(!requireRead(ticket))return;
             if(data.hash!==saved.hash)throw new Error('导入副本在读取前发生外部变化，当前正文未替换。');
-            if(targetId===OFFICE_EDITOR)await openExplorerFile(data.path,true,true);
-            else showFile(data,targetId);
+            if(sessions.current.get(targetId)?.office)await openExplorerFile(data.path,true,true,owner);
+            else if(!landing)showFile(data,targetId);
+            else if(landingIsUsable(landing,owner)&&showFile(data,targetId)!==false)workspace.open(targetId);
             await refresh();if(scope())inform(saved.warning ?? '已将文件副本导入工作空间。');
         }catch(error){if(ticket.current())setError((error as Error).message);}
         finally{ticket.cancel();}
     }
-    return { beginRead,refresh, showFile, openFile, safeSwitch, openSaveAs, save, openBlankTab, openInLanding, createQuickNote, openExplorerFile, openDocumentPath, preflightFileActions, manageFile, reloadFromDisk, switchWorkspace, removeRepository, submitDialog, importFile };
+    return { beginRead,refresh, showFile, openFile, safeSwitch, openSaveAs, openBlankTab, openInLanding, createQuickNote, openExplorerFile, openDocumentPath, preflightFileActions, manageFile, reloadFromDisk, switchWorkspace, removeRepository, submitDialog, importFile };
 }

@@ -22,3 +22,12 @@
 .panel-manager-toggle[aria-checked=true] .panel-manager-switch { background:var(--hive-accent); box-shadow:inset 0 0 0 1px var(--hive-accent); }
 .panel-manager-toggle[aria-checked=true] .panel-manager-switch::after { transform:translateX(12px); background:var(--hive-on-accent); }
 .panel-manager-empty { padding:8px; color:var(--hive-popup-text); }
+.panel-manager-sections { display:flex; gap:4px; padding:6px 10px; border-bottom:1px solid var(--hive-popup-border); }
+.panel-manager-sections button { padding:6px 9px; color:inherit; background:transparent; border:0; border-radius:4px; font:inherit; cursor:pointer; }
+.panel-manager-sections button:is(:hover,[aria-pressed=true]) { color:var(--hive-selection-text); background:var(--hive-selection-bg); }
+.panel-manager-sections button[aria-pressed=true] { box-shadow:inset 0 -2px var(--hive-accent); }
+.panel-manager-views { overflow:auto; padding:12px 16px; }
+.panel-manager-views .view-controls { align-items:flex-start; }
+.panel-manager-views .saved-view-select > span,
+.panel-manager-views .view-actions > button { color:inherit; }
+.panel-manager-views .view-actions { flex-wrap:wrap; }

@@ -49,13 +49,14 @@ type ActiveOffice = {
 export function useOffice(onFocus?: () => void) {
   const active = useRef<ActiveOffice | null>(null);
   const operation = useRef<Promise<boolean> | null>(null);
+  const operationError = useRef('');
   const [document, setDocument] = useState<ActiveOffice | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const publish = useCallback(() => setDocument(active.current && { ...active.current }), []);
 
-  async function open(path?: string, workspaceId?: string) {
+  async function open(path?: string, workspaceId?: string, canOpen = () => true) {
     if (operation.current || !window.hiveDesktop?.openOffice) return false;
     return run(async () => {
       const prior = active.current;
@@ -67,6 +68,7 @@ export function useOffice(onFocus?: () => void) {
       try {
         const response = await requireOfficeResponse(await fetch(source));
         content = await response.json() as PreviewContent;
+        if (!canOpen()) throw new Error('打开期间目标标签或窗口已变化，请重新打开 Office 文档。');
         if (prior) await releaseOwner(prior);
       } catch (failure) {
         await fetch(source, { method: 'DELETE' }).catch(() => {});
@@ -90,9 +92,11 @@ export function useOffice(onFocus?: () => void) {
   function run(task: () => Promise<boolean>) {
     if (operation.current) return operation.current;
     setBusy(true);
+    operationError.current = '';
     setError('');
     const result = Promise.resolve().then(task).catch(failure => {
-      setError(message(failure));
+      operationError.current = message(failure);
+      setError(operationError.current);
       return false;
     }).finally(() => {
       operation.current = null;
@@ -344,12 +348,12 @@ export function useOffice(onFocus?: () => void) {
     return run(() => performWordAction(owner,word,{kind:'splitParagraph',args:{address:target.address,offset:target.offset}}));
   }
 
-  function requireCleanPreview(owner: ActiveOffice) {
+  function requireCleanPreview(owner: ActiveOffice, discard = false) {
     if (owner.composing) throw new Error('请先完成当前 Office 输入。');
     if (owner.excel?.pending) throw new Error('请先重试上一次 Excel 操作，确认它是否已应用。');
     if (owner.word?.pending) throw new Error('请先重试上一次 Word 操作，确认它是否已应用。');
     if (owner.word?.needsResync) throw new Error('请先重新读取当前 Word 编辑状态。');
-    if (owner.dirty) throw new Error('Office 文档有未保存的修改。请保存或放弃修改后重试。');
+    if (owner.dirty && !discard) throw new Error('Office 文档有未保存的修改。请保存或放弃修改后重试。');
     return true;
   }
 
@@ -476,12 +480,18 @@ export function useOffice(onFocus?: () => void) {
     return owner.session.editable ? run(() => savePreview(owner)) : Promise.resolve(false);
   }
 
-  function close() {
+  function inspect() {
+    const owner = active.current;
+    return owner && { session: owner.session, dirty: owner.dirty, composing: owner.composing, busy: !!operation.current };
+  }
+
+  function close(sessionId?: string, discard = false) {
     const owner = active.current;
     if (!owner) return Promise.resolve(true);
+    if (sessionId !== undefined && owner.session.sessionId !== sessionId) return Promise.resolve(false);
     if (operation.current) return Promise.resolve(false);
     return run(async () => {
-      requireCleanPreview(owner);
+      requireCleanPreview(owner, discard);
       await releaseOwner(owner);
       return true;
     });
@@ -499,13 +509,13 @@ export function useOffice(onFocus?: () => void) {
     needsResync: !!wordState.needsResync,
     editable, busy, composing: document.composing, draft: wordState.draft,
     canUndo: wordState.canUndo, canRedo: wordState.canRedo,
-    canSave: document.dirty && !wordState.pending && !wordState.needsResync, canDiscard: wordState.dirty,
+    canDiscard: wordState.dirty,
     status: busy ? '处理中…' : wordState.pending ? '操作待确认' : !editable ? '只读预览' :
       wordState.needsResync ? '等待重新读取 Word 状态' : wordState.conflict ? '磁盘文件有外部修改' : document.dirty ? '有未保存的修改' : status || '可编辑',
     error: error || (wordState.conflict ? wordConflictMessage : ''),
     begin: beginWordEdit, change: changeWordEdit, compose: composeWordEdit, cancel: cancelWordEdit,
     insertParagraph: insertWordParagraph, splitParagraph: splitWordParagraph, resync: () => wordCommand('resync'),
-    apply: () => wordCommand('apply'), save: () => wordCommand('save'),
+    apply: () => wordCommand('apply'),
     undo: () => wordCommand('undo'), redo: () => wordCommand('redo'), discard: () => wordCommand('discard'),
     retryPending: !!wordState.pending && !busy, retry: () => wordCommand('retry'),
   } : undefined;
@@ -526,7 +536,7 @@ export function useOffice(onFocus?: () => void) {
   </section>;
 
   return {
-    open, save, close, surface, prepareExit,
+    open, save, close, inspect, surface, prepareExit, operationError: () => operationError.current,
     active: !!document, session: document?.session ?? null, ready: !!document, dirty: !!document?.dirty, status,
     canSave: !!document?.dirty && !busy && !document.composing && !wordState?.pending && !wordState?.needsResync,
     busy, editable, composing: !!document?.composing, openError: !document ? error : '',

@@ -26,7 +26,7 @@ function setup(){
   for(const name of ['setNewNoteBusy','setEntries','reportTree','setFilter','setRenameRequest','setCollapsed','setTrashRevision','setInlineRequest','setOutline','setSelection','setWritingNodeId'])opts[name]=noop;
   const active=activeEditor(opts.sessions,opts.activeSession);
   const activate=(id:string)=>{opts.activeSession.current=id;};
-  opts.workspace={isOpen:(id:string)=>open.has(id),open:(id:string)=>{open.add(id);activate(id);},openDocumentTab:(id:string)=>{open.add(id);activate(id);},close:(id:string)=>open.delete(id),openIds:['editor']};
+  opts.workspace={isOpen:(id:string)=>open.has(id),open:(id:string)=>{open.add(id);activate(id);},openDocumentTab:(id:string)=>{open.add(id);activate(id);return 'succeeded';},close:(id:string)=>open.delete(id),get openIds(){return [...open];}};
   opts.finalizeTrashedSessions=(sessions:EditorSession[],safe:(session:EditorSession)=>boolean)=>{let kept=0;for(const session of sessions){const ok=safe(session);session.disk=null;if(ok){session.state=null;session.dirty=false;session.landing=true;if(session.id!=='editor')open.delete(session.id);}else{session.dirty=true;kept++;}}return kept;};
   let handler:(url:string,body?:unknown)=>Promise<any>=async(url)=>url.startsWith('/tree')?{root:'synthetic',entries:[]}:data(decodeURIComponent(url.split('=')[1]||'unknown'));
   opts.api=vi.fn((url:string,body?:unknown)=>handler(url,body));
@@ -245,6 +245,45 @@ describe('file read authority and local history',()=>{
     const t=setup(),session=t.opts.sessions.current.get('editor')!;session.landing=true;const read=deferred();t.setHandler(()=>read.promise);
     const pending=t.actions().openInLanding('A.md','editor');await tick();session.landing=false;session.state=makeState('NEW LOCAL',()=>{});read.resolve(data('A.md'));await pending;
     expect(session.state.doc.toString()).toBe('NEW LOCAL');expect(session.disk).toBeNull();
+  });
+  it('fills a nonselected local landing tab for Markdown and images without changing the active document',async()=>{
+    for(const path of ['目标.md','目标.png']){
+      const t=setup(),source=t.add('editor','source.md'),original=source.state;
+      const landing=t.add('editor:blank','unused.md');
+      Object.assign(landing,{landing:true,disk:null,state:null});
+      await t.actions().openExplorerFile(path,true);
+      expect(t.opts.activeSession.current).toBe(landing.id);
+      expect(t.opts.sessions.current.size).toBe(2);
+      expect(landing.imagePath||landing.disk?.path).toBe(path);
+      expect(source.state).toBe(original);
+    }
+  });
+  it('preserves the blank slot when a read fails or its floating window changes ownership',async()=>{
+    const t=setup(),source=t.add('editor','source.md'),original=source.state;
+    const landing=t.add('editor:blank','unused.md');
+    Object.assign(landing,{landing:true,disk:null,state:null});
+    t.setHandler(async()=>{throw new Error('failed read');});
+    await expect(t.actions().openExplorerFile('failed.md')).rejects.toThrow('failed read');
+    expect(landing.landing).toBe(true);
+    const read=deferred<DiskFile>();let sameWindow=true;
+    t.opts.documentTabs=()=>sameWindow?[source.id,landing.id]:[source.id];
+    t.opts.canUseLanding=(id:string)=>id===landing.id&&sameWindow;
+    t.setHandler(()=>read.promise);
+    const opening=t.actions().openExplorerFile('late.md',true);
+    await tick();sameWindow=false;read.resolve(data('late.md'));await opening;
+    expect(landing.disk).toBeNull();
+    expect(source.state).toBe(original);
+    expect(t.opts.activeSession.current).toBe(source.id);
+  });
+  it('preserves an unused slot when focusing an already-open document',async()=>{
+    const t=setup(),source=t.add('editor','source.md');
+    const landing=t.add('editor:blank','unused.md');
+    Object.assign(landing,{landing:true,disk:null,state:null});
+    t.activate(landing.id);
+    await t.actions().openExplorerFile('source.md');
+    expect(t.opts.activeSession.current).toBe(source.id);
+    expect(landing.landing).toBe(true);
+    expect(t.opts.api).not.toHaveBeenCalled();
   });
   it('reopening the same saved or dirty path retains state, history, selection and pending context',()=>{
     const t=setup(),session=t.add('editor','same.md');t.edit(session);session.state=session.state!.update({selection:{anchor:3}}).state;

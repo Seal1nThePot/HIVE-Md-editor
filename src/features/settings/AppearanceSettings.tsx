@@ -15,7 +15,7 @@ export default function AppearanceSettings({appearance,setAppearance,saveError,g
   ];
   return <>{group === "ribbon" && <fieldset className="ribbon-display-settings">
     <legend>文档编辑栏</legend>
-    <SettingRow title="显示文档编辑栏" description="在 Markdown 标签和自由草稿中显示编辑选项卡及其工具。保存的布局在应用顶部的工作区视图中。"><input className="setting-switch" aria-label="显示文档编辑栏" type="checkbox" checked={appearance.ribbonVisible} onChange={event=>setAppearance(old=>({...old,ribbonVisible:event.target.checked}))}/></SettingRow>
+    <SettingRow title="显示文档编辑栏" description="在 Markdown 标签和自由草稿中显示编辑选项卡及其工具。工作区视图位于右上角的面板管理。"><input className="setting-switch" aria-label="显示文档编辑栏" type="checkbox" checked={appearance.ribbonVisible} onChange={event=>setAppearance(old=>({...old,ribbonVisible:event.target.checked}))}/></SettingRow>
     <SettingRow title="折叠工具区" description="仅保留选项卡，也可用编辑栏最右侧的三点菜单切换。"><input className="setting-switch" aria-label="折叠工具区，仅保留选项卡" type="checkbox" checked={appearance.ribbonCollapsed} disabled={!appearance.ribbonVisible} onChange={event=>setAppearance(old=>({...old,ribbonCollapsed:event.target.checked}))}/></SettingRow>
   </fieldset>}{group === "text" && <fieldset className="appearance-settings">
     <legend>文字与界面</legend>

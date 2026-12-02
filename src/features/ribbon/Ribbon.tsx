@@ -4,9 +4,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePanelActivity } from '../../shared/panelActivity';
 import { usePanelDocument } from '../../shared/panelDocument';
+import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
 import "./ribbon-display.css";
 import {
-  ChevronDown, ChevronUp, EyeOff, iconComponent, MoreVertical, NoteProperties, Save, Settings2,
+  ChevronDown, ChevronUp, EyeOff, iconComponent, MoreVertical, NoteProperties, Settings2,
   AlignCenter,
   AlignLeft,
   AlignRight,
@@ -133,7 +134,7 @@ type ToolbarProps = {
   readOnly?: boolean;
   allowImage?: boolean;
   fileActions?: RibbonFileActions;
-  save?: { run: () => void; disabled: boolean; status: string };
+  saveStatus?: string;
   onVisibilityChange: (value: boolean) => void;
   onCollapsedChange: (value: boolean) => void;
   onSettings: () => void;
@@ -141,7 +142,7 @@ type ToolbarProps = {
 };
 
 export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilityChange, onCollapsedChange,
-  onSettings, onCommand, editorReady, readOnly, allowImage = true, fileActions, save }: ToolbarProps) {
+  onSettings, onCommand, editorReady, readOnly, allowImage = true, fileActions, saveStatus }: ToolbarProps) {
   const { bindings } = useShortcutPreferences();
   const panelDocument = usePanelDocument();
   const panelActive = usePanelActivity();
@@ -151,49 +152,13 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const [tooltipState, setTooltip] = useState<{
-    owner: Document; target: HTMLElement; name: string; x: number; y: number; description: string;
-  } | null>(null);
   const showOverlays = visible && panelActive;
   const menuOwner = showOverlays && menuDocument === panelDocument ? menuDocument : null;
-  const tooltip = showOverlays && !collapsed && tooltipState?.owner === panelDocument ? tooltipState : null;
   const tabs = Object.keys(content).filter(name => name !== '文件' || !!fileActions) as (keyof typeof content)[];
   const activeTab = tabs.includes(tab) ? tab : '开始';
-  const tooltipId = id + '-tooltip';
   const toolsId = id + '-tools';
 
-  function showTooltip(name: string, target: HTMLElement, description: string) {
-    const owner = target.ownerDocument;
-    const view = owner.defaultView;
-    if (!showOverlays || collapsed || owner !== panelDocument || !view) return;
-    const rect = target.getBoundingClientRect();
-    const width = Math.min(260, view.innerWidth - 16);
-    setTooltip({ owner, target, name, x: Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)),
-      y: Math.max(8, Math.min(rect.bottom + 10, view.innerHeight - 96)), description });
-  }
-
-  useLayoutEffect(() => { setTooltip(null); setMenuOwner(null); }, [activeTab, showOverlays, collapsed, editorReady, ownerId, panelDocument]);
-  useEffect(() => {
-    if (!tooltip) return;
-    const { owner, target } = tooltip;
-    const view = owner.defaultView;
-    if (!view) return;
-    const close = () => setTooltip(current => current === tooltip ? null : current);
-    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
-    const outside = (event: Event) => { if (!target.contains(event.target as Node)) close(); };
-    owner.addEventListener('keydown', dismiss);
-    owner.addEventListener('pointerdown', outside, true);
-    owner.addEventListener('focusin', outside, true);
-    view.addEventListener('resize', close);
-    view.addEventListener('scroll', close, true);
-    return () => {
-      owner.removeEventListener('keydown', dismiss);
-      owner.removeEventListener('pointerdown', outside, true);
-      owner.removeEventListener('focusin', outside, true);
-      view.removeEventListener('resize', close);
-      view.removeEventListener('scroll', close, true);
-    };
-  }, [tooltip]);
+  useLayoutEffect(() => { setMenuOwner(null); }, [activeTab, showOverlays, collapsed, editorReady, ownerId, panelDocument]);
   useLayoutEffect(() => {
     const anchor = menuButton.current;
     const view = menuOwner?.defaultView;
@@ -248,9 +213,8 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
           event.currentTarget.ownerDocument.getElementById(id + '-' + next)?.focus({ preventScroll: true });
         }}>{name}</button>)}
       <div className="document-ribbon-actions">
-        {save && <><button className="document-ribbon-save" type="button" onClick={save.run} disabled={save.disabled}>
-          <Save size={14}/><span>保存</span></button><span className="document-ribbon-status" role="status">{save.status}</span></>}
-        {!save && readOnly && <span className="document-ribbon-status">只读预览</span>}
+        {saveStatus && <span className="document-ribbon-status" role="status">{saveStatus}</span>}
+        {!saveStatus && readOnly && <span className="document-ribbon-status">只读预览</span>}
         <button ref={menuButton} type="button" className="ribbon-options-button" aria-label={label + '编辑栏选项'} title="编辑栏选项"
           aria-haspopup="menu" aria-expanded={!!menuOwner}
           onClick={event => setMenuOwner(menuOwner ? null : event.currentTarget.ownerDocument)}
@@ -278,28 +242,25 @@ export default function Ribbon({ ownerId, label, visible, collapsed, onVisibilit
             const unavailable = blockedImage ? '图片附件只能插入仓库文稿或自由草稿。' :
               readOnly && command !== 'find' && !file ? '当前文稿为只读。' : '当前文稿暂不可用。';
             const description = disabled ? unavailable : descriptions[name] ?? '执行此操作。';
-            return <div key={name} className="ribbon-tool-trigger" tabIndex={disabled ? 0 : undefined}
-              aria-label={disabled ? name + '（' + unavailable + '）' : undefined} aria-disabled={disabled || undefined}
-              aria-describedby={disabled && tooltip?.name === name ? tooltipId : undefined}
-              onMouseEnter={event => showTooltip(name, event.currentTarget, description)} onMouseLeave={() => setTooltip(null)}
-              onFocus={event => showTooltip(name, event.currentTarget, description)} onBlur={() => setTooltip(null)}>
-              <button type="button" disabled={disabled} aria-label={name}
-                aria-describedby={!disabled && tooltip?.name === name ? tooltipId : undefined}
-                onMouseDown={event => { if (command !== undefined) event.preventDefault(); }}
-                onClick={() => { if (file) file.run(); else if (command !== undefined) onCommand(command); }}>
-                <Icon size={16}/><span>{name}</span>
-              </button>
-            </div>;
+            const shortcut=shortcuts[name];
+            return <ToolbarTooltip key={name} label={shortcut?name+' ('+shortcutLabel(bindings,shortcut)+')':name}
+              description={description} anchor=".owned-document-ribbon" disabled={!showOverlays||collapsed||!!menuOwner}>
+              {trigger=><div {...trigger} className="ribbon-tool-trigger" tabIndex={disabled ? 0 : undefined}
+                aria-label={disabled ? name + '（' + unavailable + '）' : undefined} aria-disabled={disabled || undefined}
+                aria-describedby={disabled?trigger['aria-describedby']:undefined}>
+                <button type="button" disabled={disabled} aria-label={name}
+                  aria-describedby={!disabled?trigger['aria-describedby']:undefined}
+                  onMouseDown={event => { if (command !== undefined) event.preventDefault(); }}
+                  onClick={() => { if (file) file.run(); else if (command !== undefined) onCommand(command); }}>
+                  <Icon size={16}/><span>{name}</span>
+                </button>
+              </div>}
+            </ToolbarTooltip>;
           })}
         </div>
         <small>{group.name}</small>
       </div>)}
     </div>
-    {tooltip && createPortal(<div id={tooltipId} className="ribbon-tool-tooltip" role="tooltip"
-      data-document-toolbar-owner={ownerId} style={{ left: tooltip.x, top: tooltip.y }}>
-      <strong>{tooltip.name}{shortcuts[tooltip.name] ? ' (' + shortcutLabel(bindings, shortcuts[tooltip.name]!) + ')' : ''}</strong>
-      <span>{tooltip.description}</span>
-    </div>, tooltip.owner.body)}
     {menuOwner && createPortal(<div ref={menu} className="panel-control-menu ribbon-display-menu" role="menu"
       data-document-toolbar-owner={ownerId} aria-label={label + '编辑栏操作'} style={{ left: position.x, top: position.y }} onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(() => {}); return; }
