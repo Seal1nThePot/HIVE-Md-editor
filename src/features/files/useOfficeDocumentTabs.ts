@@ -115,7 +115,7 @@ export function useOfficeDocumentTabs({
       (choice === 'save' ? '文档未能保存，请检查当前修改后重试。' : '无法放弃修改，请完成当前 Office 操作后重试。') });
   }
 
-  async function open(path: string, owner: Document, workspaceId?: string) {
+  async function open(path: string, owner: Document, workspaceId?: string, target?: ReturnType<DocumentTabPlacement['capture']>) {
     if (!window.hiveDesktop?.openOffice) throw new Error('请在 HIVE 桌面应用中打开 Word 或 Excel 文档。');
     if (isComposing()) throw new Error('请先完成输入法组词，再打开 Office 文档。');
     if (opening.current || pendingClose.current || openBlocked())
@@ -127,7 +127,8 @@ export function useOfficeDocumentTabs({
       workspace.open(current.tabId);
       return;
     }
-    const placement = tabs.capture(owner);
+    const placement = target ?? tabs.capture(owner);
+    if (target && !target.valid()) throw new Error('这个新标签页已变化，请从文件列表打开文档。');
     const priorTab = current?.tabId;
     const reusePrior = !!priorTab && !placement.landing && tabs.ids(owner).includes(priorTab);
     const id = placement.landing ?? (reusePrior ? priorTab : priorTab === OFFICE_EDITOR ? 'editor:' + crypto.randomUUID() : OFFICE_EDITOR);

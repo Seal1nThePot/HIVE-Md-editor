@@ -36,8 +36,8 @@ export function documentTabPlacement(
     return !!session?.landing && !session.dirty && !session.view?.composing && !isComposing() && ids(owner).includes(id);
   }
 
-  function capture(owner: Document): Placement {
-    const decision = selectDocumentTab(active.current, ids(owner), [], id => canUseLanding(id, owner));
+  function capture(owner: Document, preferred = active.current): Placement {
+    const decision = selectDocumentTab(preferred, ids(owner), [], id => canUseLanding(id, owner));
     const { landing } = decision;
     const original = landing ? sessions.current.get(landing) : undefined;
     const version = original?.contentVersion;

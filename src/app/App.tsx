@@ -58,7 +58,7 @@ import RepositoryPanel from '../features/files/RepositoryPanel';
 import FileExplorer, { type FileAction } from "../features/files/FileExplorer";
 import FilePicker from '../features/files/FilePicker';
 import { readRecentDocuments, rememberRecentDocument } from '../features/files/recentDocuments';
-import NewTabPage, { NewTabButton } from '../features/editor/NewTabPage';
+import NewTabPage, { NewTabButton, type NewFileFormat } from '../features/editor/NewTabPage';
 import { flattenEntries, parentPath, type Entry } from "../features/files/explorerState";
 import { applyWorkspaceTreeReport, initialWorkspaceTreeStatus, type WorkspaceTreeReport } from "../features/files/workspaceSync";
 import QuickOpenPanel from '../features/files/QuickOpenPanel';
@@ -200,6 +200,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   ));
   const sessions = useRef(initialSessions);
   const [recentOwner,setRecentOwner]=useState<Document|null>(null),[newNoteBusy,setNewNoteBusy]=useState(false),[renameRequest,setRenameRequest]=useState<{path:string;key:string}>();
+  const [newFilePicker,setNewFilePicker]=useState<string>();
   const recentOpen=!!recentOwner;
   const [ownedSearch,setOwnedSearch]=useState<Record<string,{replace:boolean;token:number}>>({});
   const [propertiesOwner,setPropertiesOwner]=useState<string>();
@@ -806,6 +807,34 @@ function WritingApp({initialPlacement,capturePlacement}:{
     setEntries, reportTree, setConfirm, setDialog, setFilter, setRenameRequest, setCollapsed,
     setTrashRevision, setInlineRequest, setOutline, setSelection, setWritingNodeId,
   });
+  async function createNewTabFile(id:string,format:NewFileFormat,owner:Document){
+    setNewFilePicker(undefined);
+    if(creatingNote.current||closing.current||switching.current||viewApplying.current||structuring.current)return;
+    if(format==='md')return createQuickNote(id,owner);
+    if(!window.hiveDesktop?.openOffice){setError('请在 HIVE 桌面应用中新建 Word 或 Excel 文档。');return;}
+    const placement=tabs.capture(owner,id);
+    if(placement.landing!==id||!placement.valid()){setError('这个新标签页已变化，请重新选择标签页。');return;}
+    const workspaceId=fileWorkspace.info.id;
+    creatingNote.current=true;
+    setNewNoteBusy(true);
+    let createdPath:string|undefined;
+    try{
+      if(office.inspect()?.dirty&&!await officeTabs.close(owner))return;
+      if(!appAlive.current||!placement.valid()||switching.current||closing.current)return;
+      if(officeTabs.isOpening()||office.inspect()?.busy)throw new Error('请等待当前 Office 操作完成。');
+      const result=await manageFile({action:'create',parent:'',type:'file',format},{actor:null});
+      createdPath=result.path;
+      if(!appAlive.current)return;
+      await officeTabs.open(createdPath,owner,workspaceId,placement);
+      if(officeTabs.repositoryPath(workspaceId)!==createdPath)
+        throw new Error(office.operationError()||'请从文件列表打开。');
+    }catch(error){
+      if(appAlive.current)setError((createdPath?`已创建「${createdPath}」，打开失败。`:'')+(error as Error).message);
+    }finally{
+      creatingNote.current=false;
+      if(appAlive.current)setNewNoteBusy(false);
+    }
+  }
   function repositoryOpenPath(path:string){
     if(!isDrivePath(path))return path;
     const root=fileWorkspace.info.root.replace(/\\/g,'/').replace(/\/$/,'')+'/';
@@ -1011,7 +1040,10 @@ function WritingApp({initialPlacement,capturePlacement}:{
       if(!dialogOpen&&!dialog&&!confirm&&!help&&!recentOpen){
         if(matches('newNote')&&!target?.closest?.('.file-explorer [role="treeitem"]')){
           event.preventDefault();event.stopPropagation();
-          if(!event.repeat&&!fileBusy&&!newNoteBusy)void createQuickNote(owner===SCRATCH_TOOLBAR?undefined:owner);
+          if(!event.repeat&&!fileBusy&&!newNoteBusy){
+            if(sessions.current.get(owner)?.landing)setNewFilePicker(owner);
+            else void createQuickNote(owner===SCRATCH_TOOLBAR?undefined:owner);
+          }
         }else if(matches('openFiles')){
           event.preventDefault();event.stopPropagation();
           if(!event.repeat)openDocumentList();
@@ -1242,7 +1274,9 @@ function WritingApp({initialPlacement,capturePlacement}:{
               searchActive={!!ownedSearch[id]} onFind={replace=>ribbonCommand(id,'find',replace)}
               onOpenLink={target=>openEditorDocument(id,target)}/>
             {emptyPanelFooter(external.editable?(session.dirty?'有未保存的修改':'已保存'):'只读预览')}
-          </>:session.trashPreview?<><TrashDocumentPreview preview={session.trashPreview}/>{emptyPanelFooter('回收站只读预览')}</>:session.imagePath?<><ImageFileView key={fileWorkspace.info.id+session.imagePath} path={session.imagePath} workspaceId={fileWorkspace.info.id}/>{emptyPanelFooter("图片")}</>:session.landing?<><NewTabPage active={activeEditorId===id} busy={newNoteBusy||fileBusy} onCreate={()=>void createQuickNote(id)} onOpen={openDocumentList}/>{emptyPanelFooter("新标签页")}</>:<>
+          </>:session.trashPreview?<><TrashDocumentPreview preview={session.trashPreview}/>{emptyPanelFooter('回收站只读预览')}</>:session.imagePath?<><ImageFileView key={fileWorkspace.info.id+session.imagePath} path={session.imagePath} workspaceId={fileWorkspace.info.id}/>{emptyPanelFooter("图片")}</>:session.landing?<><NewTabPage active={activeEditorId===id} busy={newNoteBusy||fileBusy} choosing={newFilePicker===id}
+            onChoice={open=>setNewFilePicker(current=>open?id:current===id?undefined:current)}
+            onCreate={(format,owner)=>void createNewTabFile(id,format,owner)} onOpen={openDocumentList}/>{emptyPanelFooter("新标签页")}</>:<>
           {renderMarkdownTools(id,session)}
                 {<Editor initialState={session.state} keepAlive={!!dialog?.target&&dialog.target.editor===session.view} documentFile={session.disk?.path||''} onOpenLink={target=>openEditorDocument(id,target)} annotationTool={annotationTool} searchActive={!!ownedSearch[id]||workspace.isOpen('search')&&activeEditorId===id&&activeTextSource.current==='document'} onFind={replace=>ribbonCommand(id,'find',replace)} displayMode={session.displayMode||'live'} splitOrder={appearanceSettings.appearance.splitOrder} typewriter={!!session.typewriter} onReady={bindings(id).onReady} onUpdate={bindings(id).onUpdate} onFocus={()=>{if(activeTextSource.current!=='document'){activeTextSource.current='document';redraw();}}} onMarkSelection={()=>{activateEditor(id);markText('document',sessions.current.get(id)?.disk?.path||'');}} onUnmarkSelection={annotationId=>{activateEditor(id);unmarkText('document',annotationId,sessions.current.get(id)?.disk?.path||'');}} onShowAnnotations={context=>{activateEditor(id);showLocalAnnotation('document',context,sessions.current.get(id)?.disk?.path||'');}} onError={setError}/>}
           <EditorStatusBar status={session.disk?`自由写作 · ${session.dirty?'有未保存的修改':'已保存'}`:'未打开文档'} state={session.view?.state||session.state} eol={session.disk?.eol} bom={session.disk?.bom} preferences={statusPreferences} plugins={statusPlugins} onSettings={()=>openSettings('appearance')}/>

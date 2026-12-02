@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using static Hive.J;
 using Hive.Documents.Common;
+using Hive.Documents.Office;
 
 namespace Hive;
 
@@ -24,9 +25,27 @@ public sealed class Explorer(Repository repository, ShellBridge shell)
     static string Unique(string dir, string name, string type) { var ext = type == "file" ? Path.GetExtension(name) : ""; var stem = ext.Length > 0 ? name[..^ext.Length] : name; for (var n = 1; n < 10000; n++) { var leaf = stem + (n == 1 ? "" : " " + n) + ext; if (!Exists(Path.Combine(dir, leaf))) return leaf; } throw new ApiException("同名文件过多。"); }
     public JsonNode PrepareCreate(JsonNode b)
     {
-        var type = b.S("type") == "folder" ? "folder" : "file"; var parent = b.S("parent"); var dir = Parent(parent); var name = b.S("name");
-        if (!((JsonObject)b).ContainsKey("name")) name = Unique(dir, type == "folder" ? "新建文件夹" : "新建文档.md", type); else { Name(name); if (type == "file" && !name.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) name += ".md"; }
-        var relative = Join(parent, name); repository.Files.Resolve(relative, type == "folder"); return N(new { path = relative, name, type });
+        var type = b.S("type") == "folder" ? "folder" : "file";
+        var parent = b.S("parent");
+        var dir = Parent(parent);
+        var name = b.S("name");
+        var format = b.S("format", "md");
+        Require(format == "md" || type == "file" && format is "docx" or "xlsx", "请选择 Markdown、Excel 或 Word 文件。");
+        var defaultName = type == "folder" ? "新建文件夹" : format switch
+        {
+            "docx" => "新建 Word 文档.docx",
+            "xlsx" => "新建 Excel 工作簿.xlsx",
+            _ => "新建文档.md",
+        };
+        if (!((JsonObject)b).ContainsKey("name")) name = Unique(dir, defaultName, type);
+        else
+        {
+            Name(name);
+            if (type == "file" && !name.EndsWith("." + format, StringComparison.OrdinalIgnoreCase)) name += "." + format;
+        }
+        var relative = Join(parent, name);
+        repository.Files.Resolve(relative, type == "folder" || format != "md");
+        return N(new { path = relative, name, type });
     }
     async Task Relocate(string from, string to, string source, string destination)
     {
@@ -42,7 +61,18 @@ public sealed class Explorer(Repository repository, ShellBridge shell)
         try
         {
             var action = b.S("action");
-            if (action == "create") { var p = PrepareCreate(b); var dest = repository.Files.Resolve(p.S("path"), true); Require(!Exists(dest), "同名文件已存在，已阻止覆盖。", 409); if (p.S("type") == "folder") FileSystemIdentity.NewDirectory(dest); else { await using var stream = new FileStream(dest, FileMode.CreateNew); } return N(new { path = p.S("path"), type = p.S("type") }); }
+            if (action == "create")
+            {
+                var planned = PrepareCreate(b);
+                var path = planned.S("path");
+                var createdType = planned.S("type");
+                var newTarget = repository.Files.Resolve(path, true);
+                Require(!Exists(newTarget), "同名文件已存在，已阻止覆盖。", 409);
+                if (createdType == "folder") FileSystemIdentity.NewDirectory(newTarget);
+                else if (b.S("format") is "docx" or "xlsx") NewOfficeDocument.Create(newTarget, b.S("format"));
+                else { await using var stream = new FileStream(newTarget, FileMode.CreateNew); }
+                return N(new { path, type = createdType });
+            }
             if (action == "restore") { var record = (await Snapshot(b.S("id"), false)).Item; Require(!record.B("missing"), "文稿内容已不在回收站中。", 404); var path = record.S("path"); Parent(J.Parent(path)); var source = Path.Combine(Trash, b.S("id")); WalkPlain(source); await Relocate("@trash/" + b.S("id"), path, source, repository.Files.Resolve(path, true)); File.Delete(Path.Combine(Trash, b.S("id") + ".json")); return N(new { path, type = record.S("type") }); }
             var relative = b.S("path"); var target = repository.Files.Resolve(relative, true); if (!Exists(target)) throw new FileNotFoundException(); var folder = Directory.Exists(target); Require(folder || File.Exists(target) && (Document(relative) || action == "reveal" && RepositoryDocumentPaths.Browsable(relative)), "此操作仅处理 Markdown 和图片文件。"); var type = folder ? "folder" : "file";
             if (action == "reveal") { await shell.Call("reveal-file", target); return N(new { ok = true }); }

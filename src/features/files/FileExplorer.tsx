@@ -15,7 +15,7 @@ import type { WorkspaceTreeStatus } from './workspaceSync';
 
 const usesSystemFileActions=(path:string)=>isOfficePath(path)||isPlainTextPath(path);
 
-export type FileAction={action:string;path?:string;parent?:string;name?:string;type?:'file'|'folder';id?:string};
+export type FileAction={action:string;path?:string;parent?:string;name?:string;type?:'file'|'folder';id?:string;format?:'docx'|'xlsx'};
 export type FileResult={path:string;from?:string;type:'file'|'folder';id?:string;deletedAt?:string;warning?:string};
 type Props={entries:Entry[];workspaceId:string;root:string;file:string;dirty:boolean;filter:string;setFilter:(value:string)=>void;collapsed:Set<string>;setCollapsed:Dispatch<SetStateAction<Set<string>>>;treeStatus:WorkspaceTreeStatus;
   onOpenLocalFile?:()=>Promise<void>;localFileBusy?:boolean;

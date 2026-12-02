@@ -11,4 +11,8 @@
 .new-tab-actions > button {display:flex;align-items:center;gap:10px;width:calc(226px * var(--ui-scale));max-width:100%;min-height:calc(42px * var(--ui-scale));padding:8px 14px;border:1px solid var(--hive-surface-border);border-radius:28px;background:transparent;color:var(--text);font-size:calc(13px * var(--text-scale));white-space:nowrap;}
 .new-tab-actions > button:hover,.new-tab-actions > button:focus-visible {background:var(--hive-selection-bg);border-color:var(--hive-accent);}
 .new-tab-actions kbd {margin-left:auto;border:0;border-radius:8px;padding:2px 5px;background:var(--hive-input-bg);color:var(--hive-input-text);font:inherit;font-size:.85em;}
+.new-tab-file-types {display:grid;gap:3px;padding:5px;border:1px solid var(--hive-surface-border);border-radius:12px;}
+.new-tab-file-types > button {display:flex;align-items:center;gap:9px;min-height:30px;padding:4px 9px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;font:inherit;}
+.new-tab-file-types > button:is(:hover,:focus-visible) {background:var(--hive-selection-bg);color:var(--hive-selection-text);}
+.new-tab-file-types small {margin-left:auto;color:inherit;opacity:.74;}
 @media(max-width:480px){.new-tab-actions kbd{display:none;}}

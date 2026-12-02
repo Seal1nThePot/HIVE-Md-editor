@@ -253,7 +253,7 @@ export function useFileActions(options: FileActionsOptions) {
         catch(error){if(ticket.current())throw error;}
         finally{ticket.cancel();}
     }
-    async function createQuickNote(id = activeSession.current) {
+    async function createQuickNote(id = activeSession.current, owner?: Document) {
         if (creatingNote.current) return;
         const landing = sessions.current.get(id)?.landing && workspace.isOpen(id);
         if (!landing && workspace.openIds.filter(id => sessions.current.has(id)).length >= 48) {
@@ -265,8 +265,8 @@ export function useFileActions(options: FileActionsOptions) {
         try {
             const result = await manageFile({ action: 'create', parent: '', type: 'file' });
             if(!scope())return;
-            if(landing&&sessions.current.get(id)?.landing&&workspace.isOpen(id))await openInLanding(result.path,id);
-            else await openExplorerFile(result.path,true);
+            if(landing&&sessions.current.get(id)?.landing&&workspace.isOpen(id))await openInLanding(result.path,id,owner);
+            else await openExplorerFile(result.path,true,false,owner);
             workspace.open('files');
             setFilter('');
             setRenameRequest({ path: result.path, key: uid() });
