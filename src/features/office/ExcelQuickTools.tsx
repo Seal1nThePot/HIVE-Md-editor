@@ -8,7 +8,8 @@ import './excel-quick-tools.css';
 
 export type ExcelQuickToolStyle = { bold: boolean; family: string; points: number; textColor?: string; fillColor?: string };
 type Formatting = { bold?: boolean; textColor?: string; fillColor?: string; fontFamily?: string; fontSize?: number };
-type CellCommands = { mergeDisabled: boolean; merge: () => void; copy: () => void; cut: () => void; paste: () => void; clear: () => void };
+type CellCommands = { mergeDisabled: boolean; merge: () => void; copy: () => void; cut: () => void; paste: () => void;
+  pasteInternal?: () => void; clear: () => void };
 type AnchorPoint = { x: number; top: number; bottom: number };
 type Props = {
   id: string; anchor: HTMLElement; point: () => AnchorPoint | null; mode: 'text' | 'cell'; style: ExcelQuickToolStyle;
@@ -146,6 +147,7 @@ export function ExcelQuickTools({ id, anchor, point, mode, style, themeColors, d
         {menuItem('复制', <Copy size={15}/>, commands.copy, false, true)}
         {menuItem('剪切', <Scissors size={15}/>, commands.cut, disabled)}
         {menuItem('粘贴', <Clipboard size={15}/>, commands.paste, disabled)}
+        {commands.pasteInternal && menuItem('粘贴内部选区', <Clipboard size={15}/>, commands.pasteInternal, disabled)}
         {menuItem('清除内容', <Eraser size={15}/>, commands.clear, disabled)}
       </div>}
     </div>

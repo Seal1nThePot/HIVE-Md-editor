@@ -164,7 +164,6 @@ export type ExcelAxisGuide = { axis: ExcelAxis; mode: ExcelAxisMode; target: num
 type ExcelGridProps = {
   axisSelection?: ExcelAxisBlock;
   axisGuide?: ExcelAxisGuide | null;
-  quickSort?: { range: ExcelRange; label: string; column?: number; descending?: boolean; run: (column: number) => void };
   filter?: GridFilter;
   validation?: GridValidation;
   sheet: ExcelDailySheet;
@@ -188,7 +187,7 @@ type ExcelGridProps = {
   children: ReactNode;
 };
 
-export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort, filter, validation,
+export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, filter, validation,
   vertical, horizontal, bounds, ready, panning, sizing, paintFormat, defaultFontFamily, defaultFontSize }: ExcelGridProps) {
   const resize = useExcelTrackSizing(sheet.id, vertical, horizontal, bounds, axisSelection, sizing);
   if (sheet.chartSheet) return <div className="excel-preview-scroll excel-daily-grid" ref={root} id={id}
@@ -220,12 +219,6 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
           title="双击自动列宽，拖动移动，Alt+拖动交换" style={{ left: track.start, top: 0, width: track.size, height: vertical.header,
             zIndex: track.frozen ? 6 : 5, clipPath: excelCellClip(0, track.cut) }}>
           {excelColumnName(column)}
-          {quickSort && column >= quickSort.range.left && column <= quickSort.range.right &&
-            <button type="button" className="excel-header-sort"
-              data-sort-range={quickSort.label}
-              title={'按 ' + excelColumnName(column) + ' 列排序 ' + quickSort.label + '，保留首行标题'}
-              aria-label={'按 ' + excelColumnName(column) + ' 列' + (quickSort.column === column && !quickSort.descending ? '降序' : '升序') + '排序选区'}
-              onClick={() => quickSort.run(column)}>{quickSort.column === column ? quickSort.descending ? '↓' : '↑' : '⇅'}</button>}
           {resize.enabled && <TrackDivider axis="column" index={column}/>}
         </th>;
       })}</tr></thead>

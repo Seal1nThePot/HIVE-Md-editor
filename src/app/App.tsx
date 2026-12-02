@@ -67,7 +67,7 @@ import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { undo as undoDocument, redo as redoDocument } from '@codemirror/commands';
 import {
 
-    CheckCheck, ContentsPanel,
+    ContentsPanel,
     DocumentsPanel,
     FileImage,
     Highlighter,
@@ -86,6 +86,7 @@ import TableOfContents from '../features/outline/TableOfContentsPanel';
 import type { RibbonCommand } from '../features/ribbon/Ribbon';
 import Ribbon from "../features/ribbon/Ribbon";
 import OfficeDocumentBar from '../features/ribbon/OfficeDocumentBar';
+import { FloatingNotice } from '../shared/FloatingNotice';
 import WritingOutline from "../features/outline/WritingOutlineV2";
 import { targetForNode, type WritingNode } from "../features/outline/writingNodes";
 import { useWritingNodes } from "../features/outline/useWritingNodes";
@@ -1272,8 +1273,8 @@ function WritingApp({initialPlacement,capturePlacement}:{
             {documentPanel.positionLocked&&<Icon name="panel.positionLocked" className="panel-position-lock-icon" size={11}/>}
           </div>
           {documentPath&&fileConflicts[documentPath]&&<div className="file-conflict" role="alert"><span>{fileConflicts[documentPath]}</span><button type="button" onClick={()=>reloadFromDisk(id)}>重新读取磁盘</button>{!external&&<button type="button" onClick={()=>{activateEditor(id);openSaveAs(documentPath);}}>另存本地副本</button>}</div>}
-          {session.office?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} editable={office.editable} status={office.status} ready={office.ready} busy={office.busy} composing={office.composing} dirty={office.dirty}
-              close={()=>void officeTabs.close()}/>}{office.surface}</>:session.plainText?<>
+          {session.office?<>{office.session&&<OfficeDocumentBar kind={office.session.kind} editable={office.editable} status={office.status} ready={office.ready} busy={office.busy} dirty={office.dirty}/>}
+            {office.surface}</>:session.plainText?<>
             <PlainTextView model={session.plainText} ownerId={id} label={panelLabel(id)} findRequest={textFind.current.get(session.plainText)}
               onRead={encoding=>textTabs.read(id,encoding)} onSaveCopy={()=>void textTabs.save(id,true)}
               onEdit={value=>{if(!viewApplying.current&&!committingWorkspace.current&&!closing.current)session.plainText?.edit(value);}}
@@ -1382,12 +1383,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
       {officeTabs.confirmation&&<OfficeCloseDialog owner={officeTabs.confirmation.owner}
         name={officeTabs.confirmation.name} busy={officeTabs.confirmation.busy} error={officeTabs.confirmation.error}
         onChoose={officeTabs.confirmation.choose}/>}
-      {notice && (
-        <div className="toast" role="status">
-          <CheckCheck size={16} />
-          {notice}
-        </div>
-      )}
+      {notice && <FloatingNotice message={notice}/>}
       {error && (
         <div className="error-toast" role="alert">
           <span>{error.message}</span>

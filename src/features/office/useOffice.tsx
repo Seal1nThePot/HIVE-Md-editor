@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { localDocumentError } from '../files/writeDocument';
 import { officePreviewPath, requireOfficeResponse, type OfficeSession } from './officeSession';
-import { OfficePreview } from './OfficePreview';
+import { excelNumberFormatWarning, OfficePreview } from './OfficePreview';
 import { ExcelFitLimitError, isExcelDailyDocument, type ExcelActionKind, type ExcelDraftState, type ExcelEditorModel, type ExcelEditorResult,
   type ExcelFitSource, type ExcelFitSourceRequest, type ExcelViewport, type ExcelViewportRequest } from './excelDailyTypes';
 import type { BeginOfficeEdit, OfficeEditDraft, PreviewContent } from './previewTypes';
@@ -38,6 +38,7 @@ type WordOfficeState = {
 type ActiveOffice = {
   session: OfficeSession;
   preview: PreviewContent;
+  numberWarningAtOpen: boolean;
   excel?: ExcelOfficeState;
   word?: WordOfficeState;
   draft?: OfficeEditDraft;
@@ -55,6 +56,12 @@ export function useOffice(onFocus?: () => void) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const publish = useCallback(() => setDocument(active.current && { ...active.current }), []);
+  const notifiedSession = useRef<string | undefined>(undefined);
+  const claimNumberWarning = useCallback((id: string) => {
+    if (active.current?.session.sessionId !== id || notifiedSession.current === id) return false;
+    notifiedSession.current = id;
+    return true;
+  }, []);
 
   async function open(path?: string, workspaceId?: string, canOpen = () => true) {
     if (operation.current || !window.hiveDesktop?.openOffice) return false;
@@ -76,6 +83,7 @@ export function useOffice(onFocus?: () => void) {
       }
       active.current = {
         session, preview: content, dirty: false, composing: false,
+        numberWarningAtOpen: content.kind !== 'word' && content.warnings.includes(excelNumberFormatWarning),
         excel: session.format === 'xlsx' && isExcelDailyDocument(content)
           ? { generation: 0, dirty: false, draftDirty: false, canUndo: false, canRedo: false }
           : undefined,
@@ -529,7 +537,8 @@ export function useOffice(onFocus?: () => void) {
   const surface = document && <section className="office-panel" aria-label={word ? 'Word 文档' : excel ? 'Excel 编辑' : editable ? 'Office 局部编辑' : 'Office 只读预览'}
     onFocusCapture={onFocus}>
     {!word && error && <p className="office-error" role="alert">{error}</p>}
-    <OfficePreview key={document.session.sessionId} content={document.preview} excel={excel} word={word} editing={editable && !excel && !word ? {
+    <OfficePreview key={document.session.sessionId} content={document.preview} excel={excel} word={word}
+      numberWarningAtOpen={document.numberWarningAtOpen} claimNumberWarning={() => claimNumberWarning(document.session.sessionId)} editing={editable && !excel && !word ? {
       draft: document.draft, busy, composing: document.composing, begin: beginPreviewEdit,
       change: updatePreviewEdit, compose: composePreviewEdit, cancel: cancelPreviewEdit,
     } : undefined}/>

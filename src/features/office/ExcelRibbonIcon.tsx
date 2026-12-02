@@ -33,6 +33,8 @@ const art = {
   fillRange: <><path d="M5 3h14v18H5zm0 8h14m-7 8v-9"/><path d="m9 16 3 3 3-3" stroke={accent}/></>,
   formula: <><path d="M17 4H7l6 8-6 8h10m-2-16 2 2m-2 14 2-2"/><path d="M3 8v8" stroke={accent}/></>,
   sort: <><path d="M4 6h12M4 11h9m-9 5h6"/><path d="M19 5v15m-3-3 3 3 3-3" stroke={accent}/></>,
+  sortAsc: <><path d="M4 17h5m-5-5h8M4 7h11"/><path d="M19 20V5m-3 3 3-3 3 3" stroke={accent}/></>,
+  sortDesc: <><path d="M4 7h5m-5 5h8m-8 5h11"/><path d="M19 5v15m-3-3 3 3 3-3" stroke={accent}/></>,
   filter: <><path d="M3 5h18l-6.5 7.5V18l-5 2v-7.5z"/><path d="M6 8h12" stroke={accent}/></>,
   freeze: <><path d="M4 4h16v16H4zm5 0v16M4 9h16"/><path d="M4 4h5v5H4z" fill={accent} stroke="none"/><path d="m14 15 3 3m0-3-3 3" stroke={accent}/></>,
   find: <><path d="M14 17 20 21l1.5-2-5-4M10 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z"/><path d="M7 9 8 8l2-.5" stroke={accent}/></>,

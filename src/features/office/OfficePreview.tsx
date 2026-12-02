@@ -1,4 +1,7 @@
-import { useId, useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { FloatingNotice } from '../../shared/FloatingNotice';
+import { usePanelDocument } from '../../shared/panelDocument';
 import { ExcelDailyEditor } from './ExcelDailyEditor';
 import { ExcelPreview } from './ExcelPreview';
 import { isExcelDailyDocument, type ExcelEditorModel } from './excelDailyTypes';
@@ -52,15 +55,34 @@ function DraftEditor({ editing, draft }: { editing: PreviewEditing; draft: Offic
   </div>;
 }
 
-export function OfficePreview({ content, editing, excel, word }: {
+export const excelNumberFormatWarning = '部分数字格式超出预览范围，按原始值显示。';
+
+function ExcelNumberFormatNotice({ available, claim }: { available: boolean; claim: () => boolean }) {
+  const owner = usePanelDocument();
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (available && claim()) setShow(true);
+  }, [available, claim]);
+  useEffect(() => {
+    if (!show) return;
+    const timer = setTimeout(() => setShow(false), 4200);
+    return () => clearTimeout(timer);
+  }, [show]);
+  return show && createPortal(<FloatingNotice message={excelNumberFormatWarning} informational/>, owner.body);
+}
+
+export function OfficePreview({ content, editing, excel, word, numberWarningAtOpen, claimNumberWarning }: {
   content: PreviewContent; editing?: PreviewEditing; excel?: ExcelEditorModel; word?: WordEditorModel;
+  numberWarningAtOpen: boolean; claimNumberWarning: () => boolean;
 }) {
   if (content.kind === 'word') return word && <WordPreview document={content} editor={word}/>;
   const draft = editing?.draft;
   const target = draft?.target;
   const calculation = content.formulaCalculation;
-  const warnings = excel ? content.warnings.filter(warning => warning !== '每张工作表显示前 300 行、前 60 列。') : content.warnings;
+  const warnings = content.warnings.filter(warning => warning !== excelNumberFormatWarning &&
+    (!excel || warning !== '每张工作表显示前 300 行、前 60 列。'));
   return <>
+    <ExcelNumberFormatNotice available={numberWarningAtOpen} claim={claimNumberWarning}/>
     {editing && <p className="office-preview-notice">双击或按 Enter 编辑单元格。保存时重算受影响且受支持的公式。</p>}
     {calculation && <p className="office-preview-notice" role="status">{calculation.limited ? '工作簿超过当前重算容量，已保存输入。' :
       `本次重算 ${calculation.recalculated} 个公式，${calculation.skipped} 个公式未重算。`}</p>}

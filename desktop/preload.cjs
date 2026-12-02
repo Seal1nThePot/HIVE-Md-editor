@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('hiveDesktop', Object.freeze({
   saveLocalText: (path, update) => ipcRenderer.invoke('hive:save-local-text', path, update),
   saveLocalTextCopy: (path, update) => ipcRenderer.invoke('hive:save-local-text-copy', path, update),
   openOffice: (path, workspaceId) => ipcRenderer.invoke('hive:office-open', path, workspaceId),
+  listSystemFonts: () => ipcRenderer.invoke('hive:system-fonts'),
   getUpdateMode: () => ipcRenderer.invoke('hive:update-available'),
   setUpdateSource: source => ipcRenderer.invoke('hive:update-source', source),
   getUpdateProgress: () => ipcRenderer.invoke('hive:update-progress'),

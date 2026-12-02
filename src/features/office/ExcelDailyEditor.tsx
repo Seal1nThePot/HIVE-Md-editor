@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
 import { fitTracks } from './excelAutoFit';
-import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
+import { axisDestination, hasClearSortSides, hasSortableHeader, inferTableRange, quickSortHeader, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
 import { ExcelDailyGrid, excelCellClip, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, type ExcelAxisGuide } from './ExcelDailyGrid';
+import ExcelSortDialog, { type ExcelSortRequest } from './ExcelSortDialog';
 import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { ExcelQuickTools, type ExcelQuickToolStyle } from './ExcelQuickTools';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
@@ -24,6 +25,7 @@ type Draft = { cell: ExcelPosition; original: string; value: string; source: 'ba
   richUncertain?: boolean; postFormatGeneration?: number };
 type AxisSelection = ExcelAxisBlock & { anchor: number };
 type SheetView = { selection: ExcelSelection; x: number; y: number; zoom: number; axis?: AxisSelection };
+type SortDialog = { sheetId: string; range: ExcelRange; activeColumn: number; owner: Document; header?: boolean; labels: Map<number, string> };
 type HeaderDrag = { block: AxisSelection; pointer: number; capture: HTMLElement; x: number; y: number; moved: boolean };
 type Direction = 'up' | 'down' | 'left' | 'right' | 'home' | 'end';
 type CellMenu = { sheetId: string; anchor: HTMLButtonElement } & ({ kind: 'filter'; column: number; values?: ExcelFilterColumn } | { kind: 'validation'; address: string });
@@ -37,6 +39,7 @@ type SelectedClipboard = {
 };
 const selectionMime = 'application/x-hive-excel-selection';
 const webSelectionMime = 'web ' + selectionMime;
+const MAX_EXCEL_SORT_CELLS = 100_000;
 const directions: Record<string, Direction> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end',
 };
@@ -63,7 +66,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const [cellMenu, setCellMenu] = useState<CellMenu | null>(null);
   const [quickCell, setQuickCell] = useState<QuickCell | null>(null);
   const [quickText, setQuickText] = useState<QuickText | null>(null);
-  const [lastSort, setLastSort] = useState<{ sheet: string; range: string; column: number; descending: boolean } | null>(null);
+  const [sortDialog, setSortDialog] = useState<SortDialog | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const composing = useRef(false);
   const published = useRef({ composing: false, dirty: false });
@@ -142,18 +145,15 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const openFilterColumn = openMenu?.kind === 'filter' ? openMenu.values ?? sheet.filter?.columns.find(item => item.column === openMenu.column) : undefined;
   const hasVisibleCells = !sheet.chartSheet && rows.total > 0 && columns.total > 0;
   const sheetWritable = sheet.editable && hasVisibleCells;
-  const sortableRange = useMemo(() => {
-    if (!sheetWritable || view.axis) return null;
+  const filterTableRange = useMemo(() => {
+    if (!sheetWritable || view.axis || rangeCellCount(range) !== 1) return null;
     const read = (row: number, column: number) => gridCell(model, { row, column });
-    const candidate = rangeCellCount(range) === 1 ? inferTableRange(active, read, EXCEL_ROWS, EXCEL_COLUMNS) :
-      viewport.known(range) && hasClearTableBoundary(range, read, EXCEL_ROWS, EXCEL_COLUMNS) ? range : null;
+    const candidate = inferTableRange(active, read, EXCEL_ROWS, EXCEL_COLUMNS);
     return candidate && viewport.known({ top: Math.max(1, candidate.top - 1), left: Math.max(1, candidate.left - 1),
       bottom: Math.min(EXCEL_ROWS, candidate.bottom + 1), right: Math.min(EXCEL_COLUMNS, candidate.right + 1) }) &&
       hasSortableHeader(candidate, read, (row, column) => rows.size(row) > 0 && columns.size(column) > 0,
       (row, column) => !!gridMerge(model, { row, column })) ? candidate : null;
   }, [sheetWritable, view.axis, model, rows, columns, range.top, range.bottom, range.left, range.right]);
-  const sortableLabel = sortableRange ? excelRangeAddress(sortableRange) : null;
-  const currentSort = lastSort?.sheet === sheet.id && lastSort.range === sortableLabel ? lastSort : null;
   function canWrite(position: ExcelPosition, rich = false) {
     const merge = gridMerge(model, position);
     const cell = gridCell(model, position);
@@ -1237,12 +1237,58 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return true;
   }
 
-  async function sortFromHeader(column: number) {
-    if (!sortableLabel || editor.busy || composing.current || !await commitDraft()) return;
-    const descending = currentSort?.column === column && !currentSort.descending;
-    if (!await editor.action('sort', sheet.id, { range: sortableLabel, keyColumn: column, descending, header: true })) return;
-    setLastSort({ sheet: sheet.id, range: sortableLabel, column, descending });
-    focusGrid();
+  async function startSort(descending?: boolean) {
+    const owner = scroll.current?.ownerDocument;
+    if (!owner || !sheetWritable || editor.busy || composing.current) return;
+    if (view.axis) { setNotice('请选择要排序的单元格区域。'); return; }
+    const draft = draftRef.current;
+    const read = (row: number, column: number) => {
+      const current = gridCell(model, { row, column });
+      if (!draft || draft.value === draft.original || !sameExcelPosition(draft.cell, { row, column })) return current;
+      const raw = excelScalar(draft.value);
+      return { ...current, row, column, raw, text: raw.value, numeric: raw.type === 'number' };
+    };
+    const explicit = rangeCellCount(range) > 1;
+    const target = explicit ? range : inferTableRange(active, read, EXCEL_ROWS, EXCEL_COLUMNS, true);
+    if (!target || target.bottom <= target.top || rangeCellCount(target) > MAX_EXCEL_SORT_CELLS) {
+      setNotice('请选择边界明确、至少包含两行的排序区域。区域过大时请缩小范围。');
+      return;
+    }
+    const vicinity = {
+      top: explicit ? target.top : Math.max(1, target.top - 1), bottom: explicit ? target.bottom : Math.min(EXCEL_ROWS, target.bottom + 1),
+      left: Math.max(1, target.left - 1), right: Math.min(EXCEL_COLUMNS, target.right + 1),
+    };
+    if (!explicit && guardKnown(vicinity) || guardHidden(target)) return;
+    if (!hasClearSortSides(target, read, EXCEL_COLUMNS)) {
+      setNotice('排序区域两侧存在相邻数据，请选中每条记录的完整列。');
+      return;
+    }
+    const header = viewport.known({ ...target, bottom: target.top }) ? quickSortHeader(target, read) : undefined;
+    if (descending !== undefined && header === undefined) {
+      setNotice('无法确定选区首行是不是标题。请使用自定义排序确认。');
+      return;
+    }
+    if (!await commitDraft() || displayedSheet.current !== sheet.id) return;
+    if (descending === undefined) {
+      const labels = new Map<number, string>();
+      for (let column = target.left; column <= target.right; column++) {
+        const raw = read(target.top, column)?.raw;
+        if (raw?.type === 'text' && raw.value.trim()) labels.set(column, raw.value.trim());
+      }
+      setNotice('');
+      setSortDialog({ sheetId: sheet.id, range: target, header, activeColumn: active.column, owner, labels });
+    } else if (await editor.action('sort', sheet.id, { range: excelRangeAddress(target), keyColumn: active.column, descending, header, completeRecords: true })) {
+      setNotice('');
+      focusGrid();
+    }
+  }
+
+  async function submitSort(args: ExcelSortRequest) {
+    if (!sortDialog || sortDialog.sheetId !== sheet.id || !await editor.action('sort', sheet.id, { ...args, completeRecords: true })) return false;
+    setSortDialog(null);
+    setNotice('');
+    sortDialog.owner.defaultView?.requestAnimationFrame(focusGrid);
+    return true;
   }
 
   async function freezeFirstRow() {
@@ -1311,11 +1357,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       {ribbon === 'view' && <button type="button" aria-pressed={sheet.freeze?.rows === 1} title="冻结或取消冻结首行"
         disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void freezeFirstRow()}>冻结首行</button>}
       <ExcelDailyCommands key={sheet.id + ':' + ribbon} tab={ribbon} sheet={sheet} sheets={document.sheets} width={bounds.width}
-        range={range} merge={gridMerge(model, active)} filterDefaultRange={rangeCellCount(range) === 1 ? sortableLabel ?? undefined : rangeLabel}
+        range={range} merge={gridMerge(model, active)} filterDefaultRange={rangeCellCount(range) === 1 ?
+          filterTableRange ? excelRangeAddress(filterTableRange) : undefined : rangeLabel}
         cell={paintedCell} structureEditable={document.structureEditable === true}
-        clipboard={{ paste: () => void menuPaste(),
-          pasteInternal: clip?.localOnly ? () => void pasteSelection(clip) : undefined }}
         brush={{ armed: brushArmed, toggle: () => void toggleBrush() }}
+        sort={descending => void startSort(descending)} customSort={() => void startSort()}
         defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize} themeColors={document.themeColors}
         toggleWrap={() => void toggleWrap()} clearContents={() => void clearSelection()} addSheet={addSheet}
         freezeFirst={() => void freezeFirstRow()}
@@ -1374,9 +1420,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       filter={filterRange ? { row: filterRange.top, first: filterRange.left, last: filterRange.right, expanded: openMenu?.kind === 'filter' ? openMenu.column : undefined,
         run: (column, anchor) => void openFilter(column, anchor) } : undefined}
       validation={validation && canWrite(active) ? { expanded: openMenu?.kind === 'validation', run: openValidation } : undefined}
-      quickSort={sortableRange && sortableLabel && !ribbonBusy && !composing.current ? {
-        range: sortableRange, label: sortableLabel, column: currentSort?.column, descending: currentSort?.descending, run: column => void sortFromHeader(column),
-      } : undefined}
       cut={clip?.cutting && clip.sheetId === sheet.id && clip.generation === editor.generation ? clip.range : undefined}
       active={active} id={gridId} root={scroll}
       events={{ onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd,
@@ -1410,7 +1453,17 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
           });
         },
         copy: () => { closeQuickTools(true); void menuCopy(false); }, cut: () => { closeQuickTools(true); void menuCopy(true); },
-        paste: () => { closeQuickTools(true); void menuPaste(); }, clear: () => { closeQuickTools(true); void clearSelection(); },
+        paste: () => { closeQuickTools(true); void menuPaste(); },
+        pasteInternal: clip?.localOnly ? () => { closeQuickTools(true); void pasteSelection(clip); } : undefined,
+        clear: () => { closeQuickTools(true); void clearSelection(); },
+      }}/>}
+    {sortDialog?.sheetId === sheet.id && <ExcelSortDialog owner={sortDialog.owner} range={sortDialog.range}
+      initialColumn={sortDialog.activeColumn} initialHeader={sortDialog.header} headerLabel={column => sortDialog.labels.get(column)}
+      onApply={submitSort} onCancel={() => setSortDialog(null)} restoreFocus={() => {
+        const group = sortDialog.owner.getElementById(gridId + '-commands');
+        const collapsed = group?.querySelector<HTMLButtonElement>('[data-ribbon-group="排序"][data-collapsed] .excel-ribbon-group-trigger');
+        if (collapsed?.getClientRects().length) collapsed.focus({ preventScroll: true });
+        else focusGrid();
       }}/>}
     {quickText?.sheetId === sheet.id && quickText.generation === editor.generation && draft?.source === 'grid' && !currentQuickCell &&
       <ExcelQuickTools id={gridId + '-quick-text'} anchor={quickText.field} mode="text" style={quickStyle(quickText.cell, quickText)}

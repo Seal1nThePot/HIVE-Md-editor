@@ -36,6 +36,7 @@ declare global {
     releaseLocalText?:(path:string)=>Promise<void>;
     openHiveAgent?:(page:'chat'|'models')=>Promise<{opened:boolean}>;
     openOffice?:(path?:string,workspaceId?:string)=>Promise<OfficeSession|null>;
+    listSystemFonts?:()=>Promise<{name:string;aliases:string[]}[]>;
     getUpdateMode?:()=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     setUpdateSource?:(source:'local'|'internet')=>Promise<'unsupported'|'directory'|'picker'|'internet'>;
     getUpdateProgress?:()=>Promise<UpdateProgress>;

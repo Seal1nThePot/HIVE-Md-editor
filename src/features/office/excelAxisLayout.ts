@@ -48,18 +48,24 @@ type CellReader = (row: number, column: number) => ExcelDailyCell | undefined;
 const occupied = (cell: ExcelDailyCell | undefined) => !!cell?.raw &&
   cell.raw.type !== 'blank' && (cell.raw.type !== 'text' || cell.raw.value.trim().length > 0);
 
+export function hasClearSortSides(range: ExcelRange, read: CellReader, maxColumn: number) {
+  for (let row = range.top; row <= range.bottom; row++) {
+    if (range.left > 1 && occupied(read(row, range.left - 1)) ||
+        range.right < maxColumn && occupied(read(row, range.right + 1))) return false;
+  }
+  return true;
+}
+
 export function hasClearTableBoundary(range: ExcelRange, read: CellReader, maxRow: number, maxColumn: number) {
   if (range.bottom >= maxRow || range.right >= maxColumn) return false;
-  for (let row = range.top; row <= range.bottom; row++) {
-    if (range.left > 1 && occupied(read(row, range.left - 1)) || occupied(read(row, range.right + 1))) return false;
-  }
+  if (!hasClearSortSides(range, read, maxColumn)) return false;
   for (let column = range.left; column <= range.right; column++) {
     if (range.top > 1 && occupied(read(range.top - 1, column)) || occupied(read(range.bottom + 1, column))) return false;
   }
   return true;
 }
 
-export function inferTableRange(position: { row: number; column: number }, read: CellReader, maxRow: number, maxColumn: number) {
+export function inferTableRange(position: { row: number; column: number }, read: CellReader, maxRow: number, maxColumn: number, includeFirstRow = false) {
   if (!occupied(read(position.row, position.column))) return null;
   let left = position.column;
   let right = position.column;
@@ -86,5 +92,21 @@ export function inferTableRange(position: { row: number; column: number }, read:
     bottom++;
   }
   const inferred = { top, left, bottom, right };
-  return position.row > top && hasClearTableBoundary(inferred, read, maxRow, maxColumn) ? inferred : null;
+  return (includeFirstRow || position.row > top) && hasClearTableBoundary(inferred, read, maxRow, maxColumn) ? inferred : null;
+}
+
+export function quickSortHeader(range: ExcelRange, read: CellReader): boolean | undefined {
+  const typed = (cell: ExcelDailyCell | undefined) => cell?.numeric || cell?.raw?.type === 'number' || cell?.raw?.type === 'boolean';
+  let typedCells = 0;
+  for (let column = range.left; column <= range.right; column++) {
+    if (typed(read(range.top, column))) typedCells++;
+  }
+  if (typedCells > 0) return typedCells === range.right - range.left + 1 ? false : undefined;
+  if (!hasSortableHeader(range, read, () => true, () => false)) return undefined;
+  for (let row = range.top + 1; row <= range.bottom; row++) {
+    for (let column = range.left; column <= range.right; column++) {
+      if (typed(read(row, column))) return true;
+    }
+  }
+  return undefined;
 }

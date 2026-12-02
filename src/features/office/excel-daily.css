@@ -178,22 +178,6 @@
   background: color-mix(in srgb, var(--hive-accent, #4369ee) 14%, transparent);
   border: 2px dashed var(--hive-accent, #4369ee);
 }
-.excel-header-sort {
-  position: absolute;
-  right: 2px;
-  top: 2px;
-  min-width: 15px;
-  height: 20px;
-  padding: 0 2px;
-  font: inherit;
-  color: inherit;
-  border: 1px solid var(--office-preview-grid-line);
-  border-radius: 3px;
-  background: var(--office-preview-paper);
-  cursor: pointer;
-}
-.excel-header-sort:focus-visible { outline: 2px solid var(--hive-accent, #4369ee); }
-
 .excel-grid-cell-action {
   position: absolute;
   z-index: 1;

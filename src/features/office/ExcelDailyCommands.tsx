@@ -1,18 +1,19 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
 import { ExcelConditionalRules, ExcelListRules } from './ExcelDailyRules';
 import { ExcelRibbonColorArrow } from './ExcelRibbonColorArrow';
+import { ExcelFontPicker } from './ExcelFontPicker';
 import { ExcelRibbonIcon, type ExcelRibbonIconName } from './ExcelRibbonIcon';
 import { excelHexColor } from './ExcelColorPalette';
 import { ExcelWorksheetMenu, type WorksheetCommands } from './ExcelWorksheetMenu';
 import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
 import { excelPopupBounds, excelPopupLeft } from './excelPopupBounds';
 import { DEFAULT_EXCEL_FONT_SIZE } from './excelTypography';
-import { excelColumnName, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, type ExcelRange } from './excelSelection';
+import { excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, type ExcelRange } from './excelSelection';
 
 export type ExcelRibbonTab = 'home' | 'insert' | 'formula' | 'data' | 'view';
-type Menu = 'formula' | 'dimension' | 'data' | 'sortFind' | 'insert' | 'view' | 'paste' | 'sheet' |
-  'conditional' | 'rangeFill' | 'function' | 'sort' | 'filter' | 'freeze' | 'find';
+type Menu = 'formula' | 'dimension' | 'data' | 'insert' | 'view' | 'sheet' |
+  'conditional' | 'rangeFill' | 'function' | 'filter' | 'freeze' | 'find';
 type Commands = {
   tab: ExcelRibbonTab;
   sheet: ExcelDailySheet;
@@ -25,8 +26,9 @@ type Commands = {
   disabled: boolean;
   colorBusy: boolean;
   structureEditable: boolean;
-  clipboard: { paste: () => void; pasteInternal?: () => void };
   brush: { armed: boolean; toggle: () => void };
+  sort: (descending: boolean) => void;
+  customSort: () => void;
   defaultFontFamily?: string;
   defaultFontSize?: number;
   themeColors?: string[];
@@ -46,8 +48,8 @@ type Commands = {
 };
 
 const menus: Record<Menu, string> = { formula: '公式与填充', dimension: '行列', data: '筛选与验证',
-  sortFind: '排序与查找', insert: '行插入选项', view: '冻结窗格', paste: '粘贴选项', sheet: '工作表', conditional: '条件格式',
-  rangeFill: '填充', function: '函数', sort: '排序', filter: '筛选', freeze: '冻结', find: '查找' };
+  insert: '行插入选项', view: '冻结窗格', sheet: '工作表', conditional: '条件格式',
+  rangeFill: '填充', function: '函数', filter: '筛选', freeze: '冻结', find: '查找' };
 export const excelNumberFormats = {
   general: '常规', integer: '整数', number: '小数', currency: '货币', percent: '百分比',
   scientific: '科学计数', date: '日期', time: '时间', text: '文本',
@@ -73,6 +75,9 @@ const ribbonHelp: Partial<Record<ExcelRibbonIconName, string>> = {
   wrap: '按列宽换行显示单元格内容。',
   merge: '将所选范围合并为一个单元格。',
   split: '将合并的区域恢复为独立单元格。',
+  sortAsc: '按活动列从小到大排列数据行。',
+  sortDesc: '按活动列从大到小排列数据行。',
+  sort: '选择排序列、顺序和表头设置。',
   noFill: '清除所选单元格的背景填充。',
   text: '为所选单元格应用当前文字颜色。',
   fill: '为所选单元格应用当前填充颜色。',
@@ -85,30 +90,26 @@ const ribbonHelp: Partial<Record<ExcelRibbonIconName, string>> = {
 
 const menuHelp: Partial<Record<Menu, string>> = {
   dimension: '调整行高、列宽，或移动和交换行列。',
-  paste: '将 HIVE 内部复制的选区粘贴到当前单元格。',
   sheet: '管理当前工作簿的工作表。',
   conditional: '根据单元格内容设置文字或填充颜色。',
-  sort: '按指定列对当前区域排序。',
   filter: '设置筛选范围或数据验证规则。',
   freeze: '滚动时保持指定的行或列可见。',
   find: '在当前工作表查找或替换内容。',
 };
 
 const ribbonTooltipAnchor = '.excel-ribbon-group[data-group-open] .excel-ribbon-group-tools, .excel-daily-actions';
-const fontFamilies = ['Aptos', 'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Times New Roman', 'Verdana', '微软雅黑', '宋体', '黑体', '等线'];
-
-function RibbonField({ label, value, disabled, change, list, numeric }: {
-  label: string; value: string; disabled: boolean; change: (value: string) => void; list?: string; numeric?: boolean;
+function RibbonPointSize({ value, disabled, change }: {
+  value: string; disabled: boolean; change: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string>();
   function apply() {
     if (draft !== undefined && draft.trim() !== value) change(draft.trim());
     setDraft(undefined);
   }
-  return <ToolbarTooltip label={label} description={numeric ? '设置所选单元格的字号，单位为磅。' : '为所选单元格选择或输入字体名称。'}
+  return <ToolbarTooltip label="字号" description="设置所选单元格的字号，单位为磅。"
     anchor={ribbonTooltipAnchor}>{trigger =>
-    <input {...trigger} className={'excel-ribbon-field' + (numeric ? ' excel-ribbon-point-size' : '')} aria-label={label}
-      value={draft ?? value} disabled={disabled} list={list} inputMode={numeric ? 'decimal' : undefined}
+    <input {...trigger} className="excel-ribbon-field excel-ribbon-point-size" aria-label="字号"
+      value={draft ?? value} disabled={disabled} inputMode="decimal"
       onChange={event => setDraft(event.currentTarget.value)}
       onBlur={event => { trigger.onBlur(event); apply(); }}
       onKeyDown={event => {
@@ -163,17 +164,15 @@ function RibbonColor({ icon, label, value, disabled, change, themeColors }: {
 }
 
 export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDefaultRange, merge, cell, disabled, colorBusy, structureEditable,
-  clipboard, brush, defaultFontFamily, defaultFontSize, themeColors, toggleWrap, clearContents, addSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
+  brush, sort, customSort, defaultFontFamily, defaultFontSize, themeColors, toggleWrap, clearContents, addSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
   insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [folded, setFolded] = useState<string[]>([]);
-  const fontList = useId();
   const [matches, setMatches] = useState<string[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const selectedAddress = excelRangeAddress(range);
-  const leftColumn = excelColumnName(range.left);
   const readOnly = disabled || !sheet.editable;
   const home = tab === 'home';
   const insert = tab === 'insert';
@@ -305,17 +304,6 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
 
   function format(args: object) {
     return update('format', { range: selectedAddress, ...args });
-  }
-
-  function sort(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = formData(event);
-    const keyColumn = parseExcelAddress(field(fields, 'column').trim() + '1')?.column;
-    if (keyColumn === undefined || keyColumn < range.left || keyColumn > range.right) {
-      notice('排序列必须位于选区内。');
-      return;
-    }
-    void update('sort', { range: selectedAddress, keyColumn, descending: buttonValue(event) === 'desc', header: fields.has('header') });
   }
 
   function enableFilter(event: FormEvent<HTMLFormElement>) {
@@ -486,22 +474,12 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
         </div>
       </form>
     </>;
-  const sortPanel = <>
-      <form key={'sort-' + leftColumn} onSubmit={sort}>
-        <label>排序列<input name="column" defaultValue={leftColumn} maxLength={3} required/></label>
-        <div className="excel-daily-command-row">
-          <label><input name="header" type="checkbox" defaultChecked/>含标题</label>
-          <button value="asc" type="submit" disabled={readOnly}>升序</button>
-          <button value="desc" type="submit" disabled={readOnly}>降序</button>
-        </div>
-      </form>
-    </>;
   const worksheet = <ExcelWorksheetMenu sheets={sheets} sheet={sheet} editable={structureEditable} busy={disabled}
     addSheet={addSheet} action={execute} close={() => { setOpen(null); restoreGridFocus(); }}/>;
 
   const tools = [
     { key: 'rangeFill', icon: 'fillRange', body: fillRange }, { key: 'function', icon: 'formula', body: functions },
-    { key: 'sort', icon: 'sort', body: sortPanel }, { key: 'filter', icon: 'filter', body: data },
+    { key: 'filter', icon: 'filter', body: data },
     { key: 'freeze', icon: 'freeze', body: freeze }, { key: 'find', icon: 'find', body: findPanel },
   ] as const;
   const group = (label: string, icon: ExcelRibbonIconName, children: ReactNode, variant = '') => {
@@ -533,23 +511,17 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
 
   return <div className={'excel-daily-command-groups' + (home || insert ? ' excel-ribbon-band' : '')} ref={root}>
     {home && <>
-      {group('剪贴板', 'brush', <>
-        <RibbonButton icon="brush" label="格式刷" large disabled={readOnly} pressed={brush.armed} press={brush.toggle}/>
-        {panel('paste', <>
-          <button type="button" disabled={readOnly} onClick={() => { setOpen(null); clipboard.paste(); }}>粘贴</button>
-          {clipboard.pasteInternal && <button type="button" disabled={readOnly} onClick={() => {
-            setOpen(null); clipboard.pasteInternal?.();
-          }}>粘贴内部选区</button>}
-        </>, undefined, 'arrow')}
-      </>)}
+      {group('剪贴板', 'brush', <RibbonButton icon="brush" label="格式刷" large disabled={readOnly} pressed={brush.armed} press={brush.toggle}/>)}
       {group('字体', 'text', <>
           {ribbonRow(<>
-            <datalist id={fontList}>{fontFamilies.map(name => <option key={name} value={name}/>)}</datalist>
-            <RibbonField label="字体" list={fontList} value={family} disabled={readOnly} change={value => {
-              if (value.length > 64 || !/^[\p{L}\p{N}_ -]+$/u.test(value)) { notice('请输入有效的字体名称。'); return; }
-              void format({ fontFamily: value });
+            <ExcelFontPicker value={family} disabled={readOnly} tooltipAnchor={ribbonTooltipAnchor} choose={async value => {
+              if (value.length > 64 || !/^[\p{L}\p{N}_ ()（）-]+$/u.test(value) || !/[\p{L}\p{N}]/u.test(value)) {
+                notice('请输入有效的字体名称。');
+                return false;
+              }
+              return !!await format({ fontFamily: value });
             }}/>
-            <RibbonField label="字号" numeric value={String(points)} disabled={readOnly} change={value => {
+            <RibbonPointSize value={String(points)} disabled={readOnly} change={value => {
               const fontSize = Number(value);
               if (!Number.isFinite(fontSize) || fontSize < 1 || fontSize > 409) { notice('字号须在 1 到 409 磅之间。'); return; }
               void format({ fontSize });
@@ -588,6 +560,11 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
               press={() => void update(merge ? 'split' : 'merge', { range: merge ? excelRangeAddress(merge) : selectedAddress })}/>
           </>)}
         </>, 'excel-ribbon-stack')}
+        {group('排序', 'sort', <>
+          <RibbonButton icon="sortAsc" label="升序排序" large disabled={readOnly} press={() => sort(false)}/>
+          <RibbonButton icon="sortDesc" label="降序排序" large disabled={readOnly} press={() => sort(true)}/>
+          <RibbonButton icon="sort" label="自定义排序" large disabled={readOnly} press={customSort}/>
+        </>)}
         {group('数字', 'decimal', <>
           <label className="excel-ribbon-select">
             <select value="" aria-label="数字格式" disabled={readOnly} onChange={event => void format({ numberFormat: event.target.value })}>
@@ -621,7 +598,7 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
       {group('插入工作表', 'newSheet', addButton)}
     </>}
     {tab === 'formula' && panel('formula', <>{functions}{fillRange}</>)}
-    {tab === 'data' && <>{panel('data', data)}{panel('sortFind', <>{findPanel}{sortPanel}</>)}</>}
+    {tab === 'data' && <>{panel('data', data)}{panel('find', findPanel, 'find')}</>}
     {tab === 'view' && panel('view', freeze)}
   </div>;
 }

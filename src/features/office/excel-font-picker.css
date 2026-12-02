@@ -1,0 +1,50 @@
+.excel-font-picker { display: flex; flex: none; align-items: center; }
+.excel-font-picker .excel-font-field {
+  width: clamp(100px, calc(100cqi - 135px), 134px);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.excel-daily-actions .excel-font-picker .excel-font-trigger {
+  min-width: 22px;
+  width: 22px;
+  height: 24px;
+  padding: 1px;
+  border-color: var(--hive-ribbon-border);
+  border-left: 0;
+  border-radius: 0 4px 4px 0;
+  background: var(--hive-popup-bg);
+}
+.excel-font-popover {
+  position: fixed;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 5px;
+  background: var(--hive-popup-bg);
+  color: var(--hive-ribbon-title-text);
+  box-shadow: 0 5px 16px #0004;
+}
+.excel-font-popover input { flex: none; width: 100%; box-sizing: border-box; }
+.excel-font-list { position: relative; min-height: 0; overflow: auto; }
+.excel-daily-actions .excel-font-option {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  min-height: 27px;
+  border-color: transparent;
+  text-align: left;
+}
+.excel-font-option span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.excel-daily-actions .excel-font-option:is(:hover, [aria-selected=true]) {
+  background: var(--hive-selection-bg);
+  color: var(--hive-selection-text);
+}
+.excel-font-popover p { margin: 0; padding: 3px 4px; }

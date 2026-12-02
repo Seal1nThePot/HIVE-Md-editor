@@ -103,7 +103,7 @@ internal static partial class ExcelDailyEdit
     }
 
     static bool ValidFontName(string value) => value.Length is > 0 and <= 64 && value.Any(char.IsLetterOrDigit) &&
-        value.All(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '_');
+        value.All(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '_' or '(' or ')' or '（' or '）');
 
     static void FontProperty(XElement font, string name, string value)
     {

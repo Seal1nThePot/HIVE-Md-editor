@@ -11,6 +11,7 @@ import { createUpdateBridge } from './updateBridge.cjs';
 import {dockIconPayload} from '../shared/iconPack.mjs';
 import {createExternalHttpLinkHandler} from './externalLinks.mjs';
 import { officeDialogs } from './officeDialog.mjs';
+import { systemFonts } from './systemFonts.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appIcon = path.join(root, 'assets', 'brand', 'hive.png');
@@ -210,6 +211,10 @@ ipcMain.handle('hive:release-local-text', office.releaseText);
 ipcMain.handle('hive:save-local-text', office.saveText);
 ipcMain.handle('hive:save-local-text-copy', office.saveTextCopy);
 ipcMain.handle('hive:office-open', office.open);
+ipcMain.handle('hive:system-fonts', event => {
+  if (!isMainFrame(event)) throw new Error('无法从此窗口读取本机字体。');
+  return systemFonts();
+});
 ipcMain.handle('hive:open-app-data-directory', async event => {
   if (!isMainFrame(event)) throw new Error('无权执行此操作');
   try {
