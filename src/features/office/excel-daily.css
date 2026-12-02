@@ -286,7 +286,9 @@
 .excel-ribbon-group[data-group-open] .excel-ribbon-group-tools {
   position: absolute;
   inset: var(--excel-group-top, calc(100% + 4px)) auto auto var(--excel-group-left, 0);
-  min-width: max-content;
+  box-sizing: border-box;
+  max-width: var(--excel-group-max, calc(100vw - 16px));
+  flex-wrap: wrap;
   padding: 5px;
   border: 1px solid var(--hive-ribbon-border);
   border-radius: 5px;

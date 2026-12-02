@@ -91,6 +91,7 @@ const menuHelp: Partial<Record<Menu, string>> = {
   find: '在当前工作表查找或替换内容。',
 };
 
+const ribbonTooltipAnchor = '.excel-ribbon-group[data-group-open] .excel-ribbon-group-tools, .excel-daily-actions';
 const fontFamilies = ['Aptos', 'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Times New Roman', 'Verdana', '微软雅黑', '宋体', '黑体', '等线'];
 
 function RibbonField({ label, value, disabled, change, list, numeric }: {
@@ -102,7 +103,7 @@ function RibbonField({ label, value, disabled, change, list, numeric }: {
     setDraft(undefined);
   }
   return <ToolbarTooltip label={label} description={numeric ? '设置所选单元格的字号，单位为磅。' : '为所选单元格选择或输入字体名称。'}
-    anchor=".excel-daily-actions">{trigger =>
+    anchor={ribbonTooltipAnchor}>{trigger =>
     <input {...trigger} className={'excel-ribbon-field' + (numeric ? ' excel-ribbon-point-size' : '')} aria-label={label}
       value={draft ?? value} disabled={disabled} list={list} inputMode={numeric ? 'decimal' : undefined}
       onChange={event => setDraft(event.currentTarget.value)}
@@ -110,7 +111,7 @@ function RibbonField({ label, value, disabled, change, list, numeric }: {
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === 'Enter') { event.preventDefault(); apply(); }
-        if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); }
+        if (event.key === 'Escape' && draft !== undefined) { event.stopPropagation(); setDraft(undefined); }
       }}/>}
   </ToolbarTooltip>;
 }
@@ -119,7 +120,7 @@ function RibbonButton({ icon, label, disabled, press, large = false, iconOnly = 
   icon: ExcelRibbonIconName; label: string; disabled: boolean; press: () => void; large?: boolean; iconOnly?: boolean; pressed?: boolean;
 }) {
   return <ToolbarTooltip label={label} description={ribbonHelp[icon] ?? '在当前工作表执行' + label + '。'}
-    anchor=".excel-daily-actions">{trigger =>
+    anchor={ribbonTooltipAnchor}>{trigger =>
     <button {...trigger} type="button" className={'excel-ribbon-button' + (large ? ' excel-ribbon-large' : '')} aria-label={label}
       aria-pressed={pressed} disabled={disabled} onClick={press}>
       <ExcelRibbonIcon name={icon} small={!large}/>{!iconOnly && <span>{label}</span>}
@@ -142,9 +143,11 @@ function RibbonColor({ icon, label, value, disabled, change }: {
   }, [value]);
   return <div className="excel-ribbon-color" style={{ '--ribbon-ink': value } as CSSProperties}>
     <RibbonButton icon={icon} label={'应用' + label} disabled={disabled} iconOnly press={() => change(value)}/>
-    <label className="excel-ribbon-color-picker" title={'选择' + label}>
-      <ExcelRibbonIcon name="arrow" small/><input key={value} type="color" ref={input} defaultValue={value} aria-label={label} disabled={disabled}/>
-    </label>
+    <ToolbarTooltip label={'选择' + label} description={'选择要应用到所选单元格的' + label + '。'} anchor={ribbonTooltipAnchor}>{trigger =>
+      <label {...trigger} className="excel-ribbon-color-picker">
+        <ExcelRibbonIcon name="arrow" small/><input key={value} type="color" ref={input} defaultValue={value} aria-label={label} disabled={disabled}/>
+      </label>}
+    </ToolbarTooltip>
   </div>;
 }
 
@@ -170,14 +173,19 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
     const element = root.current;
     if ((!home && !insert) || !element) return;
     const groups = [...element.querySelectorAll<HTMLElement>(':scope > .excel-ribbon-group')];
-    const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
+    const fullWidths = new Map<HTMLElement, number>();
     function fit() {
       const margin = 7;
-      const sizes = groups.map(group => ({
-        label: group.dataset.ribbonGroup!,
-        full: group.querySelector<HTMLElement>('.excel-ribbon-group-tools')!.offsetWidth + margin,
-        compact: group.querySelector<HTMLElement>('.excel-ribbon-group-trigger')!.offsetWidth + margin,
-      }));
+      const gap = parseFloat(getComputedStyle(element!).columnGap) || 0;
+      const sizes = groups.map(group => {
+        const tools = group.querySelector<HTMLElement>('.excel-ribbon-group-tools')!;
+        if (!group.hasAttribute('data-group-open')) fullWidths.set(group, tools.offsetWidth);
+        return {
+          label: group.dataset.ribbonGroup!,
+          full: (fullWidths.get(group) ?? tools.scrollWidth) + margin,
+          compact: group.querySelector<HTMLElement>('.excel-ribbon-group-trigger')!.offsetWidth + margin,
+        };
+      });
       let used = sizes.reduce((total, group) => total + group.full, Math.max(0, sizes.length - 1) * gap);
       const labels: string[] = [];
       for (const group of [...sizes].reverse()) {
@@ -209,7 +217,8 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
       if (group && groupTools && groupTrigger) {
         const point = group.getBoundingClientRect();
         const first = groupTrigger.getBoundingClientRect();
-        const preferred = Math.min(groupTools.offsetWidth + 12, panel.width - 12);
+        groupTools.style.setProperty('--excel-group-max', Math.max(0, panel.width - 12) + 'px');
+        const preferred = groupTools.offsetWidth;
         groupTools.style.setProperty('--excel-group-left', Math.max(panel.left + 6 - point.left,
           Math.min(first.left - point.left, panel.right - 6 - preferred - point.left)) + 'px');
         groupTools.style.setProperty('--excel-group-top', first.bottom - point.top + 4 + 'px');
@@ -219,8 +228,10 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
         const width = Math.min(320, panel.width - 12);
         popup.style.width = Math.max(0, width) + 'px';
         popup.style.left = Math.max(panel.left + 6 - point.left, Math.min(0, panel.right - 6 - width - point.left)) + 'px';
-        if (home || insert) popup.style.top = Math.max(point.height,
-          root.current!.getBoundingClientRect().bottom - point.top) + 4 + 'px';
+        if (home || insert) {
+          const base = groupTools?.getBoundingClientRect().bottom ?? root.current!.getBoundingClientRect().bottom;
+          popup.style.top = Math.max(point.height, base - point.top) + 4 + 'px';
+        }
       }
     };
     place();
@@ -322,7 +333,7 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
 
   const panel = (name: Menu, children: ReactNode, icon?: ExcelRibbonIconName, style?: 'large' | 'small' | 'arrow') => <div className="excel-daily-menu" key={name}>
     <ToolbarTooltip label={menus[name]} description={menuHelp[name] ?? '打开' + menus[name] + '选项。'}
-      anchor=".excel-daily-actions" disabled={open === name}>{trigger =>
+      anchor={ribbonTooltipAnchor} disabled={open === name}>{trigger =>
       <button {...trigger} type="button" className={style ? 'excel-ribbon-button excel-ribbon-' + style : undefined}
         aria-expanded={open === name} aria-haspopup="true" aria-label={menus[name]} onClick={() => {
           setMatches([]);
@@ -471,7 +482,7 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
     const expanded = collapsed && openGroup === label;
     return <div role="group" aria-label={label} className="excel-ribbon-group" data-ribbon-group={label}
       data-collapsed={collapsed || undefined} data-group-open={expanded || undefined}>
-      <ToolbarTooltip label={label} description={'展开' + label + '工具。'} anchor=".excel-daily-actions" disabled={expanded}>{trigger =>
+      <ToolbarTooltip label={label} description={'展开' + label + '工具。'} anchor={ribbonTooltipAnchor} disabled={expanded}>{trigger =>
         <button {...trigger} type="button" className="excel-ribbon-button excel-ribbon-group-trigger"
           aria-expanded={expanded} aria-hidden={!collapsed || undefined} tabIndex={collapsed ? 0 : -1}
           onClick={() => { setOpen(null); setOpenGroup(expanded ? null : label); }}>
