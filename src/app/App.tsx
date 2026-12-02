@@ -11,6 +11,7 @@ import { Transaction, type EditorState } from '@codemirror/state';
 import { captureEditorView } from '../features/editor/editorViewSnapshot';
 import { requestApi } from './api';
 import { activeEditor } from '../features/editor/activeEditor';
+import { documentTabPlacement } from '../features/editor/documentTabPlacement';
 import { trashPreviewTabPrefix, type EditorSession } from '../features/editor/editorSessionTypes';
 import type { Dialog } from '../features/editor/editorDialogTypes';
 import { useDocumentPersistence } from '../features/files/useDocumentPersistence';
@@ -265,36 +266,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   }
   const leftPanel = workspace.panel("files"), leftOpen = workspace.isOpen("files");
   const [focusFileSearch,setFocusFileSearch]=useState(false);
-  function documentTabs(owner:Document=document){
-    return workspace.documentTabIds(owner);
-  }
-  function documentOwner(owner:Document=document){
-    return owner!==document&&documentTabs(owner).length?owner:document;
-  }
-  function canUseLanding(id:string,owner:Document=document){
-    const session=sessions.current.get(id);
-    return !!session?.landing&&!session.dirty&&!session.view?.composing&&!desktopPanels.isComposing()&&documentTabs(owner).includes(id);
-  }
-  function tabPlacement(owner:Document){
-    const tabs=documentTabs(owner);
-    const parent=tabs.includes(activeSession.current)?activeSession.current:tabs[0]??PRIMARY_EDITOR;
-    const landing=[parent,...tabs].find(id=>canUseLanding(id,owner));
-    const original=landing?sessions.current.get(landing):undefined,version=original?.contentVersion;
-    const valid=()=>!!landing&&sessions.current.get(landing)===original&&original?.contentVersion===version&&canUseLanding(landing,owner);
-    return {parent,landing,valid};
-  }
-  function activateOpenedTab(session:EditorSession,placement:ReturnType<typeof tabPlacement>){
-    if(placement.landing===session.id){
-      if(!placement.valid())return false;
-      Object.assign(sessions.current.get(session.id)!,session,{landing:false});
-      workspace.open(session.id);
-      return true;
-    }
-    sessions.current.set(session.id,session);
-    if(workspace.openDocumentTab(session.id,placement.parent)==='succeeded')return true;
-    sessions.current.delete(session.id);
-    return false;
-  }
+  const tabs = documentTabPlacement(workspace, sessions, activeSession, desktopPanels.isComposing);
   useEffect(()=>{
     if(!focusFileSearch)return;
     const control=leftPanel.ref.current?.querySelector<HTMLInputElement|HTMLButtonElement>('input[aria-label="筛选文件"],button[aria-label="查找文件"]');
@@ -806,7 +778,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   }
 
   const { refresh, openFile, safeSwitch, openSaveAs, openBlankTab, createQuickNote, openExplorerFile, openDocumentPath:openMarkdownPath, manageFile, preflightFileActions, reloadFromDisk, switchWorkspace, removeRepository, submitDialog } = useFileActions({
-    api, appAlive, dialogRef, uid, workspace, sessions, activeSession, activeTextSource, documentTabs, canUseLanding,
+    api, appAlive, dialogRef, uid, workspace, sessions, activeSession, activeTextSource, documentTabs:tabs.ids, canUseLanding:tabs.canUseLanding,
     beforeWorkspaceCommit:()=>{
       const desktop=latestDesktop.current;
       const views=[...sessions.current.values()].flatMap(session=>session.view?[session.view]:[]);
@@ -839,20 +811,13 @@ function WritingApp({initialPlacement,capturePlacement}:{
     setEntries, reportTree, setConfirm, setDialog, setFilter, setRenameRequest, setCollapsed,
     setTrashRevision, setInlineRequest, setOutline, setSelection, setWritingNodeId,
   });
-  function resetTransientTab(id:string){
-    const session=sessions.current.get(id);
-    if(id===PRIMARY_EDITOR&&session){
-      session.office=undefined;session.plainText=undefined;session.dirty=false;session.landing=true;
-      session.contentVersion=(session.contentVersion||0)+1;
-    }else sessions.current.delete(id);
-  }
   function retireOfficeTab(id:string){
     if(id!==PRIMARY_EDITOR&&sessions.current.has(id)&&!closeEditor(id)){
       // A document has already been released. Keep the window and its slot
       // if the panel cannot currently return from its native host.
       const session=sessions.current.get(id)!;
       session.office=undefined;session.landing=true;
-    }else resetTransientTab(id);
+    }else tabs.clearTransient(id);
     redraw();
   }
   async function finishOfficeClose(id:string,sessionId:string,discard=false){
@@ -921,9 +886,9 @@ function WritingApp({initialPlacement,capturePlacement}:{
       workspace.open(current.tabId);
       return;
     }
-    const placement=tabPlacement(owner);
+    const placement=tabs.capture(owner);
     const priorTab=current?.tabId;
-    const reusePrior=!!priorTab&&!placement.landing&&documentTabs(owner).includes(priorTab);
+    const reusePrior=!!priorTab&&!placement.landing&&tabs.ids(owner).includes(priorTab);
     const id=placement.landing??(reusePrior?priorTab:priorTab===OFFICE_EDITOR?'editor:'+uid():OFFICE_EDITOR);
     openingOffice.current=true;
     try{
@@ -931,7 +896,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
         (!placement.landing||placement.valid())&&!owner.defaultView?.closed))return;
       officeLocation.current={path,workspaceId,tabId:id};
       if(reusePrior)workspace.open(id);
-      else if(!activateOpenedTab({id,disk:null,state:null,view:null,dirty:false,office:true},placement)){
+      else if(!tabs.activate({id,disk:null,state:null,view:null,dirty:false,office:true},placement)){
         if(current&&sessions.current.has(current.tabId)){
           officeLocation.current={path,workspaceId,tabId:current.tabId};
           workspace.open(current.tabId);
@@ -976,7 +941,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     if(!openingPlainText.current.has(path)&&![...sessions.current.values()].some(session=>session.plainText?.path===path))releaseLocalText(path);
   }
   function discardPlainTextTab(id:string,path:string){
-    resetTransientTab(id);
+    tabs.clearTransient(id);
     releaseUnusedLocalText(path);
     redraw();
   }
@@ -1029,7 +994,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     }
     const pending=openingPlainText.current.get(path);
     if(pending)return pending;
-    const placement=tabPlacement(owner);
+    const placement=tabs.capture(owner);
     if(!placement.landing&&workspace.capture().open.filter(id=>sessions.current.has(id)).length>=48)
       throw new Error('打开的文档标签已达 48 个，请先关闭不再使用的标签页。');
     let id=placement.landing??'editor:'+uid();
@@ -1052,7 +1017,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
           id='editor:'+uid();
         }
       }
-      if(!activateOpenedTab({id,disk:null,state:null,view:null,dirty:false,plainText:text},placement))
+      if(!tabs.activate({id,disk:null,state:null,view:null,dirty:false,plainText:text},placement))
         throw new Error('无法打开 TXT，请完成当前输入或窗口操作后重试。');
       remember();
       redraw();
@@ -1078,7 +1043,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   async function chooseLocalDocument(owner:Document=document){
     if(choosingLocalFile.current)return;
     choosingLocalFile.current=true;
-    const origin=documentOwner(owner);
+    const origin=tabs.ownerForOpen(owner);
     try{
       const path=await window.hiveDesktop?.chooseLocalFile?.();
       if(path&&(appAlive.current||isPlainTextPath(path)))await openDocumentPath(path,'picker',origin);
@@ -1087,7 +1052,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
   }
 
   async function openAndCount(path:string,newTab=false,reuseExisting=false,owner:Document=document){
-    const origin=documentOwner(owner);
+    const origin=tabs.ownerForOpen(owner);
     if(isOfficePath(path)||isPlainTextPath(path))return openDocumentPath(path,undefined,origin);
     const fromOffice=!!sessions.current.get(activeSession.current)?.office;
     await openExplorerFile(path,newTab||fromOffice,reuseExisting||fromOffice,origin);
@@ -1148,7 +1113,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
     });
   },[entries,fileWorkspace.info.id,recentOpen]);
   async function openRecentDocument(path:string) {
-    if(isOfficePath(path))return openDocumentPath(path,undefined,documentOwner(recentOwner??document));
+    if(isOfficePath(path))return openDocumentPath(path,undefined,tabs.ownerForOpen(recentOwner??document));
     const existing=[...sessions.current.values()].find(session=>(session.imagePath||session.disk?.path)===path&&workspace.isOpen(session.id));
     if(existing)workspace.open(existing.id);
     else await openAndCount(path,!sessions.current.get(activeSession.current)?.landing,false,recentOwner??document);
@@ -1327,7 +1292,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
       const session=sessions.current.get(id);
       const path=resolveLinkTarget(session?.disk?.path||session?.external?.disk.path||'',target);
       activateEditor(id);
-      void openDocumentPath(path,undefined,documentOwner(session?.view?.dom.ownerDocument)).catch(error=>setError(error.message));
+      void openDocumentPath(path,undefined,tabs.ownerForOpen(session?.view?.dom.ownerDocument)).catch(error=>setError(error.message));
     }catch(error){setError((error as Error).message);}
   }
   function locate(pos: number) {
@@ -1432,7 +1397,7 @@ function WritingApp({initialPlacement,capturePlacement}:{
               filter={filter} setFilter={setFilter} collapsed={collapsed} setCollapsed={setCollapsed} renameRequest={renameRequest}
               treeStatus={treeStatus} onOpenRepositories={()=>workspace.open('repositories')}
               onOpen={(path,newTab)=>openAndCount(path,newTab,false,leftPanel.ref.current?.ownerDocument)}
-              onOpenPath={path=>openDocumentPath(path,undefined,documentOwner(leftPanel.ref.current?.ownerDocument))} onAction={manageFile} onPreflight={preflightFileActions}
+              onOpenPath={path=>openDocumentPath(path,undefined,tabs.ownerForOpen(leftPanel.ref.current?.ownerDocument))} onAction={manageFile} onPreflight={preflightFileActions}
               onOpenLocalFile={window.hiveDesktop?.chooseLocalFile?()=>chooseLocalDocument(leftPanel.ref.current?.ownerDocument):undefined} localFileBusy={office.busy||fileBusy}
               onFolderVisit={path=>quickOpen.visit(path)} onQuickOpenDrop={path=>setQuickOpenError(quickOpen.bind([path]))}/>
           </div>

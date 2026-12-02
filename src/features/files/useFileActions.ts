@@ -24,7 +24,7 @@ import type { PanelWorkspaceApi } from '../workspace/PanelFrame';
 import type { useFileWorkspace } from './WorkspaceContext';
 import type { useTextAnnotations } from '../annotations/useTextAnnotations';
 import type { useReferenceSources } from '../chat/referenceSources';
-import { PRIMARY_EDITOR } from '../workspace/workspacePolicy';
+import { selectDocumentTab } from '../editor/documentTabPlacement';
 
 type FileActionsOptions = {
     api: ApiClient;
@@ -108,10 +108,8 @@ export function useFileActions(options: FileActionsOptions) {
     const requireRead=(ticket:ReturnType<typeof beginRead>)=>{if(ticket.valid())return true;if(ticket.current())setError('等待读取时标签或正文已变化，当前内容仍保留，请重新打开。');return false;};
     function openPlacement(owner?: Document, preferred = activeSession.current) {
         const ids = options.documentTabs?.(owner);
-        const parent = !ids || ids.includes(preferred) ? preferred : ids[0] ?? PRIMARY_EDITOR;
-        const landing = [parent, ...(ids ?? workspace.openIds)].find(id =>
-            options.canUseLanding?.(id, owner) ?? (sessions.current.get(id)?.landing && workspace.isOpen(id)));
-        return { parent, landing };
+        return selectDocumentTab(preferred,ids,workspace.openIds,id =>
+            options.canUseLanding?.(id, owner) ?? !!(sessions.current.get(id)?.landing && workspace.isOpen(id)));
     }
     const landingIsUsable = (id: string, owner?: Document) =>
         options.canUseLanding?.(id, owner) ?? !!sessions.current.get(id)?.landing;
