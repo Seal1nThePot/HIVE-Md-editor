@@ -191,7 +191,8 @@ sealed class ExcelChartPreview(OpenXmlPackage package, ExcelChartSource source, 
         var groupOverrides = PointOverrides(groupLabels, "dLbl");
         var points = new ExcelChartPoint[count];
         var numericScale = values.Points.Aggregate(1d, (max, point) => Math.Max(max, Math.Abs(point.Number ?? 0)));
-        var numericTotal = values.Points.Where(point => !visibleOnly || !point.Hidden).Sum(point => Math.Abs(point.Number ?? 0) / numericScale);
+        var numericTotal = values.Points.Where((point, index) => !visibleOnly || !point.Hidden && !At(categories.Points, index).Hidden)
+            .Sum(point => Math.Abs(point.Number ?? 0) / numericScale);
         var varyColors = Flag(group, "varyColors", pie);
         for (var point = 0; point < points.Length; point++)
         {

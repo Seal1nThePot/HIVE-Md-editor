@@ -177,7 +177,8 @@ function chartGroups(chart: ExcelChart, plot: Plot): Positioned[] {
       const values = related.flatMap(candidate => candidate.data.flatMap(series => series.flatMap(({ interval }) =>
         candidate.source.grouping === 'stacked' || candidate.shares ? [interval.start, interval.end] : [interval.end])));
       formatted.set(group.value?.id, numberScale(values, group.value, related.some(item => item.bars || item.source.kind === 'area'),
-        related.every(item => item.shares), Math.max(2, Math.min(8, (group.horizontal ? plot.width : plot.height) / 28))));
+        related.every(item => item.shares), Math.max(2, Math.min(8, (group.horizontal ? plot.width : plot.height) / 28)),
+        related.some(item => item.source.kind === 'bubble') ? .2 : 0));
     }
     if (!categories.has(group.category?.id)) {
       const related = groups.filter(candidate => candidate.category?.id === group.category?.id);
@@ -185,7 +186,8 @@ function chartGroups(chart: ExcelChart, plot: Plot): Positioned[] {
       const values = series.flatMap(entry => entry.points.filter(point => !point.hidden).map(point =>
         group.xy ? point.x ?? NaN : point.categoryValue ?? NaN));
       const category = group.category;
-      const scale = group.xy ? numberScale(values, category) : category?.kind === 'dateAx' && values.some(Number.isFinite)
+      const scale = group.xy ? numberScale(values, category, false, false, 5, group.source.kind === 'bubble' ? .2 : 0)
+        : category?.kind === 'dateAx' && values.some(Number.isFinite)
         ? dateScale(values, category, chart.date1904 === true)
         : categoryScale({ ...group.source, series }, category, related.some(item => item.bars) || related.some(item => item.value?.between));
       categories.set(category?.id, scale);

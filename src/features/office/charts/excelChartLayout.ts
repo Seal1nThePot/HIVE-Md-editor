@@ -36,7 +36,7 @@ export function niceStep(rough: number): number {
   return (power || rough) * ([1, 2, 2.5, 5, 10].find(size => size >= rough / power) ?? 1);
 }
 
-export function numberScale(values: number[], axis?: ExcelChartAxis, includeZero = false, percent = false, preferredCount = 5): Scale {
+export function numberScale(values: number[], axis?: ExcelChartAxis, includeZero = false, percent = false, preferredCount = 5, padding = 0): Scale {
   const logBase = axis?.logBase != null && axis.logBase >= 2 && axis.logBase <= 1000 ? axis.logBase : undefined;
   const log = (value: number) => logBase ? Math.log(value) / Math.log(logBase) : value;
   const power = (value: number) => logBase ? logBase ** value : value;
@@ -56,6 +56,13 @@ export function numberScale(values: number[], axis?: ExcelChartAxis, includeZero
     const spread = logBase ? 1 : Math.max(Math.abs(high) * .2, Number.MIN_VALUE) || 1;
     low -= high === 0 ? 0 : spread;
     high += high === 0 ? 1 : spread;
+  }
+  if (padding > 0) {
+    const margin = (high * padding) - (low * padding);
+    if (Number.isFinite(margin)) {
+      if (Number.isFinite(low - margin)) low -= margin;
+      if (Number.isFinite(high + margin)) high += margin;
+    }
   }
   const unit = logBase ? 1 : axis?.unit != null && axis.unit > 0 ? axis.unit : niceStep((high / preferredCount) - (low / preferredCount));
   const bound = (explicit: number | undefined, estimated: number) => explicit != null && accepts(explicit) ? log(explicit) : estimated;

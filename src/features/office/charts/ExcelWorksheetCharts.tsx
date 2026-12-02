@@ -1,7 +1,7 @@
 import { memo, useId, type CSSProperties } from 'react';
 import type { excelAxisView } from '../excelVirtualGeometry';
 import { chartDash, ExcelChartCartesian } from './ExcelChartCartesian';
-import { chartLegend, type LegendEntry, type Plot } from './excelChartLayout';
+import { axesFor, chartLegend, type LegendEntry, type Plot } from './excelChartLayout';
 import { ExcelChartPie, ExcelChartRadar } from './ExcelChartPolar';
 import type { ExcelChart, ExcelChartMarker } from './excelChartTypes';
 import './excel-charts.css';
@@ -111,14 +111,15 @@ const ExcelChartPicture = memo(function ExcelChartPicture({ chart, width, height
   const entries = chartLegend(chart);
   const legend = legendLayout(entries, logicalWidth, logicalHeight, chart.legend?.position ?? 'b', titleHeight, chart.legend?.overlay === true);
   const visible = (chart.axes ?? []).filter(axis => axis.visible);
-  const primaryX = visible.find(axis => bars ? axis.kind === 'valAx' : axis.kind !== 'valAx' || axis.position === 'b');
-  const primaryY = visible.find(axis => bars ? axis.kind !== 'valAx' : axis.kind === 'valAx' && axis.position !== 'b');
+  const { category, value } = axesFor(activeGroup, chart.axes ?? []);
+  const primaryX = bars ? value : category;
+  const primaryY = bars ? category : value;
   const secondaryY = visible.find(axis => axis.position === 'r' || axis !== primaryY && axis.kind === 'valAx' && axis.crosses === 'max');
   const secondaryX = visible.find(axis => axis.position === 't');
-  const leftBase = hasAxes ? (primaryY?.title ? 73 : bars ? 82 : 53) : 13;
+  const leftBase = hasAxes ? (primaryY?.visible && primaryY.title ? 73 : bars ? 82 : 53) : 13;
   const rightBase = hasAxes ? (secondaryY?.title ? 71 : secondaryY ? 52 : 19) : 13;
   const topBase = secondaryX && hasAxes ? secondaryX.title ? 43 : 26 : 8;
-  const bottomBase = hasAxes ? primaryX?.title ? 45 : 29 : 11;
+  const bottomBase = hasAxes ? primaryX?.visible && primaryX.title ? 45 : 29 : 11;
   const left = Math.min(logicalWidth * .53, leftBase + legend.reserved.left);
   const top = Math.min(logicalHeight * .55, titleHeight + legend.reserved.top + topBase);
   const plot = { left, top, width: Math.max(30, logicalWidth - left - rightBase - legend.reserved.right),
