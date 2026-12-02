@@ -1,8 +1,4 @@
 .file-explorer{display:flex;flex:1;min-height:0;flex-direction:column;font-size:calc(12px * var(--text-scale,1));gap:5px;padding:8px 6px 3px}
-.explorer-file-actions{display:flex;flex-wrap:wrap;gap:4px;margin:0 2px;flex-shrink:0}
-.explorer-file-actions button{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:none;color:var(--text);font:inherit;white-space:nowrap}
-.explorer-file-actions button:hover:not(:disabled),.explorer-file-actions button:focus-visible{background:var(--gold-bg);border-color:var(--gold)}
-.explorer-file-actions button:disabled{opacity:.5}
 .explorer-search{display:flex;gap:6px;align-items:center;padding:5px 7px;border:1px solid var(--line);border-radius:5px;margin:0 2px;color:var(--muted)}
 .explorer-search input{min-width:0;width:100%;border:0;background:none;color:var(--text);outline:0;font:inherit;padding:0}
 .explorer-tools{display:flex;align-items:center;gap:3px;padding:2px 3px;color:var(--muted);min-height:27px}
@@ -66,7 +62,6 @@
   .file-explorer{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr);gap:calc(3px * var(--ui-scale,1));padding-block:calc(2px * var(--ui-scale,1));overflow-y:auto}
   .file-explorer>:not(.explorer-search,.explorer-tools){grid-column:1/-1}
   .explorer-search{padding-block:calc(2px * var(--ui-scale,1));margin:0}
-  .explorer-file-actions button{padding-block:calc(2px * var(--ui-scale,1))}
   .explorer-tools>.explorer-heading{display:none}
   .explorer-tree:has(.explorer-empty){grid-template-rows:minmax(0,1fr);min-height:0}
   .explorer-empty button{padding-block:calc(3px * var(--ui-scale,1))}

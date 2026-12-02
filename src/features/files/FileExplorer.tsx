@@ -3,7 +3,7 @@ import { REFERENCE_DRAG_TYPE, referenceDragData, readReferenceDrag } from './ref
 import { usePanelDocument } from '../../shared/panelDocument';
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownWideNarrow, Check, ChevronDown, ChevronRight, FileImage, Folder, FolderOpen, Icon, MoreHorizontal, Search, Sparkles, Upload, X, type IconName } from "../../shared/icons";
+import { ArrowDownWideNarrow, Check, ChevronDown, ChevronRight, FileImage, Folder, Icon, MoreHorizontal, Search, Sparkles, X, type IconName } from "../../shared/icons";
 import { explorerView, flattenEntries, mapEntryPath, parentPath, readOrder, remapOrder, reorderEntry, sortEntries, sortDirection, menuActions, independentEntries, selectRange, describeBatchResults, describePreflightFailure, type BatchItemResult, type Entry, type ExplorerOrder, type SortMode, type SortDirection } from './explorerState';
 import { useShortcutPreferences } from '../settings/ShortcutPreferences';
 import { matchesShortcut, shortcutLabel } from '../settings/shortcuts';
@@ -251,7 +251,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
       onContextMenu={event=>{event.preventDefault();event.stopPropagation();if(busy)return;setSelected(entry.path);if(!selection.has(entry.path)){setSelection(new Set([entry.path]));anchor.current=entry.path;}setMenu({x:event.clientX,y:event.clientY,entry});}}
       onKeyDown={event=>{if(editing||busy||event.nativeEvent.isComposing)return;if(event.key==='Enter'&&!event.ctrlKey&&!event.metaKey){event.preventDefault();event.currentTarget.click();}if(folder&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();if(event.key==='ArrowRight'&&effectiveCollapsed.has(entry.path))onFolderVisit?.(entry.path);setCollapsed(old=>{const next=new Set(old);if(event.key==='ArrowLeft')next.add(entry.path);else next.delete(entry.path);return next;});}if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const nodes=Array.from(container.current?.querySelectorAll<HTMLElement>('[role="treeitem"]')||[]),index=nodes.indexOf(event.currentTarget),next=event.key==='Home'?0:event.key==='End'?nodes.length-1:Math.max(0,Math.min(nodes.length-1,index+(event.key==='ArrowDown'?1:-1)));if(event.shiftKey&&nodes[next]){if(!anchor.current||!visiblePaths.includes(anchor.current))anchor.current=entry.path;setSelection(new Set(selectRange(visiblePaths,anchor.current,nodes[next].dataset.path!)));}nodes[next]?.focus();}if(matchesShortcut(bindings,'fileMenu',event.nativeEvent)){event.preventDefault();event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();setMenu({entry,x:rect.x+30,y:rect.bottom});}}}>
       {folder?(open?<ChevronDown size={12}/>:<ChevronRight size={12}/>):<span className="explorer-spacer"/>}{folder?<Folder size={15}/>:isImagePath(entry.path)?<FileImage size={15}/>:<Icon name="file.text" size={15}/>}
-      {editing?<input aria-label="文件名称" autoFocus value={rename.value} disabled={busy} onClick={event=>event.stopPropagation()} onFocus={event=>{const end=entry.type==='file'?event.currentTarget.value.replace(/\.md$/i,'').length:event.currentTarget.value.length;event.currentTarget.setSelectionRange(0,end);}} onChange={event=>setRename({...rename,value:event.target.value})} onBlur={()=>void commitRename()} onKeyDown={event=>{event.stopPropagation();if(event.key==='Enter'){event.preventDefault();void commitRename();}if(event.key==='Escape'){cancelRename.current=true;setRename(null);}}}/>:<span className="explorer-name">{entry.name.replace(/\.md$/i,'')}</span>}
+      {editing?<input aria-label="文件名称" autoFocus value={rename.value} disabled={busy} onClick={event=>event.stopPropagation()} onFocus={event=>{const end=entry.type==='file'?event.currentTarget.value.replace(/\.md$/i,'').length:event.currentTarget.value.length;event.currentTarget.setSelectionRange(0,end);}} onChange={event=>setRename({...rename,value:event.target.value})} onBlur={()=>void commitRename()} onKeyDown={event=>{event.stopPropagation();if(event.key==='Enter'){event.preventDefault();void commitRename();}if(event.key==='Escape'){cancelRename.current=true;setRename(null);}}}/>:<span className="explorer-name">{entry.name}</span>}
       {hit?.line&&<small className="explorer-hit-line">{hit.line} 行</small>}
       {!folder&&file===entry.path&&<i className={dirty?'dirty-dot':'file-dot'}/>}
     </div>{folder&&open&&<div role="group">{row(entry.children||[],depth+1)}</div>}</div>;
@@ -280,6 +280,11 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
   ];
   const multipleMenu=chosen.length>1&&!menu?.sort&&(!menu?.entry||selection.has(menu.entry.path));
   const imageItem:MenuItem={id:'images',label:'图片详情…',separator:true,run:()=>{setMenu(null);setImagesOpen(true);}};
+  const fileItems:MenuItem[]=[
+    ...(onOpenLocalFile?[{id:'open-local',label:'打开本地文件',disabled:localFileBusy,
+      run:()=>{setMenu(null);void run(onOpenLocalFile,'open');}}]:[]),
+    {id:'import',label:'导入文件',run:()=>{setMenu(null);importInput.current?.click();}},
+  ];
   const menuItems:MenuItem[]=menu?.sort?sortOptions.map(option=>{
     const selected=order.mode===option.mode;
     const direction=selected?sortDirection(order):sortDirection({mode:option.mode,parents:order.parents});
@@ -287,7 +292,8 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     return {id:option.mode,label:option.label+suffix,icon:sortIcon(option.mode,direction),selected,
       run:()=>store({...order,mode:option.mode,direction:selected?(direction==='asc'?'desc':'asc'):direction})};
   }):
-    menu?.more?[...(chosen.length?selectedItems:[]),...selectionItems.map((item,index)=>({...item,separator:!!chosen.length&&index===0})),imageItem]:
+    menu?.more?[...fileItems,...(chosen.length?selectedItems.map((item,index)=>({...item,separator:index===0})):[]),
+      ...selectionItems.map((item,index)=>({...item,separator:index===0})),imageItem]:
     [...(multipleMenu?selectedItems:actionOrder.map(action=>({...actions[action],id:action})))];
   return <div ref={container} className={'file-explorer '+(externalDrop?'external-drop-active':'')} aria-busy={busy}
     onDragEnter={event=>{if(Array.from(event.dataTransfer.types).includes('Files')){event.preventDefault();setExternalDrop(true);}}}
@@ -310,13 +316,7 @@ export default function FileExplorer({entries,workspaceId,root,file,dirty,filter
     }
   }}>
     {externalDrop&&<div className="explorer-external-drop" aria-hidden="true">松开以导入 Markdown、TXT 或图片<br/><small>复制到当前文件库</small></div>}
-    <div className="explorer-file-actions" role="group" aria-label="打开和导入文件">
-      {onOpenLocalFile&&<button type="button" title="直接打开磁盘上的原文件" disabled={busy||localFileBusy}
-        onClick={()=>void run(onOpenLocalFile,'open')}><FolderOpen size={14}/><span>打开本地文件</span></button>}
-      <input ref={importInput} type="file" hidden multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void importDropped(files);}}/>
-      <button type="button" aria-label="导入文件" title="将 Markdown、TXT 或图片复制到当前仓库" disabled={busy}
-        onClick={()=>importInput.current?.click()}><Upload size={14}/><span>导入文件</span></button>
-    </div>
+    <input ref={importInput} type="file" hidden multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void importDropped(files);}}/>
     {searchExpanded?<div className="explorer-search"><Search size={13}/><input ref={search} disabled={busy} aria-label="筛选文件" placeholder={scope?'在文件夹中查找…':'查找文件或粘贴路径…'} value={filter} onChange={event=>setFilter(event.target.value)} onKeyDown={event=>{
       if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();closeSearch();return;}
       if(event.key!=='Enter'||event.nativeEvent.isComposing||event.repeat||!pastedPath||!onOpenPath)return;
