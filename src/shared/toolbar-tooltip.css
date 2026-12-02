@@ -1,0 +1,25 @@
+.ribbon-tool-tooltip {
+  position: fixed;
+  z-index: 24000;
+  box-sizing: border-box;
+  width: 260px;
+  max-width: calc(100vw - 16px);
+  padding: 10px 12px;
+  color: var(--hive-popup-text, var(--text));
+  background: var(--hive-popup-bg, var(--panel));
+  border: 1px solid var(--hive-popup-border, var(--line));
+  border-radius: 4px;
+  box-shadow: var(--hive-popup-shadow);
+  font-size: calc(12px * var(--text-scale, 1));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.ribbon-tool-tooltip strong, .ribbon-tool-tooltip span { display: block; }
+.ribbon-tool-tooltip strong { font-weight: 700; margin-bottom: 3px; }
+
+button[data-toolbar-highlight],
+[data-toolbar-highlight] > button {
+  color: var(--hive-accent) !important;
+  box-shadow: inset 0 0 0 1px var(--hive-accent);
+}
