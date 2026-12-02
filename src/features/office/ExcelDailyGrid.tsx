@@ -1,6 +1,7 @@
 import { memo, type CSSProperties, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { formulaTooltip } from './ExcelPreview';
 import { excelCellBorderStyle } from './excelCellBorders';
+import { renderExcelRichText } from './excelRichText';
 import type { ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, type ExcelPosition, type ExcelRange } from './excelSelection';
 import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
@@ -124,7 +125,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
         data-excel-has-validation={showValidation && !fragment ? '' : undefined}
         data-excel-cut={cut && containsPosition(cut, position) || undefined}
         data-formula-status={cell?.formulaStatus} data-formula-reason={cell?.formulaReason}
-        data-edit-cell={known && sheet.editable && cell?.editable !== false ? cell?.raw?.type ?? cell?.editType ?? 'blank' : undefined}
+        data-edit-cell={known && sheet.editable && (cell?.editable !== false || cell.richTextEditable) ? cell?.raw?.type ?? cell?.editType ?? 'blank' : undefined}
         colSpan={merge?.columnSpan} rowSpan={merge?.rowSpan} title={labels.title}
         style={{ left: columnTrack.start, top: rowTrack.start,
           width: columnTrack.frozen ? Math.min(width, horizontal.bodyOrigin - columnTrack.start) : width,
@@ -134,8 +135,10 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
           clipPath: clip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
           fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize === undefined ? undefined : style.fontSize * horizontal.scale,
           '--excel-cell-font-size': style?.fontSize === undefined ? undefined : style.fontSize + 'px',
-          fontStyle: style?.italic ? 'italic' : undefined, textDecoration: excelTextDecoration(style), textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) } as CSSProperties}>
-        <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{fragment ? undefined : labels.text}</div>
+          fontStyle: style?.italic ? 'italic' : undefined, textDecoration: cell?.richText ? undefined : excelTextDecoration(style),
+          textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) } as CSSProperties}>
+        <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{fragment ? undefined : cell?.richText ?
+          renderExcelRichText(cell.richText, horizontal.scale, style) : labels.text}</div>
         {canFilter && !fragment && <button type="button" className="excel-grid-cell-action excel-grid-filter" aria-haspopup="dialog"
           aria-expanded={filter.expanded === column} aria-label={excelColumnName(column) + ' 列筛选'}
           title={filterColumn?.selected == null ? '筛选 ' + excelColumnName(column) + ' 列' : excelColumnName(column) + ' 列已筛选'}
@@ -181,7 +184,7 @@ type ExcelGridProps = {
   defaultFontFamily?: string;
   defaultFontSize?: number;
   events: Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' |
-    'onPointerLeave' | 'onLostPointerCapture' | 'onDoubleClick' | 'onScroll'>;
+    'onPointerLeave' | 'onLostPointerCapture' | 'onDoubleClick' | 'onContextMenu' | 'onScroll'>;
   children: ReactNode;
 };
 

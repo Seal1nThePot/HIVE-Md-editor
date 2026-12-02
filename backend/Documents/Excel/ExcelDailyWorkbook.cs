@@ -88,6 +88,20 @@ sealed partial class ExcelDailyWorkbook
                 {
                     ApplyFormatting(sheet.Document, args);
                 }
+                else if (kind == "formatRichText")
+                {
+                    var sharedPath = package.PartOfType(package.MainPart, "sharedStrings");
+                    var stylePath = package.PartOfType(package.MainPart, "styles");
+                    var shared = sharedPath is null ? null : package.Xml(sharedPath);
+                    affected = ExcelDailyEdit.FormatRichText(sheet.Document, shared, stylePath is null ? null : package.Xml(stylePath), args,
+                        out var replacedSharedReference);
+                    if (replacedSharedReference) RemoveSharedStringReferences(sharedPath, shared, 1);
+                    if (affected.Count > 0 && args.TryGetProperty("wrapText", out var richWrap) && richWrap.ValueKind == JsonValueKind.True)
+                    {
+                        Require(args.GetProperty("value").GetString()!.Contains('\n'), "请对多行文本应用自动换行。");
+                        ApplyFormatting(sheet.Document, JsonSerializer.SerializeToElement(new { wrapText = true }), affected);
+                    }
+                }
                 else if (kind == "copyFormat")
                 {
                     var stylePath = package.PartOfType(package.MainPart, "styles");
@@ -110,7 +124,7 @@ sealed partial class ExcelDailyWorkbook
                         "请对本次编辑的多行文本应用自动换行。");
                     ApplyFormatting(sheet.Document, JsonSerializer.SerializeToElement(new { wrapText = enabled }), affected);
                 }
-                if (kind is "format" or "setCells" && args.TryGetProperty("autoFit", out var autoFit))
+                if (kind is "format" or "setCells" or "formatRichText" && args.TryGetProperty("autoFit", out var autoFit))
                 {
                     if (kind == "format" && args.TryGetProperty("wrapText", out var formatWrap) && formatWrap.ValueKind == JsonValueKind.True)
                         ExcelDailyEdit.FitWrappedRows(sheet.Document, autoFit, args);
@@ -131,7 +145,7 @@ sealed partial class ExcelDailyWorkbook
                         calculation = ExcelFormulaEdit.Recalculate(package, workbookRoot, seeds, changes);
                     }
                 }
-                if (kind is "setCells" or "fill" or "copyCells" or "replace")
+                if (kind is "setCells" or "fill" or "copyCells" or "replace" or "formatRichText")
                     ExcelDailyEdit.EnforceListValidation(sheet.Document.Root!, affected, Strings, sheet.Name, calculation);
             }
         }
@@ -163,8 +177,21 @@ sealed partial class ExcelDailyWorkbook
     {
         var style = LoadOrCreateStyles();
         var previous = new XDocument(style.Document);
-        ExcelDailyEdit.Format(sheet, style.Document, args, edited);
+        var sharedPath = package.PartOfType(package.MainPart, "sharedStrings");
+        XElement? shared = null;
+        XElement[]? entries = null;
+        XElement[] SharedEntries() => entries ??= (shared = sharedPath is null ? null : package.Xml(sharedPath)).Children("si").ToArray();
+        var replaced = ExcelDailyEdit.Format(sheet, style.Document, args, edited, SharedEntries);
+        if (replaced > 0) RemoveSharedStringReferences(sharedPath, shared, replaced);
         if (!XNode.DeepEquals(previous, style.Document)) changes[style.Path] = style.Document;
+    }
+
+    void RemoveSharedStringReferences(string? path, XElement? shared, int removed)
+    {
+        if (path is null || !uint.TryParse(shared.Attr("count"), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count < removed) return;
+        var copy = package.DocumentForEdit(path, "sst");
+        copy.Root!.SetAttributeValue("count", count - removed);
+        changes[path] = copy;
     }
 
     static bool FormulaDefinitionsChanged(XElement before, XElement after) => !ExcelFormulaEdit.WorksheetCells(before)

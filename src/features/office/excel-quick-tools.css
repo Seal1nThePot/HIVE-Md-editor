@@ -1,0 +1,52 @@
+.excel-quick-group {
+  position: fixed;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  overflow: auto;
+}
+.excel-quick-group[hidden], .excel-quick-colors[hidden] { display: none; }
+.excel-quick-group[data-quick-placement="above"][data-quick-mode="cell"] { flex-direction: column-reverse; }
+.excel-quick-toolbar, .excel-quick-menu {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--hive-ribbon-border, #73788370);
+  border-radius: 6px;
+  background: var(--hive-popup-bg, #25272a);
+  color: var(--hive-popup-text, inherit);
+  box-shadow: 0 3px 12px #0004;
+}
+.excel-quick-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.excel-quick-menu { display: grid; width: 146px; gap: 1px; }
+.excel-quick-popup button, .excel-quick-popup select {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.excel-quick-toolbar button, .excel-quick-toolbar select {
+  box-sizing: border-box;
+  min-width: 27px;
+  min-height: 27px;
+  padding: 1px 4px;
+}
+.excel-quick-toolbar button { display: inline-flex; gap: 1px; align-items: center; justify-content: center; }
+.excel-quick-toolbar .excel-ribbon-icon { width: 16px; height: 16px; }
+.excel-quick-toolbar .excel-ribbon-icon-small { width: 10px; height: 10px; }
+.excel-quick-toolbar select { border-color: var(--hive-ribbon-border, #73788370); }
+.excel-quick-toolbar select option { color: var(--hive-popup-text, inherit); background: var(--hive-popup-bg, #25272a); }
+.excel-quick-font { width: 108px; }
+.excel-quick-size { width: 50px; }
+.excel-quick-menu button { display: flex; min-height: 25px; align-items: center; gap: 8px; padding: 2px 8px; text-align: left; }
+.excel-quick-popup :is(button, select):not(:disabled):hover,
+.excel-quick-popup button[aria-pressed="true"], .excel-quick-popup button[aria-expanded="true"] {
+  background-color: var(--hive-selection-bg, #62759235);
+  color: var(--hive-selection-text, inherit);
+}
+.excel-quick-popup :is(button, select):disabled { opacity: .48; }
+.excel-quick-popup :is(button, select):focus-visible { outline: 2px solid var(--hive-accent, #4369ee); outline-offset: -2px; }
+.excel-quick-colors { z-index: 17; }

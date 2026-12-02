@@ -18,7 +18,7 @@ sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelC
 sealed record ExcelFreeze(int Rows, int Columns);
 sealed record ExcelCell(int Row, int Column, string Text, string? Formula, string? Cache, bool Numeric, CellStyle? Style,
     string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason, bool Editable, ExcelRawCell? Raw,
-    ExcelConditionalStyle? ConditionalStyle = null);
+    ExcelConditionalStyle? ConditionalStyle = null, ExcelRichTextSpan[]? RichText = null, bool? RichTextEditable = null);
 sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
 sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap,
@@ -54,10 +54,10 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         if (workbook.Child("externalReferences") != null) package.Warnings.Add("外部工作簿未加载。");
         var shared = ReadRelated("sharedStrings");
         var entries = shared.Children("si").Take(100001).ToArray();
-        strings = entries.Select(RichText).ToArray();
-        Require(strings.Length <= 100000, "Excel 共享文本超过当前预览上限。", 413);
-        if (shared?.Name.LocalName == "sst")
-            plainStrings = entries.Select(entry => ExcelLocalEdit.SimpleText(entry) != null).ToArray();
+        Require(entries.Length <= 100000, "Excel 共享文本超过当前预览上限。", 413);
+        strings = new string[entries.Length];
+        plainStrings = new bool[entries.Length];
+        for (var sharedIndex = 0; sharedIndex < entries.Length; sharedIndex++) ReadSharedText(sharedIndex, entries[sharedIndex]);
         var stylesheet = ReadRelated("styles");
         ReadStyles(stylesheet);
         var editAllowed = offerEdits && !ExcelLocalEdit.IsWorkbookReadOnly(workbook);
@@ -138,6 +138,7 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         var fonts = root.Child("fonts").Children("font").ToArray();
         var fills = root.Child("fills").Children("fill").ToArray();
         var indexedColors = root.Child("colors").Child("indexedColors").Children("rgbColor").Take(64).ToArray();
+        richTextIndexedColors = indexedColors;
         var borders = root.Child("borders").Children("border").Take(65000).Select(border => ReadCellBorders(border, indexedColors)).ToArray();
         var bases = root.Child("cellStyleXfs").Children("xf").ToArray();
         var formats = root.Child("cellXfs").Children("xf").Take(65000);
@@ -356,14 +357,20 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
             null or "n" when string.IsNullOrEmpty(value) => new("blank", ""),
             _ => null,
         };
-        var writable = editable && raw != null && cell.Attr("r") != null &&
+        var inline = type == "inlineStr" ? cell.Child("is") : null;
+        var rich = type == "inlineStr" && !ExcelRichText.Plain(inline) ? ExcelRichText.Read(inline) : richStrings.GetValueOrDefault(shared);
+        var safeCell = editable && raw != null && cell.Attr("r") != null &&
             cell.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XNamespace.None &&
                 attribute.Name.LocalName is "r" or "t" or "s") &&
             cell.Elements().All(element => element.Name.Namespace == cell.Name.Namespace && element.Name.LocalName is "v" or "is" or "f") &&
-            (formula == null || !formula.HasAttributes && ExcelFormulaEdit.UnsupportedKind(cell, formula) == null) &&
-            (type != "inlineStr" || ExcelLocalEdit.SimpleText(cell.Child("is")) != null);
+            (formula == null || !formula.HasAttributes && ExcelFormulaEdit.UnsupportedKind(cell, formula) == null);
+        var richTextEditable = safeCell && formula == null && cell.Elements().Count() == 1 &&
+            (type == "inlineStr" && inline?.Name == cell.Name.Namespace + "is" && (rich is not null || ExcelRichText.Plain(inline)) ||
+            type == "s" && cell.Element(cell.Name.Namespace + "v") is { HasElements: false, HasAttributes: false } &&
+                (rich is not null || shared >= 0 && shared < plainStrings.Length && plainStrings[shared]));
+        var writable = safeCell && (type != "inlineStr" || ExcelLocalEdit.SimpleText(inline) != null);
         return new(row, column, text, expression, cache, numeric, style, editType, editType == "number" ? value : editType == "text" ? text : null,
-            status, reason, writable, raw);
+            status, reason, writable, raw, RichText: ReadRichText(rich), RichTextEditable: richTextEditable ? true : null);
     }
 
     internal static string RichText(XElement? node) =>

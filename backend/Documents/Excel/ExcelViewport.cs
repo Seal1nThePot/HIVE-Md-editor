@@ -382,8 +382,7 @@ sealed partial class ExcelPreview
             index++;
             if (!indices.Remove(index)) continue;
             var item = ReadElement(reader);
-            strings[index] = RichText(item);
-            plainStrings[index] = ExcelLocalEdit.SimpleText(item) != null;
+            ReadSharedText(index, item);
             if (indices.Count == 0) break;
         }
         Require(indices.Count == 0, "Excel 共享文本索引无效。", 422);

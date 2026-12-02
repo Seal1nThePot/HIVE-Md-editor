@@ -175,7 +175,8 @@ internal static partial class ExcelDailyEdit
         xf.SetAttributeValue("applyBorder", 1);
     }
 
-    internal static void Format(XDocument worksheet, XDocument styles, JsonElement args, IReadOnlyList<string>? edited = null)
+    internal static int Format(XDocument worksheet, XDocument styles, JsonElement args, IReadOnlyList<string>? edited,
+        Func<XElement[]> sharedStrings)
     {
         var sheet = EditableWorksheet(worksheet);
         var stylesheet = styles.Root;
@@ -287,14 +288,18 @@ internal static partial class ExcelDailyEdit
             changed.Add(old, SaveStyle(table, xf));
         }
 
+        var richFont = fontChange ? new RichFontPatch(bold, italic, underline, strike, fontFamily, fontSize, text) : null;
+        var replacedSharedReferences = 0;
         foreach (var (point, cell, old) in original)
         {
+            if (cell is not null && richFont is not null && ApplyWholeRichFont(cell, stylesheet, sharedStrings, richFont)) replacedSharedReferences++;
             var style = changed[old];
             if (style == old) continue;
             if (cell is null) grid.Put(point, new XElement(ns + "c", new XAttribute("s", style)));
             else cell.SetAttributeValue("s", style);
         }
         if (original.Any(item => item.Cell is null && changed[item.Style] != item.Style)) grid.UpdateDimension();
+        return replacedSharedReferences;
     }
 
     internal static void CopyFormat(XDocument target, XElement? styles, JsonElement args)

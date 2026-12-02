@@ -93,8 +93,14 @@ export type ExcelCell = {
   numeric: boolean;
   editType?: 'number' | 'text';
   editValue?: string;
+  richText?: ExcelRichTextSpan[];
   style?: { fill?: string; color?: string; bold: boolean; italic: boolean; align?: 'left' | 'center' | 'right'; wrap: boolean;
     fontFamily?: string; fontSize?: number; borders?: ExcelCellBorders };
+};
+
+export type ExcelRichTextSpan = {
+  text: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; color?: string;
+  fontFamily?: string; fontSize?: number; baseline?: 'super' | 'sub';
 };
 
 export type ExcelFormulaReason = 'unsupportedSyntax' | 'unsupportedFormulaKind' | 'externalReference' |

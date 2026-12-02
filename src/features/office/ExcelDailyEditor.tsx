@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
 import { fitTracks } from './excelAutoFit';
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
@@ -6,24 +6,30 @@ import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
 import { ExcelDailyGrid, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
+import { ExcelQuickTools, type ExcelQuickToolStyle } from './ExcelQuickTools';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
 import { containsPosition, excelAddress, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
   selectionRange, selectPosition, type ExcelPosition, type ExcelRange, type ExcelSelection } from './excelSelection';
 import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelChange, ExcelDailyDocument, ExcelFormatPatch,
   ExcelDailySheet, ExcelEditorModel, ExcelFilterColumn, ExcelScalar } from './excelDailyTypes';
 import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
+import { excelRichEdit, excelTextareaOffset, excelTextSelectionBox, isExcelTextBoundary,
+  type ExcelRichEdit, type ExcelRichInput, type ExcelTextFormat } from './excelRichText';
 import { COLUMN_HEADER_HEIGHT, EXCEL_COLUMNS, EXCEL_ROWS, ROW_HEADER_WIDTH, excelAxisView } from './excelVirtualGeometry';
 import { useExcelFormatting } from './useExcelFormatting';
 import { useExcelWorksheetView } from './useExcelWorksheetView';
 import './excel-daily.css';
 
-type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
+type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid'; richEdits?: ExcelRichEdit[]; richUncertain?: boolean };
 type AxisSelection = ExcelAxisBlock & { anchor: number };
 type SheetView = { selection: ExcelSelection; x: number; y: number; zoom: number; axis?: AxisSelection };
 type HeaderDrag = { block: AxisSelection; pointer: number; capture: HTMLElement; x: number; y: number; moved: boolean };
 type Direction = 'up' | 'down' | 'left' | 'right' | 'home' | 'end';
 type CellMenu = { sheetId: string; anchor: HTMLButtonElement } & ({ kind: 'filter'; column: number; values?: ExcelFilterColumn } | { kind: 'validation'; address: string });
 type Pan = { pointer: number; capture: HTMLDivElement; clientX: number; clientY: number; left: number; top: number };
+type QuickCell = { sheetId: string; anchor: HTMLElement; x: number; y: number; current: ExcelPosition; range: string; generation: number };
+type QuickText = { sheetId: string; field: HTMLTextAreaElement; cell: ExcelPosition; value: string; start: number; end: number;
+  anchorStart: number; anchorEnd: number; backwards: boolean; generation: number };
 type SelectedClipboard = {
   id: string; sheetId: string; range: ExcelRange; generation: number; cutting: boolean;
   text: string; hasFormula: boolean; localOnly?: boolean;
@@ -37,6 +43,7 @@ const directions: Record<string, Direction> = {
 const selectionAt = (position: ExcelPosition): ExcelSelection => ({ anchor: position, focus: position });
 const defaultView = (): SheetView => ({ selection: selectionAt({ row: 1, column: 1 }), x: 0, y: 0, zoom: 100 });
 const isComposingKey = (event: KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
+const draftText = (value: string) => value.startsWith("'") ? value.slice(1) : value;
 const ribbonTabs: Record<ExcelRibbonTab, string> = { home: '开始', insert: '插入', formula: '公式', data: '数据', view: '视图' };
 
 export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDocument; editor: ExcelEditorModel }) {
@@ -53,6 +60,8 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const [clip, setClip] = useState<SelectedClipboard | null>(null);
   const [axisGuide, setAxisGuide] = useState<ExcelAxisGuide | null>(null);
   const [cellMenu, setCellMenu] = useState<CellMenu | null>(null);
+  const [quickCell, setQuickCell] = useState<QuickCell | null>(null);
+  const [quickText, setQuickText] = useState<QuickText | null>(null);
   const [lastSort, setLastSort] = useState<{ sheet: string; range: string; column: number; descending: boolean } | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const composing = useRef(false);
@@ -69,8 +78,12 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const scrollFrame = useRef<number | null>(null);
   const filterRequest = useRef<AbortController | null>(null);
   const syncScroll = useRef(false);
+  const contextRequest = useRef(0);
+  const richInput = useRef<{ field: HTMLTextAreaElement; draft: Draft; input: ExcelRichInput } | null>(null);
 
   const summary = document.sheets.find(candidate => candidate.id === sheetId) ?? document.sheets[document.active] ?? document.sheets[0];
+  const displayedSheet = useRef(summary.id);
+  displayedSheet.current = summary.id;
   const view = views[summary.id] ?? defaultView();
   const { sheet, rows, columns, vertical, horizontal, model, viewport, viewportFailed, paintFormat, paintCell, ribbonBusy,
     runVisualEdit, clearVisualEdit } = useExcelWorksheetView(summary, editor, view, bounds, draft?.cell);
@@ -124,6 +137,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return !!scope && containsPosition(scope, active);
   }));
   const openMenu = cellMenu?.sheetId === sheet.id ? cellMenu : null;
+  const currentQuickCell = quickCell?.sheetId === sheet.id && quickCell.generation === editor.generation && quickCell.range === rangeLabel ? quickCell : null;
   const openFilterColumn = openMenu?.kind === 'filter' ? openMenu.values ?? sheet.filter?.columns.find(item => item.column === openMenu.column) : undefined;
   const hasVisibleCells = !sheet.chartSheet && rows.total > 0 && columns.total > 0;
   const sheetWritable = sheet.editable && hasVisibleCells;
@@ -139,10 +153,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }, [sheetWritable, view.axis, model, rows, columns, range.top, range.bottom, range.left, range.right]);
   const sortableLabel = sortableRange ? excelRangeAddress(sortableRange) : null;
   const currentSort = lastSort?.sheet === sheet.id && lastSort.range === sortableLabel ? lastSort : null;
-  function canWrite(position: ExcelPosition) {
+  function canWrite(position: ExcelPosition, rich = false) {
     const merge = gridMerge(model, position);
+    const cell = gridCell(model, position);
     return sheetWritable && viewport.knowsCell(position) && (!merge || sameExcelPosition(merge.original, position)) &&
-      gridCell(model, position)?.editable !== false && rows.size(position.row) > 0 && columns.size(position.column) > 0 &&
+      (cell?.editable !== false || rich && cell.richTextEditable === true) && rows.size(position.row) > 0 && columns.size(position.column) > 0 &&
       !viewport.blocked.some(rule => position.row >= rule.row && position.row <= rule.lastRow && position.column >= rule.column && position.column <= rule.lastColumn);
   }
 
@@ -163,7 +178,24 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return true;
   }
 
-  function updateDraft(next: Draft | null) {
+  function updateDraft(next: Draft | null, input?: ExcelRichInput) {
+    const prior = draftRef.current;
+    if (next?.richEdits) {
+      const same = prior && sameExcelPosition(prior.cell, next.cell);
+      const previous = draftText(same ? prior.value : next.original);
+      const value = draftText(next.value);
+      const edit = excelRichEdit(previous, value, input ?? (same ? undefined : { start: 0, end: previous.length, type: 'insertReplacementText' }));
+      if (edit) {
+        const last = next.richEdits.at(-1);
+        if (last && edit.start >= last.start && edit.end <= last.start + last.text.length) {
+          const start = edit.start - last.start;
+          const end = edit.end - last.start;
+          next = { ...next, richEdits: [...next.richEdits.slice(0, -1), { ...last, text: last.text.slice(0, start) + edit.text + last.text.slice(end) }] };
+        } else next = { ...next, richEdits: [...next.richEdits, edit] };
+      } else if (edit === undefined) next = { ...next, richUncertain: true };
+      if (value === draftText(next.original)) next = { ...next, richEdits: [], richUncertain: false };
+    }
+    if (composing.current || next?.source !== 'grid' || prior?.value !== next.value) setQuickText(null);
     draftRef.current = next;
     setDraft(next);
     setFormulaExpanded(next?.source === 'bar');
@@ -176,6 +208,13 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
 
   function focusGrid() {
     input.current?.focus({ preventScroll: true });
+  }
+
+  function closeQuickTools(restoreFocus = false) {
+    contextRequest.current++;
+    setQuickCell(null);
+    setQuickText(null);
+    if (restoreFocus) focusGrid();
   }
 
   function closeCellMenu(restoreFocus = false) {
@@ -237,11 +276,14 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   function beginDraft(position: ExcelPosition, source: Draft['source'], replacement?: string) {
-    if (!canWrite(position) || editor.busy) return false;
+    if (!canWrite(position, true) || editor.busy) return false;
     const previous = draftRef.current;
-    const original = excelCellInput(gridCell(model, position));
-    const value = replacement ?? (previous && sameExcelPosition(previous.cell, position) ? previous.value : original);
-    updateDraft({ cell: position, original, value, source });
+    const cell = gridCell(model, position);
+    const original = excelCellInput(cell);
+    const same = previous && sameExcelPosition(previous.cell, position);
+    const value = replacement ?? (same ? previous.value : original);
+    const richEdits = cell?.richTextEditable && cell.richText ? (same ? previous.richEdits ?? [] : []) : undefined;
+    updateDraft({ cell: position, original, value, source, richEdits });
     if (source === 'grid') reveal(position);
     setNotice('');
     return true;
@@ -254,6 +296,13 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const origin = excelAddress(current.cell);
     const scalar = excelScalar(current.value);
     const bulk = fillSelection && rangeCellCount(range) > 1;
+    if (current.richEdits && (current.value !== current.original || bulk)) {
+      if (bulk || scalar.type !== 'text' && scalar.type !== 'blank') {
+        setNotice('含字符格式的单元格可编辑为文本。请在原单元格提交，或在内容前加上英文单引号。');
+        return false;
+      }
+      return saveRichDraft(current, scalar.value);
+    }
     if (bulk || current.value !== current.original) {
       if (bulk && rangeCellCount(range) > MAX_EXCEL_ACTION_CELLS) {
         setNotice('选区超出单次批量输入上限。');
@@ -278,9 +327,57 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     return true;
   }
 
+  async function saveRichDraft(current: Draft, value: string, selection?: { range: QuickText; format: ExcelTextFormat }) {
+    if (editor.busy || composing.current || draftRef.current !== current || !canWrite(current.cell, true)) return false;
+    if (current.richUncertain) {
+      setNotice('这次输入的字符范围无法确认。请取消输入后重新编辑，以保留已有字符格式。');
+      return false;
+    }
+    const address = excelAddress(current.cell);
+    const original = draftText(current.original);
+    const multiline = value !== original && value.includes('\n');
+    const fitted = multiline && scroll.current ? fitTracks(scroll.current.ownerDocument, sheet, 'row', [current.cell.row], {
+      texts: new Map([[address, value]]), growOnly: true,
+      defaultFont: { fontFamily: document.defaultFontFamily, fontSize: document.defaultFontSize },
+    }) : undefined;
+    const result = await editor.action('formatRichText', sheet.id, { address, original, value, edits: current.richEdits,
+      start: selection?.range.start, end: selection?.range.end, format: selection?.format,
+      wrapText: multiline || undefined, autoFit: fitted?.sizes.length ? fitted : undefined });
+    if (!result || draftRef.current !== current || displayedSheet.current !== sheet.id) return false;
+    if (selection) {
+      const saved = { ...current, original: current.value, richEdits: [], richUncertain: false };
+      updateDraft(saved);
+      setQuickText({ ...selection.range, generation: result.generation });
+      const { field, anchorStart, anchorEnd, backwards } = selection.range;
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(anchorStart, anchorEnd, backwards ? 'backward' : 'forward');
+    } else updateDraft(null);
+    setNotice('');
+    focusGrid();
+    return true;
+  }
+
   const commitRef = useRef(commitDraft);
   commitRef.current = commitDraft;
   useEffect(() => editor.registerDraftCommit(() => commitRef.current()), [editor.registerDraftCommit]);
+
+  useEffect(() => {
+    const fields = [input.current, formulaBar.current];
+    const capture = (event: Event) => {
+      const current = draftRef.current;
+      const field = event.currentTarget as HTMLTextAreaElement;
+      richInput.current = current?.richEdits ? { field, draft: current,
+        input: composerEditRange(current.value, field.selectionStart, field.selectionEnd, (event as InputEvent).inputType) } : null;
+    };
+    fields.forEach(field => field?.addEventListener('beforeinput', capture));
+    return () => fields.forEach(field => field?.removeEventListener('beforeinput', capture));
+  }, []);
+
+  function composerEditRange(value: string, start: number, end: number, type: string) {
+    const prefix = value.startsWith("'") ? 1 : 0;
+    return { start: Math.max(0, excelTextareaOffset(value, start) - prefix),
+      end: Math.max(0, excelTextareaOffset(value, end) - prefix), type };
+  }
 
   const { brushArmed, formatCells, autoFit, resizeTracks, toggleWrap, toggleBrush, applyBrush, clearBrush, abortFit } = useExcelFormatting({
     editor, sheet, sheetWritable, active, range, currentCell, composing, scroll, commitDraft, knowsCell: viewport.knowsCell,
@@ -517,6 +614,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button === 0) contextRequest.current++;
     if (event.button === 1 || event.button === 0 && space.current) {
       if (!(event.target as HTMLElement).closest('.excel-virtual-stage')) return;
       event.preventDefault();
@@ -602,6 +700,87 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     if (!brushArmed || event.type !== 'pointerup') return;
     const hit = gridPointerPosition(event, true);
     if (hit) void applyBrush(selectionRange({ anchor: gesture.anchor, focus: visiblePosition(hit) }));
+  }
+
+  async function openCellTools(anchor: HTMLElement, x: number, y: number) {
+    const picked = visiblePosition({ row: Number(anchor.dataset.row), column: Number(anchor.dataset.column) });
+    const rect = anchor.getBoundingClientRect();
+    if (composing.current || editor.busy) return;
+    const request = ++contextRequest.current;
+    if (!await commitDraft() || request !== contextRequest.current || displayedSheet.current !== sheet.id || !anchor.isConnected) return;
+    closeCellMenu();
+    setQuickText(null);
+    const inside = containsPosition(range, picked);
+    if (!inside) {
+      preventReveal.current = true;
+      setSelection(selectionAt(picked));
+    }
+    setQuickCell({ sheetId: sheet.id, anchor, x: x - rect.left, y: y - rect.top, current: picked,
+      range: inside ? rangeLabel : excelAddress(picked), generation: editor.currentGeneration() });
+  }
+
+  function onCellContextMenu(event: MouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    const anchor = target.closest<HTMLElement>('td[data-row][data-column]');
+    if (!anchor || target.closest('button') || !event.currentTarget.contains(anchor)) return;
+    event.preventDefault();
+    void openCellTools(anchor, event.clientX, event.clientY);
+  }
+
+  function onComposerSelect(field: HTMLTextAreaElement) {
+    const current = draftRef.current;
+    const cell = current && gridCell(model, current.cell);
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
+    if (!current || current.source !== 'grid' || composing.current || editor.busy || start === end ||
+      field !== field.ownerDocument.activeElement || !canWrite(current.cell, true) ||
+      !!cell && !cell.richTextEditable && (cell.raw?.type !== 'blank' || !cell.editable) || excelScalar(current.value).type !== 'text') {
+      setQuickText(null);
+      return;
+    }
+    const value = draftText(current.value);
+    const { start: textStart, end: textEnd } = composerEditRange(current.value, start, end, '');
+    if (textEnd <= textStart || !isExcelTextBoundary(value, textStart) || !isExcelTextBoundary(value, textEnd)) {
+      setQuickText(null);
+      return;
+    }
+    setQuickText({ sheetId: sheet.id, field, cell: current.cell, value: current.value, start: textStart, end: textEnd,
+      anchorStart: start, anchorEnd: end, backwards: field.selectionDirection === 'backward', generation: editor.currentGeneration() });
+  }
+
+  function quickStyle(position: ExcelPosition, selected?: QuickText): ExcelQuickToolStyle {
+    const cell = gridCell(model, position);
+    const style = cell?.style;
+    let offset = 0;
+    const runs = selected && draftRef.current?.original === selected.value ? cell?.richText?.filter(run => {
+      const start = offset;
+      offset += run.text.length;
+      return start < selected.end && offset > selected.start;
+    }) : undefined;
+    const font = runs?.[0];
+    return {
+      bold: runs?.length ? runs.every(run => run.bold ?? style?.bold) : !!style?.bold,
+      family: font?.fontFamily ?? style?.fontFamily ?? document.defaultFontFamily ?? 'Microsoft YaHei',
+      points: Math.round((font?.fontSize ?? style?.fontSize ?? document.defaultFontSize ?? DEFAULT_EXCEL_FONT_SIZE) * 75) / 100,
+      textColor: font?.color ?? style?.color, fillColor: style?.fill,
+    };
+  }
+
+  async function applyCellTool(format: Omit<ExcelFormatPatch, 'range'>) {
+    if (!currentQuickCell || editor.busy || composing.current || currentQuickCell.generation !== editor.currentGeneration() ||
+      guardKnown(range) || guardHidden(range)) return;
+    const request = contextRequest.current;
+    if (await command('format', currentQuickCell.sheetId, { range: currentQuickCell.range, ...format }) &&
+      contextRequest.current === request) closeQuickTools(true);
+  }
+
+  async function applyTextTool(format: ExcelTextFormat) {
+    const current = draftRef.current;
+    const captured = quickText;
+    if (!captured || !current || current.source !== 'grid' || current.value !== captured.value ||
+      captured.sheetId !== sheet.id || !sameExcelPosition(current.cell, captured.cell) ||
+      editor.currentGeneration() !== captured.generation) return;
+    await saveRichDraft(current, draftText(current.value), { range: captured, format });
   }
 
   async function doubleClick(target: HTMLElement) {
@@ -830,6 +1009,20 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
 
   function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>, source: Draft['source']) {
     if (isComposingKey(event) || composing.current || editor.busy) return;
+    if (source === 'grid' && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) && !draftRef.current) {
+      const anchor = scroll.current?.ownerDocument.getElementById(gridId + '-' + address);
+      if (anchor) {
+        event.preventDefault();
+        const rect = anchor.getBoundingClientRect();
+        void openCellTools(anchor, rect.left + 5, rect.bottom);
+      }
+      return;
+    }
+    if (source === 'grid' && event.key === 'F6' && quickText) {
+      const first = event.currentTarget.ownerDocument.getElementById(gridId + '-quick-text')?.querySelector<HTMLElement>('button');
+      if (first) { event.preventDefault(); first.focus({ preventScroll: true }); }
+      return;
+    }
     if (event.key === ' ' && source === 'grid' && !draftRef.current && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       if (!space.current) space.current = { used: false };
@@ -856,7 +1049,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       const start = node.selectionStart ?? value.length;
       const end = node.selectionEnd ?? start;
       const next = value.slice(0, start) + '\n' + value.slice(end);
-      if (current) updateDraft({ ...current, value: next });
+      if (current) updateDraft({ ...current, value: next }, composerEditRange(value, start, end, 'insertLineBreak'));
       else if (!beginDraft(active, source, next)) return;
       requestAnimationFrame(() => node.setSelectionRange(start + 1, start + 1));
       return;
@@ -930,14 +1123,17 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     }
   }
 
-  function onInput(value: string, source: Draft['source']) {
+  function onInput(field: HTMLTextAreaElement, source: Draft['source']) {
     const current = draftRef.current;
-    if (current) updateDraft({ ...current, value, source });
+    const captured = richInput.current;
+    richInput.current = null;
+    const value = field.value;
+    if (current) updateDraft({ ...current, value, source }, captured?.draft === current && captured.field === field ? captured.input : undefined);
     else beginDraft(active, source, value);
   }
 
   const inputEvents = (source: Draft['source']) => ({
-    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onInput(event.currentTarget.value, source),
+    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onInput(event.currentTarget, source),
     onCompositionStart: () => {
       composing.current = true;
       if (!draftRef.current) beginDraft(active, source, source === 'grid' ? '' : undefined);
@@ -945,7 +1141,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     },
     onCompositionEnd: (event: React.CompositionEvent<HTMLTextAreaElement>) => {
       composing.current = false;
-      onInput(event.currentTarget.value, source);
+      onInput(event.currentTarget, source);
     },
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => onEditorKey(event, source),
     onKeyUp: (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1022,6 +1218,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     clearBrush();
     clearVisualEdit();
     setCellMenu(null);
+    closeQuickTools();
     setAddressDraft(null);
     setNotice('');
     return true;
@@ -1102,7 +1299,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       <label htmlFor={gridId + '-formula'} title="公式与单元格内容">ƒx</label>
       <textarea ref={formulaBar} id={gridId + '-formula'} aria-label="公式与单元格内容"
         rows={formulaExpanded ? 3 : 1} data-expanded={formulaExpanded || undefined}
-        value={formulaValue} readOnly={!canWrite(active) || editor.busy}
+        value={formulaValue} readOnly={!canWrite(active, true) || editor.busy}
         {...inputEvents('bar')} onFocus={expandFormula} onClick={expandFormula}
         onBlur={() => { space.current = null; if (!draftRef.current) setFormulaExpanded(false); }}/>
       {draft && <>
@@ -1141,14 +1338,41 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
       active={active} id={gridId} root={scroll}
       events={{ onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd,
         onPointerLeave: event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) onPointerEnd(event); },
-        onLostPointerCapture: onPointerEnd, onDoubleClick: event => doubleClick(event.target as HTMLElement), onScroll }}>
+        onLostPointerCapture: onPointerEnd, onDoubleClick: event => doubleClick(event.target as HTMLElement), onContextMenu: onCellContextMenu, onScroll }}>
       <textarea className="excel-daily-composer" data-editing={draft?.source === 'grid' || undefined}
         aria-label={sheet.name + ' ' + address + ' 单元格输入'} aria-controls={gridId} rows={1}
         style={composerStyle} wrap={gridWrap ? 'soft' : 'off'}
-        ref={input} value={draft?.source === 'grid' ? draft.value : ''} readOnly={!canWrite(active) || editor.busy}
+        ref={input} value={draft?.source === 'grid' ? draft.value : ''} readOnly={!canWrite(active, true) || editor.busy}
         {...inputEvents('grid')} onCopy={event => onClipboardWrite(event, false)}
-        onCut={event => onClipboardWrite(event, true)} onPaste={onPaste}/>
+        onCut={event => onClipboardWrite(event, true)} onPaste={onPaste} onSelect={event => onComposerSelect(event.currentTarget)}/>
     </ExcelDailyGrid>
+    {currentQuickCell && <ExcelQuickTools
+      key={contextRequest.current} id={gridId + '-quick-cell'} anchor={currentQuickCell.anchor} mode="cell" style={quickStyle(currentQuickCell.current)}
+      point={() => {
+        const rect = currentQuickCell.anchor.getBoundingClientRect();
+        const grid = scroll.current?.getBoundingClientRect();
+        if (!grid || rect.bottom <= grid.top || rect.top >= grid.bottom || rect.right <= grid.left || rect.left >= grid.right) return null;
+        const y = rect.top + currentQuickCell.y;
+        return { x: rect.left + currentQuickCell.x, top: y, bottom: y };
+      }} themeColors={document.themeColors}
+      disabled={!sheetWritable || editor.busy || composing.current} close={closeQuickTools} format={patch => void applyCellTool(patch)}
+      commands={{
+        mergeDisabled: rangeCellCount(range) < 2,
+        merge: () => {
+          if (editor.busy || composing.current || currentQuickCell.generation !== editor.currentGeneration() ||
+            guardKnown(range) || guardHidden(range)) return;
+          const request = contextRequest.current;
+          void command('merge', currentQuickCell.sheetId, { range: currentQuickCell.range }).then(result => {
+            if (result && contextRequest.current === request) closeQuickTools(true);
+          });
+        },
+        copy: () => { closeQuickTools(true); void menuCopy(false); }, cut: () => { closeQuickTools(true); void menuCopy(true); },
+        paste: () => { closeQuickTools(true); void menuPaste(); }, clear: () => { closeQuickTools(true); void clearSelection(); },
+      }}/>}
+    {quickText?.sheetId === sheet.id && quickText.generation === editor.generation && draft?.source === 'grid' && !currentQuickCell &&
+      <ExcelQuickTools id={gridId + '-quick-text'} anchor={quickText.field} mode="text" style={quickStyle(quickText.cell, quickText)}
+        point={() => excelTextSelectionBox(quickText.field, quickText.anchorStart, quickText.anchorEnd, quickText.backwards)}
+        themeColors={document.themeColors} disabled={editor.busy || composing.current} close={closeQuickTools} format={patch => void applyTextTool(patch)}/>}
     {openMenu?.kind === 'filter' && openFilterColumn && <ExcelFilterMenu key={sheet.id + ':' + openMenu.column}
       column={openFilterColumn} anchor={openMenu.anchor} disabled={!sheet.filter?.editable || openFilterColumn.complete === false || editor.busy}
       close={closeCellMenu} apply={applyFilter}/>}

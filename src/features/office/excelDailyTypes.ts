@@ -21,6 +21,7 @@ export type ExcelConditionalRule = {
 export type ExcelDailyCell = ExcelCell & {
   readonly style?: ExcelCell['style'] & { underline?: boolean; strike?: boolean; verticalAlign?: 'top' | 'center' | 'bottom' };
   readonly editable?: boolean;
+  readonly richTextEditable?: boolean;
   readonly raw?: { type: ExcelScalarType | 'error'; value: string };
   readonly conditionalStyle?: { fill?: string; color?: string };
 };
@@ -59,7 +60,7 @@ export type ExcelFitEntry = {
 export type ExcelFitSource = { sheetId: string; axis: ExcelAxis; generation: number; revision: number; defaultPixels: number;
   tracks: ExcelFitTrack[]; entries: ExcelFitEntry[] };
 
-export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'copyFormat' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
+export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'formatRichText' | 'copyFormat' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
   'merge' | 'split' | 'sort' | 'filter' | 'find' | 'replace' | 'insertRows' | 'deleteRows' | 'insertColumns' |
   'validation' | 'conditionalFormat' | 'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'copySheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
 
