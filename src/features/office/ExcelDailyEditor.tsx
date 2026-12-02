@@ -1071,11 +1071,11 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         disabled={editor.busy || !sheetWritable || composing.current} onClick={() => void freezeFirstRow()}>冻结首行</button>}
       <ExcelDailyCommands key={sheet.id + ':' + ribbon} tab={ribbon} sheet={sheet} sheets={document.sheets} width={bounds.width}
         range={range} merge={gridMerge(model, active)} filterDefaultRange={rangeCellCount(range) === 1 ? sortableLabel ?? undefined : rangeLabel}
-        cell={paintedCell} structureEditable={document.structureEditable === true} canCopy={hasVisibleCells}
-        clipboard={{ copy: cutting => void menuCopy(cutting), paste: () => void menuPaste(),
+        cell={paintedCell} structureEditable={document.structureEditable === true}
+        clipboard={{ paste: () => void menuPaste(),
           pasteInternal: clip?.localOnly ? () => void pasteSelection(clip) : undefined }}
         brush={{ armed: brushArmed, toggle: () => void toggleBrush() }}
-        defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize}
+        defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize} themeColors={document.themeColors}
         toggleWrap={() => void toggleWrap()} clearContents={() => void clearSelection()} addSheet={addSheet}
         switchSheet={switchSheet} freezeFirst={() => void freezeFirstRow()}
         disabled={ribbonBusy || composing.current} execute={command} startFormula={startFormula}

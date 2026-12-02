@@ -94,9 +94,8 @@
 .excel-daily-command-groups { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .excel-daily-menu { position: relative; }
 .excel-daily-popover {
-  position: absolute;
+  position: fixed;
   z-index: 12;
-  inset: calc(100% + 5px) auto auto 0;
   display: grid;
   gap: 8px;
   width: min(20rem, 75vw);
@@ -128,6 +127,30 @@
   border-radius: 4px;
 }
 .excel-daily-popover button[aria-pressed=true] { border-color: var(--hive-accent, #4369ee); }
+.excel-dimension-actions { display: grid; gap: 6px; }
+.excel-dimension-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.excel-dimension-actions button:not(:disabled):hover { background: var(--hive-selection-bg); color: var(--hive-selection-text); }
+.excel-daily-popover .excel-dimension-size { grid-template-columns: minmax(0, 1fr) max-content; gap: 6px; }
+.excel-dimension-size label { min-width: 0; }
+.excel-dimension-size :is(input, button) { box-sizing: border-box; }
+.excel-dimension-size input {
+  width: 3rem;
+  padding: 3px 4px;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 4px;
+  background: var(--hive-ribbon-title-bg);
+  color: inherit;
+  font: inherit;
+}
+.excel-dimension-actions .excel-dimension-delete button {
+  border-color: color-mix(in srgb, var(--hive-danger) 55%, var(--hive-ribbon-border));
+  background: color-mix(in srgb, var(--hive-danger) 11%, var(--hive-popup-bg));
+  color: var(--hive-danger);
+}
+.excel-dimension-actions .excel-dimension-delete button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--hive-danger) 22%, var(--hive-popup-bg));
+  color: var(--hive-danger);
+}
 .excel-daily-grid td[data-excel-cut] { outline: 2px dashed var(--hive-accent, #4369ee); outline-offset: -2px; }
 .excel-daily-grid td:is([data-formula-status=skipped], [data-formula-status=unverified]) {
   color: var(--office-preview-missing-cache);
@@ -263,7 +286,15 @@
   background: var(--hive-popup-bg);
 }
 .excel-daily-command-groups { flex: none; flex-wrap: nowrap; }
-.excel-ribbon-band { flex: 1 1 auto; flex-wrap: wrap; min-width: 0; min-height: 52px; gap: 6px; align-items: stretch; }
+.excel-ribbon-band {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 52px;
+  gap: 6px;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
 .excel-ribbon-group {
   position: relative;
   display: flex;
@@ -284,10 +315,13 @@
 }
 .excel-ribbon-group[data-group-open] { z-index: 14; }
 .excel-ribbon-group[data-group-open] .excel-ribbon-group-tools {
-  position: absolute;
-  inset: var(--excel-group-top, calc(100% + 4px)) auto auto var(--excel-group-left, 0);
+  position: fixed;
+  top: var(--excel-group-top);
+  left: var(--excel-group-left);
   box-sizing: border-box;
-  max-width: var(--excel-group-max, calc(100vw - 16px));
+  max-width: var(--excel-group-max-width, calc(100vw - 16px));
+  max-height: var(--excel-group-max-height);
+  overflow: auto;
   flex-wrap: wrap;
   padding: 5px;
   border: 1px solid var(--hive-ribbon-border);
@@ -295,8 +329,7 @@
   background: var(--hive-popup-bg, #25272a);
   box-shadow: 0 5px 16px #0004;
 }
-.excel-daily-actions .excel-ribbon-group-trigger { min-height: 42px; }
-.excel-ribbon-group-trigger > svg:last-child { width: 10px; height: 10px; }
+.excel-ribbon-group[data-group-open] .excel-ribbon-group-tools.excel-ribbon-stack { flex-wrap: nowrap; }
 .excel-ribbon-field {
   box-sizing: border-box;
   width: 93px;
@@ -335,6 +368,15 @@
   background: var(--hive-selection-bg);
   color: var(--hive-selection-text);
 }
+.excel-daily-actions .excel-ribbon-group-trigger {
+  flex-direction: column;
+  min-width: 57px;
+  min-height: 50px;
+  padding: 4px 6px;
+  gap: 3px;
+}
+.excel-ribbon-group-trigger > span { display: flex; align-items: center; gap: 2px; }
+.excel-ribbon-group-trigger > span > svg { width: 9px; height: 9px; }
 .excel-daily-actions .excel-ribbon-large { flex-direction: column; gap: 1px; min-height: 50px; min-width: 48px; padding: 2px 5px; }
 .excel-ribbon-large:has(.excel-ribbon-caret) { padding-inline-end: 12px; }
 .excel-ribbon-large .excel-ribbon-caret { position: absolute; inset: auto 2px 4px auto; }
@@ -344,6 +386,7 @@
 .excel-ribbon-caret .excel-ribbon-icon { width: 10px; height: 10px; }
 .excel-ribbon-color { display: flex; align-items: center; }
 .excel-ribbon-color-picker { box-sizing: border-box; cursor: pointer; min-width: 11px; padding-inline: 0 !important; }
+.excel-ribbon-color-arrow .excel-ribbon-color-picker { min-width: 13px; }
 .excel-ribbon-color-picker .excel-ribbon-icon { width: 9px; height: 9px; }
 .excel-ribbon-color-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
 .excel-ribbon-color-picker:focus-within { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
@@ -436,6 +479,7 @@
   box-sizing: border-box;
 }
 .excel-virtual-stage .excel-preview-grid th { justify-content: center; }
+.excel-virtual-stage .excel-preview-grid th[scope=row] { padding: 0; font-variant-numeric: tabular-nums; }
 .excel-virtual-stage .excel-preview-grid td {
   align-items: flex-start;
   border: 0;

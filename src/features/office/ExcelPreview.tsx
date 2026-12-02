@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { excelFontFamily } from './excelTypography';
+import { excelCellBorderStyle } from './excelCellBorders';
 import type { BeginOfficeEdit, ExcelCell, ExcelDocument, ExcelFormulaReason, ExcelSheet } from './previewTypes';
 
 const formulaReasons: Record<ExcelFormulaReason, string> = {
@@ -93,7 +94,7 @@ function ExcelGrid({ sheet, onEdit, editing }: { sheet: ExcelSheet; onEdit?: Beg
               event.preventDefault();
               begin(event.currentTarget);
             } : undefined}
-            style={{ backgroundColor: style?.fill, color: style?.color, fontWeight: style?.bold ? 700 : undefined,
+            style={{ ...excelCellBorderStyle(style?.borders), backgroundColor: style?.fill, color: style?.color, fontWeight: style?.bold ? 700 : undefined,
               fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize,
               fontStyle: style?.italic ? 'italic' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : undefined) }}>
             <div className={style?.wrap ? 'excel-preview-wrap' : undefined}>{text}</div>

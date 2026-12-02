@@ -27,7 +27,7 @@ export type ExcelDailyCell = ExcelCell & {
 export type ExcelFormatPatch = {
   range: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; wrapText?: boolean;
   fontFamily?: string; fontSize?: number; horizontalAlignment?: 'left' | 'center' | 'right';
-  verticalAlignment?: 'top' | 'center' | 'bottom'; textColor?: string; fillColor?: string;
+  verticalAlignment?: 'top' | 'center' | 'bottom'; textColor?: string; fillColor?: string; borderColor?: string;
 };
 
 export type ExcelDailySheet = Omit<ExcelSheet, 'cells'> & {

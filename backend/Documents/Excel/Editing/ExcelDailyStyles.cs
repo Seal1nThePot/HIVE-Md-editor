@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Xml.Linq;
+using Hive.Documents.Excel;
 using Hive.Documents.Preview;
 using static Hive.J;
 
@@ -36,6 +37,9 @@ internal static partial class ExcelDailyEdit
     static XElement DefaultFill(XNamespace ns, string pattern) =>
         new(ns + "fill", new XElement(ns + "patternFill", new XAttribute("patternType", pattern)));
 
+    static XElement DefaultBorder(XNamespace ns) => new(ns + "border", new XElement(ns + "left"), new XElement(ns + "right"),
+        new XElement(ns + "top"), new XElement(ns + "bottom"), new XElement(ns + "diagonal"));
+
     static XElement DefaultXf(XNamespace ns) =>
         new(ns + "xf", new XAttribute("numFmtId", 0), new XAttribute("fontId", 0),
             new XAttribute("fillId", 0), new XAttribute("borderId", 0));
@@ -50,8 +54,7 @@ internal static partial class ExcelDailyEdit
         return new(new XElement(ns + "styleSheet",
             StyleTable(ns, "fonts", DefaultFont(ns)),
             StyleTable(ns, "fills", DefaultFill(ns, "none"), DefaultFill(ns, "gray125")),
-            StyleTable(ns, "borders", new XElement(ns + "border", new XElement(ns + "left"), new XElement(ns + "right"),
-                new XElement(ns + "top"), new XElement(ns + "bottom"), new XElement(ns + "diagonal"))),
+            StyleTable(ns, "borders", DefaultBorder(ns)),
             StyleTable(ns, "cellStyleXfs", DefaultXf(ns)),
             StyleTable(ns, "cellXfs", cellXf),
             StyleTable(ns, "cellStyles", new XElement(ns + "cellStyle", new XAttribute("name", "Normal"),
@@ -135,6 +138,43 @@ internal static partial class ExcelDailyEdit
         return next;
     }
 
+    static void PaintBorder(XElement stylesheet, XElement xf, string color)
+    {
+        var ns = stylesheet.Name.Namespace;
+        var table = EnsureStyleTable(stylesheet, "borders", DefaultBorder(ns));
+        if (!table.Elements(ns + "border").Any()) SaveStyle(table, DefaultBorder(ns));
+        var basis = Element(stylesheet, "cellStyleXfs")?.Elements(ns + "xf").ElementAtOrDefault(xf.Attr("xfId").Integer(-1));
+        var borderId = (xf.Attr("applyBorder") is "0" or "false" ? basis.Attr("borderId") :
+            xf.Attr("borderId") ?? basis.Attr("borderId"))?.Integer(-1) ?? 0;
+        var source = borderId < 0 ? null : table.Elements(ns + "border").ElementAtOrDefault(borderId);
+        Require(source is not null, "单元格边框索引无效。", 409);
+        var border = new XElement(source);
+        var edges = border.Elements().Where(edge => edge.Name.Namespace == ns &&
+            edge.Name.LocalName is ("left" or "right" or "top" or "bottom" or "start" or "end") &&
+            ExcelCellBorders.Visible(edge)).ToArray();
+        if (edges.Length == 0)
+        {
+            var bottom = Element(border, "bottom");
+            if (bottom is null)
+            {
+                bottom = new XElement(ns + "bottom");
+                var following = border.Elements().FirstOrDefault(edge => edge.Name.Namespace == ns &&
+                    edge.Name.LocalName is ("diagonal" or "vertical" or "horizontal" or "extLst"));
+                if (following is null) border.Add(bottom);
+                else following.AddBeforeSelf(bottom);
+            }
+            bottom.SetAttributeValue("style", "thin");
+            edges = [bottom];
+        }
+        foreach (var edge in edges)
+        {
+            Element(edge, "color")?.Remove();
+            edge.AddFirst(new XElement(ns + "color", new XAttribute("rgb", color)));
+        }
+        xf.SetAttributeValue("borderId", SaveStyle(table, border));
+        xf.SetAttributeValue("applyBorder", 1);
+    }
+
     internal static void Format(XDocument worksheet, XDocument styles, JsonElement args, IReadOnlyList<string>? edited = null)
     {
         var sheet = EditableWorksheet(worksheet);
@@ -157,12 +197,13 @@ internal static partial class ExcelDailyEdit
         var numberFormat = OptionalString(args, "numberFormat");
         var text = StyleColor(args, "textColor", false);
         var fill = StyleColor(args, "fillColor", true);
+        var border = StyleColor(args, "borderColor", false);
         Require(horizontal is null or "general" or "left" or "center" or "right", "Excel 对齐方式无效。");
         Require(vertical is null or "top" or "center" or "bottom", "Excel 垂直对齐方式无效。");
         var fontChange = bold is not null || italic is not null || underline is not null || strike is not null ||
             fontFamily is not null || fontSize is not null || text is not null;
         Require(fontChange || wrap is not null || horizontal is not null || vertical is not null ||
-            numberFormat is not null || fill is not null, "请选择要改动的 Excel 格式。");
+            numberFormat is not null || fill is not null || border is not null, "请选择要改动的 Excel 格式。");
         if (numberFormat is not null)
             Require(ValidXmlText(numberFormat, 255).Length > 0, "Excel 数字格式为空。");
 
@@ -220,6 +261,7 @@ internal static partial class ExcelDailyEdit
                 xf.SetAttributeValue("fillId", SaveStyle(fills, painted));
                 xf.SetAttributeValue("applyFill", 1);
             }
+            if (border is not null) PaintBorder(stylesheet, xf, border);
             if (horizontal is not null || vertical is not null || wrap is not null)
             {
                 var current = Element(xf, "alignment");

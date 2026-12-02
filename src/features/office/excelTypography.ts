@@ -1,4 +1,5 @@
 import type { ExcelDailyCell, ExcelFormatPatch } from './excelDailyTypes';
+import { recolorExcelBorders } from './excelCellBorders';
 
 export const DEFAULT_EXCEL_FONT_FAMILY = '"Microsoft YaHei", sans-serif';
 export const DEFAULT_EXCEL_FONT_SIZE = 13;
@@ -22,6 +23,7 @@ export function excelFormatStyle(style: ExcelDailyCell['style'], patch: ExcelFor
     fontSize: patch.fontSize === undefined ? style?.fontSize : patch.fontSize * 4 / 3,
     color: patch.textColor ?? style?.color,
     fill: patch.fillColor === 'none' ? undefined : patch.fillColor ?? style?.fill,
+    borders: patch.borderColor ? recolorExcelBorders(style?.borders, patch.borderColor) : style?.borders,
   };
 }
 

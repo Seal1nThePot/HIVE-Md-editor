@@ -3,8 +3,6 @@ import type { ReactNode } from 'react';
 const accent = 'var(--hive-accent, #c2a970)';
 const art = {
   brush: <><path d="M5 9V4h14v5H5Zm14-2h2v5h-9v2"/><path d="M11 14h3v7h-3z" stroke={accent}/></>,
-  cut: <><path d="M8 12 17 3M8 12l9 9m-9-9L6 8m2 4-2 4"/><path d="M6 8C2 9 2 3 5 4c2 0 2 2 1 4Zm0 8c-4-1-4 5-1 4 2 0 2-2 1-4Z"/><circle cx="9" cy="12" r="1.2" fill={accent} stroke="none"/></>,
-  copy: <><path d="M12 4H5v12h3m3-8h5l3 3v9H9V8h2Z"/><path d="M15 8v4h4m-7 4h4" stroke={accent}/></>,
   bold: <path d="M7 20V4h6a4 4 0 0 1 0 8H7m6 0a4 4 0 0 1 0 8H7" strokeWidth="2.8"/>,
   italic: <path d="M11 4h9M4 20h9m3-16L8 20" strokeWidth="2.2"/>,
   underline: <><path d="M6 4v7a6 6 0 0 0 12 0V4" strokeWidth="2"/><path d="M5 21h14" stroke={accent}/></>,
@@ -16,6 +14,8 @@ const art = {
   alignBottom: <><path d="M3 19h18" stroke={accent}/><path d="M5 7h14M8 11h8M5 15h14"/></>,
   text: <><path d="m5 16 5-12h3l5 12M7 12h9"/><path d="M4 21h16" stroke="var(--ribbon-ink, #f3c782)" strokeWidth="2.6"/></>,
   fill: <><path d="m7 5 8 8m-7-8-5 6 6 6 7-7-4-4z"/><path d="M6 13l3 3 4-4" fill={accent} stroke="none"/><path d="M19 11c-3 4-2 6 0 6s3-2 0-6Z"/><path d="M4 21h16" stroke="var(--ribbon-ink, #e8c76b)" strokeWidth="2.6"/></>,
+  border: <><path d="M4 4h16v13H4zm8 0v13M4 10.5h16"/><path d="M4 21h16" stroke="var(--ribbon-ink, #1b1c1e)" strokeWidth="2.6"/></>,
+  colorPicker: <><path d="m4 16 9-9 4 4-9 9H4v-4Zm7-11 8 8m-6-6 3-3a3 3 0 0 1 4 4l-3 3"/><path d="M3 21h4" stroke={accent}/></>,
   noFill: <><path d="M5 5h14v14H5z"/><path d="m3 21 18-18" stroke={accent} strokeWidth="2"/></>,
   alignLeft: <><path d="M5 3v18" stroke={accent}/><path d="M8 5h12M8 10h7m-7 5h12m-12 5h7"/></>,
   alignCenter: <><path d="M12 3v18" stroke={accent}/><path d="M5 5h14M8 10h8M5 15h14M8 20h8"/></>,
@@ -40,6 +40,13 @@ const art = {
   rowBelow: <><path d="M4 4h16v9H4zm0 4.5h16M9 4v9m6-9v9"/><path d="M12 15v6m-3-3h6" stroke={accent} strokeWidth="2"/></>,
   columnBefore: <><path d="M11 4h9v16h-9zm4.5 0v16M11 9h9m-9 6h9"/><path d="M6 9v6m-3-3h6" stroke={accent} strokeWidth="2"/></>,
   columnAfter: <><path d="M4 4h9v16H4zm4.5 0v16M4 9h9m-9 6h9"/><path d="M18 9v6m-3-3h6" stroke={accent} strokeWidth="2"/></>,
+  rowHeight: <><path d="M3 5h18M3 19h18"/><path d="m9 10 3-3 3 3m-6 4 3 3 3-3m-3-7v10" stroke={accent}/></>,
+  columnWidth: <><path d="M5 3v18M19 3v18"/><path d="m10 9-3 3 3 3m4-6 3 3-3 3m-7-3h10" stroke={accent}/></>,
+  axisMove: <><path d="M4 4v16m3-8h13"/><path d="m11 8-4 4 4 4" stroke={accent}/></>,
+  axisSwap: <><path d="M4 8h16m-4-4 4 4-4 4"/><path d="M20 16H4m4-4-4 4 4 4" stroke={accent}/></>,
+  check: <path d="m5 12 4 4 9-9" stroke={accent}/>,
+  deleteRow: <><path d="M4 4h16v10H4zm5 0v10m6-10v10M4 9h16"/><path d="M7 19h10" strokeWidth="2"/></>,
+  deleteColumn: <><path d="M4 4h10v16H4zm0 5h10M4 15h10M9 4v16"/><path d="M19 7v10" strokeWidth="2"/></>,
   arrow: <path d="m6 9 6 6 6-6" strokeWidth="2.2"/>,
   more: <><path d="m4 12 2-2 2 2-2 2Zm6 0 2-2 2 2-2 2Zm6 0 2-2 2 2-2 2Z"/><path d="M5 18h14" stroke={accent}/></>,
 } satisfies Record<string, ReactNode>;

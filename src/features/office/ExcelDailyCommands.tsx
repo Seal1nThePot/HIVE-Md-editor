@@ -1,8 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { ToolbarTooltip } from '../../shared/ToolbarTooltip';
 import { ExcelConditionalRules, ExcelListRules } from './ExcelDailyRules';
+import { ExcelRibbonColorArrow } from './ExcelRibbonColorArrow';
 import { ExcelRibbonIcon, type ExcelRibbonIconName } from './ExcelRibbonIcon';
+import { excelHexColor } from './ExcelColorPalette';
 import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
+import { excelPopupBounds, excelPopupLeft } from './excelPopupBounds';
 import { DEFAULT_EXCEL_FONT_SIZE } from './excelTypography';
 import { excelColumnName, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, type ExcelRange } from './excelSelection';
 
@@ -20,11 +23,11 @@ type Commands = {
   cell?: ExcelDailyCell;
   disabled: boolean;
   structureEditable: boolean;
-  canCopy: boolean;
-  clipboard: { copy: (cutting: boolean) => void; paste: () => void; pasteInternal?: () => void };
+  clipboard: { paste: () => void; pasteInternal?: () => void };
   brush: { armed: boolean; toggle: () => void };
   defaultFontFamily?: string;
   defaultFontSize?: number;
+  themeColors?: string[];
   toggleWrap: () => void;
   clearContents: () => void;
   addSheet: () => Promise<void>;
@@ -54,8 +57,6 @@ const buttonValue = (event: FormEvent<HTMLFormElement>) => ((event.nativeEvent a
 
 const ribbonHelp: Partial<Record<ExcelRibbonIconName, string>> = {
   brush: '点击后选择目标单元格，复制当前单元格的格式。',
-  cut: '剪切所选单元格，粘贴后移到目标位置。',
-  copy: '将选区复制到剪贴板。',
   bold: '为所选单元格的文字添加或取消粗体。',
   italic: '为所选单元格的文字添加或取消斜体。',
   underline: '为所选单元格的文字添加或取消下划线。',
@@ -74,6 +75,7 @@ const ribbonHelp: Partial<Record<ExcelRibbonIconName, string>> = {
   noFill: '清除所选单元格的背景填充。',
   text: '为所选单元格应用当前文字颜色。',
   fill: '为所选单元格应用当前填充颜色。',
+  border: '为所选单元格现有边框着色。没有边框时应用下边框。',
   money: '以货币金额显示所选单元格的数值。',
   percent: '以百分比显示所选单元格的数值。',
   decimal: '以两位小数显示所选单元格的数值。',
@@ -128,10 +130,12 @@ function RibbonButton({ icon, label, disabled, press, large = false, iconOnly = 
   </ToolbarTooltip>;
 }
 
-function RibbonColor({ icon, label, value, disabled, change }: {
-  icon: 'text' | 'fill'; label: string; value: string; disabled: boolean; change: (color: string) => void;
+function RibbonColor({ icon, label, value, disabled, change, themeColors }: {
+  icon: 'text' | 'fill' | 'border'; label: string; value: string; disabled: boolean; change: (color: string) => void; themeColors?: string[];
 }) {
   const callback = useRef(change);
+  const [recent, setRecent] = useState<string>();
+  const current = icon === 'fill' ? value : recent ?? value;
   const input = useRef<HTMLInputElement>(null);
   callback.current = change;
   useEffect(() => {
@@ -141,18 +145,19 @@ function RibbonColor({ icon, label, value, disabled, change }: {
     element.addEventListener('change', apply);
     return () => element.removeEventListener('change', apply);
   }, [value]);
-  return <div className="excel-ribbon-color" style={{ '--ribbon-ink': value } as CSSProperties}>
-    <RibbonButton icon={icon} label={'应用' + label} disabled={disabled} iconOnly press={() => change(value)}/>
-    <ToolbarTooltip label={'选择' + label} description={'选择要应用到所选单元格的' + label + '。'} anchor={ribbonTooltipAnchor}>{trigger =>
+  return <div className="excel-ribbon-color" style={{ '--ribbon-ink': current } as CSSProperties}>
+    <RibbonButton icon={icon} label={'应用' + label} disabled={disabled} iconOnly press={() => change(current)}/>
+    {icon === 'fill' ? <ToolbarTooltip label={'选择' + label} description={'选择要应用到所选单元格的' + label + '。'} anchor={ribbonTooltipAnchor}>{trigger =>
       <label {...trigger} className="excel-ribbon-color-picker">
         <ExcelRibbonIcon name="arrow" small/><input key={value} type="color" ref={input} defaultValue={value} aria-label={label} disabled={disabled}/>
       </label>}
-    </ToolbarTooltip>
+    </ToolbarTooltip> : <ExcelRibbonColorArrow label={label} value={current} disabled={disabled} themeColors={themeColors}
+      tooltipAnchor={ribbonTooltipAnchor} choose={color => { setRecent(color); change(color); }}/>}
   </div>;
 }
 
 export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDefaultRange, merge, cell, disabled, structureEditable,
-  canCopy, clipboard, brush, defaultFontFamily, defaultFontSize, toggleWrap, clearContents, addSheet, switchSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
+  clipboard, brush, defaultFontFamily, defaultFontSize, themeColors, toggleWrap, clearContents, addSheet, switchSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
   insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -171,26 +176,30 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
 
   useLayoutEffect(() => {
     const element = root.current;
-    if ((!home && !insert) || !element) return;
+    const view = element?.ownerDocument.defaultView;
+    if ((!home && !insert) || !element || !view) return;
     const groups = [...element.querySelectorAll<HTMLElement>(':scope > .excel-ribbon-group')];
     const fullWidths = new Map<HTMLElement, number>();
     function fit() {
-      const margin = 7;
-      const gap = parseFloat(getComputedStyle(element!).columnGap) || 0;
+      const gap = parseFloat(view!.getComputedStyle(element!).columnGap) || 0;
       const sizes = groups.map(group => {
-        const tools = group.querySelector<HTMLElement>('.excel-ribbon-group-tools')!;
+        const tools = group.querySelector<HTMLElement>(':scope > .excel-ribbon-group-tools')!;
+        const trigger = group.querySelector<HTMLElement>(':scope > .excel-ribbon-group-trigger')!;
         if (!group.hasAttribute('data-group-open')) fullWidths.set(group, tools.offsetWidth);
+        const activeWidth = group.hasAttribute('data-collapsed') ? trigger.offsetWidth : tools.offsetWidth;
+        const chrome = group.offsetWidth - activeWidth;
         return {
           label: group.dataset.ribbonGroup!,
-          full: (fullWidths.get(group) ?? tools.scrollWidth) + margin,
-          compact: group.querySelector<HTMLElement>('.excel-ribbon-group-trigger')!.offsetWidth + margin,
+          full: (fullWidths.get(group) ?? tools.scrollWidth) + chrome,
+          compact: trigger.offsetWidth + chrome,
         };
       });
       let used = sizes.reduce((total, group) => total + group.full, Math.max(0, sizes.length - 1) * gap);
       const labels: string[] = [];
-      for (const group of [...sizes].reverse()) {
+      const rightToLeft = [...sizes].reverse();
+      const order = rightToLeft.filter(group => group.label !== '字体').concat(rightToLeft.filter(group => group.label === '字体'));
+      for (const group of order) {
         if (used <= element!.clientWidth) break;
-        if (group.compact >= group.full) continue;
         used -= group.full - group.compact;
         labels.push(group.label);
       }
@@ -198,46 +207,54 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
       setOpenGroup(previous => previous && labels.includes(previous) ? previous : null);
     }
     fit();
-    const observer = new ResizeObserver(fit);
+    const observer = new view.ResizeObserver(fit);
     observer.observe(element);
     for (const group of groups) observer.observe(group.querySelector('.excel-ribbon-group-tools')!);
     return () => observer.disconnect();
   }, [home, insert]);
 
   useLayoutEffect(() => {
-    const owner = root.current?.closest<HTMLElement>('.office-panel');
-    const popup = root.current?.querySelector<HTMLElement>('.excel-daily-popover');
+    const ribbon = root.current;
+    const owner = ribbon?.closest<HTMLElement>('.office-panel');
+    const view = owner?.ownerDocument.defaultView;
+    const popup = ribbon?.querySelector<HTMLElement>('.excel-daily-popover');
     const anchor = popup?.parentElement;
-    const group = root.current?.querySelector<HTMLElement>('.excel-ribbon-group[data-group-open]');
+    const group = ribbon?.querySelector<HTMLElement>('.excel-ribbon-group[data-group-open]');
     const groupTrigger = group?.querySelector<HTMLElement>('.excel-ribbon-group-trigger');
     const groupTools = group?.querySelector<HTMLElement>('.excel-ribbon-group-tools');
-    if (!owner || !popup && !groupTools) return;
+    if (!ribbon || !owner || !view || !popup && !groupTools) return;
     const place = () => {
-      const panel = owner.getBoundingClientRect();
+      const bounds = excelPopupBounds(owner);
+      const available = Math.max(0, bounds.right - bounds.left);
       if (group && groupTools && groupTrigger) {
-        const point = group.getBoundingClientRect();
         const first = groupTrigger.getBoundingClientRect();
-        groupTools.style.setProperty('--excel-group-max', Math.max(0, panel.width - 12) + 'px');
-        const preferred = groupTools.offsetWidth;
-        groupTools.style.setProperty('--excel-group-left', Math.max(panel.left + 6 - point.left,
-          Math.min(first.left - point.left, panel.right - 6 - preferred - point.left)) + 'px');
-        groupTools.style.setProperty('--excel-group-top', first.bottom - point.top + 4 + 'px');
+        const top = first.bottom + 4;
+        groupTools.style.setProperty('--excel-group-max-width', available + 'px');
+        groupTools.style.setProperty('--excel-group-max-height', Math.max(0, bounds.bottom - top) + 'px');
+        groupTools.style.setProperty('--excel-group-left', excelPopupLeft(first.left, groupTools.offsetWidth, bounds) + 'px');
+        groupTools.style.setProperty('--excel-group-top', top + 'px');
       }
       if (popup && anchor) {
         const point = anchor.getBoundingClientRect();
-        const width = Math.min(320, panel.width - 12);
-        popup.style.width = Math.max(0, width) + 'px';
-        popup.style.left = Math.max(panel.left + 6 - point.left, Math.min(0, panel.right - 6 - width - point.left)) + 'px';
-        if (home || insert) {
-          const base = groupTools?.getBoundingClientRect().bottom ?? root.current!.getBoundingClientRect().bottom;
-          popup.style.top = Math.max(point.height, base - point.top) + 4 + 'px';
-        }
+        const width = Math.min(320, available);
+        const base = groupTools?.getBoundingClientRect().bottom ?? ((home || insert) ? ribbon.getBoundingClientRect().bottom : point.bottom);
+        const top = Math.max(point.bottom, base) + 4;
+        popup.style.width = width + 'px';
+        popup.style.left = excelPopupLeft(point.left, width, bounds) + 'px';
+        popup.style.top = top + 'px';
+        popup.style.maxHeight = Math.max(0, Math.min(512, view.innerHeight / 2, bounds.bottom - top)) + 'px';
       }
     };
     place();
-    const observer = new ResizeObserver(place);
+    const observer = new view.ResizeObserver(place);
     observer.observe(owner);
-    return () => observer.disconnect();
+    ribbon.addEventListener('scroll', place, true);
+    view.addEventListener('resize', place);
+    return () => {
+      observer.disconnect();
+      ribbon.removeEventListener('scroll', place, true);
+      view.removeEventListener('resize', place);
+    };
   }, [open, openGroup, home, insert, width, folded]);
 
   useEffect(() => {
@@ -369,10 +386,14 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
     </>;
   const conditional = (openRule = false) => <ExcelConditionalRules sheet={sheet} selectedAddress={selectedAddress} readOnly={readOnly}
     update={update} notice={notice} initialOpen={openRule}/>;
-  const dimensions = <>
+  const dimensions = <div className="excel-dimension-actions">
       <div className="excel-daily-command-row">
-        <button type="button" disabled={readOnly} onClick={() => void autoFit('row').then(ok => { if (ok) setOpen(null); })}>自动行高</button>
-        <button type="button" disabled={readOnly} onClick={() => void autoFit('column').then(ok => { if (ok) setOpen(null); })}>自动列宽</button>
+        <button type="button" disabled={readOnly} onClick={() => void autoFit('row').then(ok => { if (ok) setOpen(null); })}>
+          <ExcelRibbonIcon name="rowHeight" small/>自动行高
+        </button>
+        <button type="button" disabled={readOnly} onClick={() => void autoFit('column').then(ok => { if (ok) setOpen(null); })}>
+          <ExcelRibbonIcon name="columnWidth" small/>自动列宽
+        </button>
       </div>
       <form key={axisSelection?.axis ?? ''} onSubmit={event => {
         event.preventDefault();
@@ -392,27 +413,31 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
         </select></label>
         <label>目标行号或列字母<input name="target" required/></label>
         <div className="excel-daily-command-row">
-          <button value="move" type="submit" disabled={readOnly}>移到目标前</button>
-          <button value="swap" type="submit" disabled={readOnly}>等长交换</button>
+          <button value="move" type="submit" disabled={readOnly}><ExcelRibbonIcon name="axisMove" small/>移到目标前</button>
+          <button value="swap" type="submit" disabled={readOnly}><ExcelRibbonIcon name="axisSwap" small/>等长交换</button>
         </div>
       </form>
-      <form onSubmit={event => { event.preventDefault(); void update('resizeRows', {
+      <form className="excel-dimension-size" onSubmit={event => { event.preventDefault(); void update('resizeRows', {
         start: range.top, end: range.bottom, size: Number(field(formData(event), 'size')),
       }); }}>
         <label>行高（磅）<input name="size" type="number" min="1" max="409" step=".5" defaultValue="18" required/></label>
-        <button type="submit" disabled={readOnly}>应用</button>
+        <button type="submit" disabled={readOnly}><ExcelRibbonIcon name="check" small/>应用</button>
       </form>
-      <form onSubmit={event => { event.preventDefault(); void update('resizeColumns', {
+      <form className="excel-dimension-size" onSubmit={event => { event.preventDefault(); void update('resizeColumns', {
         start: range.left, end: range.right, size: Number(field(formData(event), 'size')),
       }); }}>
         <label>列宽（字符）<input name="size" type="number" min="1" max="255" step=".5" defaultValue="12" required/></label>
-        <button type="submit" disabled={readOnly}>应用</button>
+        <button type="submit" disabled={readOnly}><ExcelRibbonIcon name="check" small/>应用</button>
       </form>
-      <div className="excel-daily-command-row">
-        <button type="button" disabled={readOnly} onClick={() => void update('deleteRows', { start: range.top, count: range.bottom - range.top + 1 })}>删除行</button>
-        <button type="button" disabled={readOnly} onClick={() => void update('deleteColumns', { start: range.left, count: range.right - range.left + 1 })}>删除列</button>
+      <div className="excel-daily-command-row excel-dimension-delete">
+        <button type="button" disabled={readOnly} onClick={() => void update('deleteRows', { start: range.top, count: range.bottom - range.top + 1 })}>
+          <ExcelRibbonIcon name="deleteRow" small/>删除行
+        </button>
+        <button type="button" disabled={readOnly} onClick={() => void update('deleteColumns', { start: range.left, count: range.right - range.left + 1 })}>
+          <ExcelRibbonIcon name="deleteColumn" small/>删除列
+        </button>
       </div>
-    </>;
+    </div>;
   const freeze = <div className="excel-daily-command-row">
       {home && <button type="button" disabled={readOnly} aria-pressed={sheet.freeze?.rows === 1}
         onClick={() => { freezeFirst(); setOpen(null); }}>冻结首行</button>}
@@ -486,7 +511,7 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
         <button {...trigger} type="button" className="excel-ribbon-button excel-ribbon-group-trigger"
           aria-expanded={expanded} aria-hidden={!collapsed || undefined} tabIndex={collapsed ? 0 : -1}
           onClick={() => { setOpen(null); setOpenGroup(expanded ? null : label); }}>
-          <ExcelRibbonIcon name={icon} small/><span>{label}</span><ExcelRibbonIcon name="arrow" small/>
+          <ExcelRibbonIcon name={icon}/><span>{label}<ExcelRibbonIcon name="arrow" small/></span>
         </button>}
       </ToolbarTooltip>
       <div className={['excel-ribbon-group-tools', variant].filter(Boolean).join(' ')} inert={collapsed && !expanded || undefined}>
@@ -500,16 +525,14 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
   const addTracks = (axis: ExcelAxis, after: boolean, single?: boolean) => {
     void insertTracks(axis, after, single).then(ok => { if (ok) setOpen(null); });
   };
-  const color = (value: string | undefined, fallback: string) => value && /^#[\da-f]{6}$/i.test(value) ? value : fallback;
+  const color = (value: string | undefined, fallback: string) => value && excelHexColor.test(value) ? value : fallback;
+  const borders = cell?.style?.borders;
+  const borderColor = borders?.bottom?.color ?? borders?.top?.color ?? borders?.left?.color ?? borders?.right?.color;
 
   return <div className={'excel-daily-command-groups' + (home || insert ? ' excel-ribbon-band' : '')} ref={root}>
     {home && <>
       {group('剪贴板', 'brush', <>
         <RibbonButton icon="brush" label="格式刷" large disabled={readOnly} pressed={brush.armed} press={brush.toggle}/>
-        <div className="excel-ribbon-stack">
-          <RibbonButton icon="cut" label="剪切" disabled={readOnly} iconOnly press={() => clipboard.copy(true)}/>
-          <RibbonButton icon="copy" label="复制" disabled={!canCopy || disabled} iconOnly press={() => clipboard.copy(false)}/>
-        </div>
         {panel('paste', <>
           <button type="button" disabled={readOnly} onClick={() => { setOpen(null); clipboard.paste(); }}>粘贴</button>
           {clipboard.pasteInternal && <button type="button" disabled={readOnly} onClick={() => {
@@ -539,20 +562,25 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
             <RibbonButton icon="italic" label="斜体" disabled={readOnly} iconOnly pressed={!!cell?.style?.italic} press={() => void format({ italic: !cell?.style?.italic })}/>
             <RibbonButton icon="underline" label="下划线" disabled={readOnly} iconOnly pressed={!!cell?.style?.underline} press={() => void format({ underline: !cell?.style?.underline })}/>
             <RibbonButton icon="strike" label="删除线" disabled={readOnly} iconOnly pressed={!!cell?.style?.strike} press={() => void format({ strike: !cell?.style?.strike })}/>
-            <RibbonColor icon="text" label="文字颜色" disabled={readOnly} value={color(cell?.style?.color, '#f3c782')} change={textColor => void format({ textColor })}/>
+            <RibbonColor icon="border" label="边框颜色" disabled={readOnly} value={color(borderColor, '#1b1c1e')}
+              themeColors={themeColors} change={borderColor => void format({ borderColor })}/>
             <RibbonColor icon="fill" label="填充颜色" disabled={readOnly} value={color(cell?.style?.fill, '#e8c76b')} change={fillColor => void format({ fillColor })}/>
+            <RibbonColor icon="text" label="文字颜色" disabled={readOnly} value={color(cell?.style?.color, '#f3c782')}
+              themeColors={themeColors} change={textColor => void format({ textColor })}/>
             <RibbonButton icon="noFill" label="取消填充" disabled={readOnly} iconOnly press={() => void format({ fillColor: 'none' })}/>
           </>)}
         </>, 'excel-ribbon-stack')}
         {group('对齐', 'alignCenter', <>
-          {ribbonRow(([[ 'alignTop', 'top', '顶部对齐' ], [ 'alignMiddle', 'center', '垂直居中' ], [ 'alignBottom', 'bottom', '底部对齐' ]] as const)
-            .map(([icon, direction, label]) => <RibbonButton key={direction} icon={icon} label={label} disabled={readOnly} iconOnly
-              pressed={(cell?.style?.verticalAlign ?? 'top') === direction} press={() => void format({ verticalAlignment: direction })}/>))}
-          {ribbonRow(([[ 'alignLeft', 'left', '左对齐' ], [ 'alignCenter', 'center', '居中' ], [ 'alignRight', 'right', '右对齐' ]] as const)
-            .map(([icon, direction, label]) => <RibbonButton key={direction} icon={icon} label={label} disabled={readOnly} iconOnly
-              pressed={cell?.style?.align === direction} press={() => void format({ horizontalAlignment: direction })}/>))}
           {ribbonRow(<>
+            {([[ 'alignTop', 'top', '顶部对齐' ], [ 'alignMiddle', 'center', '垂直居中' ], [ 'alignBottom', 'bottom', '底部对齐' ]] as const)
+              .map(([icon, direction, label]) => <RibbonButton key={direction} icon={icon} label={label} disabled={readOnly} iconOnly
+                pressed={(cell?.style?.verticalAlign ?? 'top') === direction} press={() => void format({ verticalAlignment: direction })}/>)}
             <RibbonButton icon="wrap" label="自动换行" disabled={readOnly} iconOnly pressed={!!cell?.style?.wrap} press={toggleWrap}/>
+          </>)}
+          {ribbonRow(<>
+            {([[ 'alignLeft', 'left', '左对齐' ], [ 'alignCenter', 'center', '居中' ], [ 'alignRight', 'right', '右对齐' ]] as const)
+              .map(([icon, direction, label]) => <RibbonButton key={direction} icon={icon} label={label} disabled={readOnly} iconOnly
+                pressed={cell?.style?.align === direction} press={() => void format({ horizontalAlignment: direction })}/>)}
             <RibbonButton icon={merge ? 'split' : 'merge'} label={merge ? '拆分单元格' : '合并单元格'}
               disabled={readOnly || !merge && rangeCellCount(range) < 2} iconOnly
               press={() => void update(merge ? 'split' : 'merge', { range: merge ? excelRangeAddress(merge) : selectedAddress })}/>

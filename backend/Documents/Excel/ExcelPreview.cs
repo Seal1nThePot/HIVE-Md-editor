@@ -8,7 +8,7 @@ using static Hive.J;
 namespace Hive.Documents.Excel;
 
 sealed record ExcelDocument(string Kind, List<ExcelSheet> Sheets, int Active, IEnumerable<string> Warnings, ExcelFormulaSummary? FormulaCalculation,
-    bool Editable, bool StructureEditable, string? DefaultFontFamily, double? DefaultFontSize);
+    bool Editable, bool StructureEditable, string? DefaultFontFamily, double? DefaultFontSize, string[]? ThemeColors = null);
 sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
     Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns,
@@ -21,7 +21,7 @@ sealed record ExcelCell(int Row, int Column, string Text, string? Formula, strin
 sealed record ExcelRawCell(string Type, string Value);
 sealed record ExcelMerge(int Row, int Column, int LastRow, int LastColumn);
 sealed record CellStyle(string? Fill, string? Color, bool Bold, bool Italic, bool Underline, string? Align, bool Wrap,
-    string? FontFamily = null, double? FontSize = null, bool Strike = false, string? VerticalAlign = null);
+    string? FontFamily = null, double? FontSize = null, bool Strike = false, string? VerticalAlign = null, ExcelCellBorders? Borders = null);
 
 sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, ExcelFormulaEdit? calculation = null)
 {
@@ -97,7 +97,7 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
             ? new ExcelFormulaSummary(recalculated, skipped, calculation?.Limited == true) : null;
         var structureEditable = editAllowed && workbook.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true");
         return new("cell", sheets, active, package.Warnings, summary, sheets.Any(sheet => sheet.Editable) || structureEditable,
-            structureEditable, defaultFontFamily, defaultFontSize);
+            structureEditable, defaultFontFamily, defaultFontSize, ReadThemePalette());
     }
 
     void ReadWorkbookSettings(XElement workbook)
@@ -121,6 +121,8 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         }
         var fonts = root.Child("fonts").Children("font").ToArray();
         var fills = root.Child("fills").Children("fill").ToArray();
+        var indexedColors = root.Child("colors").Child("indexedColors").Children("rgbColor").Take(64).ToArray();
+        var borders = root.Child("borders").Children("border").Take(65000).Select(border => ReadCellBorders(border, indexedColors)).ToArray();
         var bases = root.Child("cellStyleXfs").Children("xf").ToArray();
         var formats = root.Child("cellXfs").Children("xf").Take(65000);
         var defaultFormat = formats.FirstOrDefault();
@@ -144,7 +146,8 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
                 alignment.Attr("horizontal") switch { "left" => "left", "center" => "center", "right" => "right", _ => null },
                 alignment.Attr("wrapText") is "1" or "true", distinctFamily ? family : null, distinctSize ? pixels : null,
                 font.Child("strike")?.Enabled() == true,
-                alignment.Attr("vertical") switch { "top" => "top", "center" => "center", "bottom" => "bottom", _ => null });
+                alignment.Attr("vertical") switch { "top" => "top", "center" => "center", "bottom" => "bottom", _ => null },
+                borders.ElementAtOrDefault(FormatAttribute(format, basis, "borderId", "applyBorder")));
             styles.Add((FormatAttribute(format, basis, "numFmtId", "applyNumberFormat"),
                 style == new CellStyle(null, null, false, false, false, null, false) ? null : style));
         }

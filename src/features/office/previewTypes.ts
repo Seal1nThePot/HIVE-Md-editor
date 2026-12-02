@@ -1,3 +1,5 @@
+import type { ExcelCellBorders } from './excelCellBorders';
+
 export type PreviewContent = WordDocument | ExcelDocument;
 
 export type OfficeEditTarget = { paragraph: number } | { sheet: string; address: string; type: 'number' | 'text' };
@@ -64,6 +66,7 @@ export type ExcelDocument = {
   sheets: ExcelSheet[];
   warnings: string[];
   formulaCalculation?: { recalculated: number; skipped: number; limited: boolean };
+  themeColors?: string[];
 };
 export type ExcelSheet = {
   name: string;
@@ -88,7 +91,7 @@ export type ExcelCell = {
   editType?: 'number' | 'text';
   editValue?: string;
   style?: { fill?: string; color?: string; bold: boolean; italic: boolean; align?: 'left' | 'center' | 'right'; wrap: boolean;
-    fontFamily?: string; fontSize?: number };
+    fontFamily?: string; fontSize?: number; borders?: ExcelCellBorders };
 };
 
 export type ExcelFormulaReason = 'unsupportedSyntax' | 'unsupportedFormulaKind' | 'externalReference' |

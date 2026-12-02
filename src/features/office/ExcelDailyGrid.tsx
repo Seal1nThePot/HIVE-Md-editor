@@ -1,5 +1,6 @@
 import { memo, type CSSProperties, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { formulaTooltip } from './ExcelPreview';
+import { excelCellBorderStyle } from './excelCellBorders';
 import type { ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet } from './excelDailyTypes';
 import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, type ExcelPosition, type ExcelRange } from './excelSelection';
 import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
@@ -128,6 +129,7 @@ const ExcelGridRow = memo(function ExcelGridRow({ model, sheet, row, selection, 
           width: columnTrack.frozen ? Math.min(width, horizontal.bodyOrigin - columnTrack.start) : width,
           height: rowTrack.frozen ? Math.min(height, vertical.bodyOrigin - rowTrack.start) : height,
           zIndex: frozen ? (rowTrack.frozen && columnTrack.frozen ? 4 : 3) : 1,
+          ...excelCellBorderStyle(style?.borders, horizontal.scale),
           clipPath: clip(rowTrack.cut, columnTrack.cut), backgroundColor: conditional?.fill ?? style?.fill, color: conditional?.color ?? style?.color, fontWeight: style?.bold ? 700 : undefined,
           fontFamily: excelFontFamily(style?.fontFamily), fontSize: style?.fontSize === undefined ? undefined : style.fontSize * horizontal.scale,
           '--excel-cell-font-size': style?.fontSize === undefined ? undefined : style.fontSize + 'px',

@@ -2,7 +2,7 @@ export const EXCEL_ROWS = 1_048_576;
 export const EXCEL_COLUMNS = 16_384;
 export const EXCEL_PREVIEW_ROWS = 300;
 export const EXCEL_PREVIEW_COLUMNS = 60;
-export const ROW_HEADER_WIDTH = 64;
+export const ROW_HEADER_WIDTH = 54;
 export const COLUMN_HEADER_HEIGHT = 25;
 const MAX_SCROLL_EXTENT = 10_000_000;
 
