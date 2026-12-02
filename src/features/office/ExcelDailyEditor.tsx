@@ -4,7 +4,7 @@ import { autoFitIndices, fitTracks, fitWorksheetTracks, fitWrappedRows } from '.
 import { axisDestination, hasClearTableBoundary, hasSortableHeader, inferTableRange, selectedAxisBlock } from './excelAxisLayout';
 import { ExcelFilterMenu, ExcelValidationMenu } from './ExcelDailyCellMenus';
 import { ExcelDailyCommands, type ExcelRibbonTab } from './ExcelDailyCommands';
-import { ExcelDailyGrid, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, makeExcelGrid, type ExcelAxisGuide, type ExcelPaintFormat } from './ExcelDailyGrid';
+import { ExcelDailyGrid, gridAxisDrop, gridCell, gridHeaderPosition, gridMerge, gridPointerPosition, type ExcelAxisGuide } from './ExcelDailyGrid';
 import { ExcelWorksheetStrip } from './ExcelWorksheetStrip';
 import { encodeExcelTsv, excelCellInput, excelPasteChanges, excelScalar, MAX_EXCEL_ACTION_CELLS } from './excelClipboard';
 import { containsPosition, excelAddress, excelRangeAddress, parseExcelAddress, parseExcelRange, rangeCellCount, sameExcelPosition,
@@ -12,13 +12,11 @@ import { containsPosition, excelAddress, excelRangeAddress, parseExcelAddress, p
 import { ExcelFitLimitError, type ExcelActionKind, type ExcelAutoFit, type ExcelAxis, type ExcelAxisBlock, type ExcelAxisMode,
   type ExcelChange, type ExcelDailyDocument, type ExcelFormatPatch, type ExcelDailySheet, type ExcelEditorModel, type ExcelFilterColumn, type ExcelScalar } from './excelDailyTypes';
 import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelFormatStyle, excelTextDecoration } from './excelTypography';
-import { COLUMN_HEADER_HEIGHT, EXCEL_COLUMNS, EXCEL_ROWS, ROW_HEADER_WIDTH, excelAxis, excelAxisView } from './excelVirtualGeometry';
-import { excelViewportKey, useExcelViewport } from './useExcelViewport';
+import { COLUMN_HEADER_HEIGHT, EXCEL_COLUMNS, EXCEL_ROWS, ROW_HEADER_WIDTH, excelAxisView } from './excelVirtualGeometry';
+import { useExcelWorksheetView } from './useExcelWorksheetView';
 import './excel-daily.css';
 
 type Draft = { cell: ExcelPosition; original: string; value: string; source: 'bar' | 'grid' };
-type VisualEdit = { sheetId: string; generation: number; format?: ExcelPaintFormat;
-  resize?: { axis: ExcelAxis; start: number; end: number; pixels: number } };
 type FormatBrush = { sheetId: string; generation: number; source: string };
 type AxisSelection = ExcelAxisBlock & { anchor: number };
 type SheetView = { selection: ExcelSelection; x: number; y: number; zoom: number; axis?: AxisSelection };
@@ -36,13 +34,6 @@ const directions: Record<string, Direction> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end',
 };
 
-function resizedTracks(sizes: Record<number, number>, axis: ExcelAxis, resize?: VisualEdit['resize']) {
-  if (!resize || resize.axis !== axis) return sizes;
-  const updated = { ...sizes };
-  for (let index = resize.start; index <= resize.end; index++) updated[index] = resize.pixels;
-  return updated;
-}
-
 const selectionAt = (position: ExcelPosition): ExcelSelection => ({ anchor: position, focus: position });
 const defaultView = (): SheetView => ({ selection: selectionAt({ row: 1, column: 1 }), x: 0, y: 0, zoom: 100 });
 const isComposingKey = (event: KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
@@ -57,7 +48,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const [panning, setPanning] = useState(false);
   const [addressDraft, setAddressDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const [visualEdit, setVisualEdit] = useState<VisualEdit | null>(null);
   const [formatBrush, setFormatBrush] = useState<FormatBrush | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [formulaExpanded, setFormulaExpanded] = useState(false);
@@ -83,32 +73,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const syncScroll = useRef(false);
 
   const summary = document.sheets.find(candidate => candidate.id === sheetId) ?? document.sheets[document.active] ?? document.sheets[0];
-  const transition = visualEdit?.sheetId === summary.id &&
-    (editor.generation === visualEdit.generation || editor.generation === visualEdit.generation + 1) ? visualEdit : null;
-  const viewport = useExcelViewport(summary, editor, transition?.generation);
-  const sheet = viewport.sheet;
-  const view = views[sheet.id] ?? defaultView();
-  const renderResize = transition?.resize;
-  const rows = useMemo(() => excelAxis(EXCEL_ROWS, viewport.defaultHeight, resizedTracks(sheet.heights, 'row', renderResize), sheet.hiddenRows),
-    [viewport.defaultHeight, sheet.heights, sheet.hiddenRows, renderResize]);
-  const columns = useMemo(() => excelAxis(EXCEL_COLUMNS, viewport.defaultWidth, resizedTracks(sheet.widths, 'column', renderResize), sheet.hiddenColumns),
-    [viewport.defaultWidth, sheet.widths, sheet.hiddenColumns, renderResize]);
-  const vertical = useMemo(() => excelAxisView(rows, bounds.height, COLUMN_HEADER_HEIGHT, sheet.freeze?.rows ?? 0, view.zoom, view.y),
-    [rows, bounds.height, sheet.freeze?.rows, view.zoom, view.y]);
-  const horizontal = useMemo(() => excelAxisView(columns, bounds.width, ROW_HEADER_WIDTH, sheet.freeze?.columns ?? 0, view.zoom, view.x),
-    [columns, bounds.width, sheet.freeze?.columns, view.zoom, view.x]);
-  const model = useMemo(() => makeExcelGrid(sheet, vertical, horizontal, viewport.cells),
-    [sheet, vertical, horizontal, viewport.cells]);
-  const requests = excelViewportKey(vertical.tracks, horizontal.tracks, view.selection.anchor, view.selection.focus, ...(draft ? [draft.cell] : []));
-  useEffect(() => viewport.load(requests), [viewport.load, requests]);
-  const viewportFailed = viewport.failed(requests);
-  const visualSettled = !!transition && editor.generation > transition.generation && viewport.loaded(requests);
-  useEffect(() => {
-    if (visualSettled) setVisualEdit(previous => previous === transition ? null : previous);
-  }, [visualSettled, transition]);
-  const paintFormat = visualSettled ? undefined : transition?.format;
+  const view = views[summary.id] ?? defaultView();
+  const { sheet, rows, columns, vertical, horizontal, model, viewport, viewportFailed, paintFormat, paintCell, ribbonBusy,
+    runVisualEdit, clearVisualEdit } = useExcelWorksheetView(summary, editor, view, bounds, draft?.cell);
   const brush = formatBrush?.sheetId === sheet.id && formatBrush.generation === editor.generation ? formatBrush : null;
-  const ribbonBusy = editor.busy && (!transition || editor.generation > transition.generation);
   const fallback = { row: rows.at(0), column: columns.at(0) };
   const filterRange = sheet.filter && parseExcelRange(sheet.filter.range);
   function visiblePosition(position: ExcelPosition) {
@@ -130,10 +98,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   const rangeLabel = excelRangeAddress(range);
   const currentCell = gridCell(model, active);
   const currentValue = excelCellInput(currentCell);
-  const paintedCell = paintFormat && containsPosition(paintFormat.range, active) ? {
-    ...(currentCell ?? { ...active, text: '', numeric: false }),
-    style: paintFormat.apply(currentCell?.style),
-  } : currentCell;
+  const paintedCell = paintCell(active, currentCell);
   const editedCell = draft?.source === 'grid' ? gridCell(model, draft.cell) : currentCell;
   const editedStyle = editedCell?.style;
   const gridWrap = !!editedStyle?.wrap || !!draft?.value.includes('\n');
@@ -906,19 +871,6 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     }
   }
 
-  async function runVisualEdit(kind: ExcelActionKind, target: string, args: object, change: Pick<VisualEdit, 'format' | 'resize'>) {
-    const transition = { sheetId: target, generation: editor.currentGeneration(), ...change };
-    setVisualEdit(transition);
-    let applied = false;
-    try {
-      const result = await editor.action(kind, target, args);
-      applied = !!result;
-      return result;
-    } finally {
-      if (!applied) setVisualEdit(previous => previous === transition ? null : previous);
-    }
-  }
-
   function formatCells(target: string, patch: ExcelFormatPatch) {
     const range = parseExcelRange(patch.range);
     if (!range) return Promise.resolve(null);
@@ -1157,7 +1109,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     fitRequest.current?.abort();
     setSheetId(next);
     setFormatBrush(null);
-    setVisualEdit(null);
+    clearVisualEdit();
     setCellMenu(null);
     setAddressDraft(null);
     setNotice('');
