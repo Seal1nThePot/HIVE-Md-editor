@@ -444,7 +444,7 @@
 }
 .excel-workbook-footer button:disabled { opacity: .46; }
 .excel-workbook-footer :is(button, input):focus-visible { outline: 2px solid var(--hive-accent); outline-offset: -2px; }
-.excel-workbook-footer .excel-zoom-trigger { display: none; }
+.excel-workbook-footer button.excel-zoom-trigger { display: none; }
 .excel-workbook-zoom output { min-width: 3.1em; text-align: right; font-variant-numeric: tabular-nums; }
 .excel-workbook-zoom input { width: 88px; min-width: 30px; accent-color: var(--hive-accent); }
 
@@ -464,7 +464,7 @@
   .excel-daily-formula textarea { grid-area: 2 / 2 / 3 / 4; }
   .excel-daily-formula textarea[data-expanded] { max-height: calc(3lh + .46rem + 2px); }
 
-  .excel-workbook-footer .excel-zoom-trigger {
+  .excel-workbook-footer button.excel-zoom-trigger {
     display: inline-flex;
     min-width: 3.6em;
     font-variant-numeric: tabular-nums;
