@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FocusEventHandler, type MouseEventHandler, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FocusEventHandler, type MouseEventHandler, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import './toolbar-tooltip.css';
 
@@ -19,17 +19,42 @@ type TooltipProps = {
   children: (trigger: Trigger) => ReactNode;
 };
 
+const openTooltips = new WeakMap<Document, { token: object; dismiss: () => void }>();
+
 export function ToolbarTooltip({ label, description, anchor, disabled, children }: TooltipProps) {
   const id = useId();
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const owner = target?.ownerDocument;
   const view = owner?.defaultView;
   const show = !disabled && target?.isConnected && owner && view;
-  const dismiss = () => setTarget(null);
+  const activeDocument = useRef<Document | null>(null);
+  const token = useRef({});
+  const release = useCallback(() => {
+    const document = activeDocument.current;
+    if (document && openTooltips.get(document)?.token === token.current) openTooltips.delete(document);
+    activeDocument.current = null;
+  }, []);
+  const dismiss = useCallback(() => {
+    release();
+    setTarget(null);
+  }, [release]);
+
+  function activate(element: HTMLElement) {
+    const document = element.ownerDocument;
+    if (disabled || !element.isConnected) return;
+    if (activeDocument.current !== document || openTooltips.get(document)?.token !== token.current) {
+      release();
+      openTooltips.get(document)?.dismiss();
+      openTooltips.set(document, { token: token.current, dismiss });
+      activeDocument.current = document;
+    }
+    setTarget(element);
+  }
 
   useEffect(() => {
-    if (disabled) setTarget(null);
-  }, [disabled]);
+    if (disabled) dismiss();
+  }, [disabled, dismiss]);
+  useEffect(() => release, [release]);
 
   useEffect(() => {
     if (!show || !target) return;
@@ -49,7 +74,7 @@ export function ToolbarTooltip({ label, description, anchor, disabled, children 
       view.removeEventListener('scroll', dismiss, true);
       view.removeEventListener('blur', dismiss);
     };
-  }, [show, owner, view, target]);
+  }, [show, owner, view, target, dismiss]);
 
   const left = target?.getBoundingClientRect().left ?? 0;
   const anchorBottom = (anchor ? target?.closest(anchor) ?? target : target)?.getBoundingClientRect().bottom ?? 0;
@@ -57,9 +82,9 @@ export function ToolbarTooltip({ label, description, anchor, disabled, children 
     {children({
       'aria-describedby': show ? id : undefined,
       'data-toolbar-highlight': show ? true : undefined,
-      onMouseEnter: event => { if (!disabled) setTarget(event.currentTarget); },
+      onMouseEnter: event => activate(event.currentTarget),
       onMouseLeave: dismiss,
-      onFocus: event => { if (!disabled && (event.target as HTMLElement).matches(':focus-visible')) setTarget(event.currentTarget); },
+      onFocus: event => { if ((event.target as HTMLElement).matches(':focus-visible')) activate(event.currentTarget); },
       onBlur: dismiss,
     })}
     {show && createPortal(
