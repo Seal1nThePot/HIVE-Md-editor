@@ -11,7 +11,7 @@ namespace Hive.Documents.Excel;
 
 sealed record ExcelDailyMutation(OfficePartEdit[] Parts, ExcelFormulaEdit? Calculation);
 
-sealed class ExcelDailyWorkbook
+sealed partial class ExcelDailyWorkbook
 {
     const string ContentTypesPath = "[Content_Types].xml";
     const string RelationshipNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -54,7 +54,12 @@ sealed class ExcelDailyWorkbook
         else
         {
             var declaration = VisibleSheet(sheetId);
-            if (kind == "moveSheet")
+            if (kind == "copySheet")
+            {
+                RequireWritableStructure();
+                CopySheet(declaration, args);
+            }
+            else if (kind == "moveSheet")
             {
                 RequireWritableStructure();
                 var previous = declarations.Children("sheet").ToArray();
@@ -248,12 +253,17 @@ sealed class ExcelDailyWorkbook
 
     void AddSheet(JsonElement args)
     {
-        var previous = declarations.Children("sheet").ToArray();
-        Require(previous.Length < 128, "Excel 工作表数量超过当前编辑上限。", 413);
         Require(args.TryGetProperty("name", out var nameValue) && nameValue.ValueKind == JsonValueKind.String, "请输入工作表名称。");
         var name = ExcelDailyEdit.ValidateNewName(nameValue.GetString()!);
+        var ns = workbookRoot.Name.Namespace;
+        InsertSheet(name, OptionalId(args), new XDocument(new XElement(ns + "worksheet", new XElement(ns + "sheetData"))));
+    }
+
+    (string Path, int Index) InsertSheet(string name, XElement? before, XDocument content)
+    {
+        var previous = declarations.Children("sheet").ToArray();
+        Require(previous.Length < 128, "Excel 工作表数量超过当前编辑上限。", 413);
         Require(!previous.Any(item => string.Equals(item.Attr("name"), name, StringComparison.OrdinalIgnoreCase)), "已有同名的 Excel 工作表。", 409);
-        var before = OptionalId(args);
         CheckSheetOrdering(previous);
         int sheetId;
         do sheetId = RandomNumberGenerator.GetInt32(1, 65535);
@@ -264,9 +274,9 @@ sealed class ExcelDailyWorkbook
             ?? (XNamespace)OfficeRelationships;
         var target = "worksheets/sheet-" + RandomNumberGenerator.GetHexString(16, lowercase: true) + ".xml";
         var path = AdjacentPart(target);
-        var part = Part(path, "worksheet", ns);
-        part.Document.Root!.Add(new XElement(ns + "sheetData"));
-        changes[path] = part.Document;
+        Require(!package.HasPart(path), "Excel 工作表部件路径已存在。", 409);
+        added.Add(path);
+        changes[path] = content;
         var relation = AddRelationship(Relations(), "worksheet", target);
         AddContentType(path, "worksheet");
         var declaration = new XElement(ns + "sheet", new XAttribute("name", name), new XAttribute("sheetId", sheetId),
@@ -275,6 +285,7 @@ sealed class ExcelDailyWorkbook
         else before.AddBeforeSelf(declaration);
         RemapSheetIndices(previous, remapLocalNames: true);
         QueueWorkbook();
+        return (path, before == null ? previous.Length : System.Array.IndexOf(previous, before));
     }
 
     DocumentPart LoadOrCreateStyles()

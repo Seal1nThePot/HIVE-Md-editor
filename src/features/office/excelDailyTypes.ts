@@ -61,7 +61,7 @@ export type ExcelFitSource = { sheetId: string; axis: ExcelAxis; generation: num
 
 export type ExcelActionKind = 'setCells' | 'copyCells' | 'moveCells' | 'fill' | 'format' | 'copyFormat' | 'resizeRows' | 'resizeColumns' | 'autoFit' | 'reorderAxis' | 'freeze' |
   'merge' | 'split' | 'sort' | 'filter' | 'find' | 'replace' | 'insertRows' | 'deleteRows' | 'insertColumns' |
-  'validation' | 'conditionalFormat' | 'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
+  'validation' | 'conditionalFormat' | 'deleteColumns' | 'addSheet' | 'renameSheet' | 'moveSheet' | 'copySheet' | 'deleteSheet' | 'undo' | 'redo' | 'save' | 'discard';
 
 export type ExcelEditorResult = {
   content: ExcelDailyDocument;

@@ -4,6 +4,7 @@ import { ExcelConditionalRules, ExcelListRules } from './ExcelDailyRules';
 import { ExcelRibbonColorArrow } from './ExcelRibbonColorArrow';
 import { ExcelRibbonIcon, type ExcelRibbonIconName } from './ExcelRibbonIcon';
 import { excelHexColor } from './ExcelColorPalette';
+import { ExcelWorksheetMenu, type WorksheetCommands } from './ExcelWorksheetMenu';
 import type { ExcelActionKind, ExcelAxis, ExcelAxisBlock, ExcelAxisMode, ExcelDailyCell, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
 import { excelPopupBounds, excelPopupLeft } from './excelPopupBounds';
 import { DEFAULT_EXCEL_FONT_SIZE } from './excelTypography';
@@ -31,8 +32,7 @@ type Commands = {
   themeColors?: string[];
   toggleWrap: () => void;
   clearContents: () => void;
-  addSheet: () => Promise<void>;
-  switchSheet: (sheetId: string) => Promise<boolean>;
+  addSheet: WorksheetCommands['addSheet'];
   freezeFirst: () => void;
   execute: (kind: ExcelActionKind, sheetId?: string, args?: object) => Promise<ExcelEditorResult | null>;
   startFormula: (text: string) => void;
@@ -86,7 +86,7 @@ const ribbonHelp: Partial<Record<ExcelRibbonIconName, string>> = {
 const menuHelp: Partial<Record<Menu, string>> = {
   dimension: '调整行高、列宽，或移动和交换行列。',
   paste: '将 HIVE 内部复制的选区粘贴到当前单元格。',
-  sheet: '选择或管理当前工作簿的工作表。',
+  sheet: '管理当前工作簿的工作表。',
   conditional: '根据单元格内容设置文字或填充颜色。',
   sort: '按指定列对当前区域排序。',
   filter: '设置筛选范围或数据验证规则。',
@@ -163,7 +163,7 @@ function RibbonColor({ icon, label, value, disabled, change, themeColors }: {
 }
 
 export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDefaultRange, merge, cell, disabled, colorBusy, structureEditable,
-  clipboard, brush, defaultFontFamily, defaultFontSize, themeColors, toggleWrap, clearContents, addSheet, switchSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
+  clipboard, brush, defaultFontFamily, defaultFontSize, themeColors, toggleWrap, clearContents, addSheet, freezeFirst, execute, startFormula, locate, notice, autoFit,
   insertTracks, axisSelection, reorderAxis, restoreGridFocus }: Commands) {
   const [open, setOpen] = useState<Menu | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -496,12 +496,8 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
         </div>
       </form>
     </>;
-  const worksheet = <>
-    <button type="button" disabled={disabled || !structureEditable} onClick={() => { setOpen(null); void addSheet(); }}>新增工作表</button>
-    <label>切换工作表<select value={sheet.id} disabled={disabled} onChange={event => {
-      void switchSheet(event.target.value).then(ok => { if (ok) { setOpen(null); restoreGridFocus(); } });
-    }}>{sheets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-  </>;
+  const worksheet = <ExcelWorksheetMenu sheets={sheets} sheet={sheet} editable={structureEditable} busy={disabled}
+    addSheet={addSheet} action={execute} close={() => { setOpen(null); restoreGridFocus(); }}/>;
 
   const tools = [
     { key: 'rangeFill', icon: 'fillRange', body: fillRange }, { key: 'function', icon: 'formula', body: functions },

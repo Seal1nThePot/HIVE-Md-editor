@@ -1,26 +1,22 @@
-import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
-import type { ExcelActionKind, ExcelDailySheet, ExcelEditorResult } from './excelDailyTypes';
+import { ExcelWorksheetMenu, type WorksheetCommands } from './ExcelWorksheetMenu';
 
-type Props = {
-  sheets: ExcelDailySheet[]; selected: string; editable: boolean; busy: boolean; gridId: string;
+type Props = WorksheetCommands & {
+  selected: string; gridId: string;
   switchSheet: (id: string) => Promise<boolean>;
-  addSheet: () => Promise<void>;
-  action: (kind: ExcelActionKind, id?: string, args?: object) => Promise<ExcelEditorResult | null>;
   zoom: number; changeZoom: (zoom: number) => void;
 };
 
 export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, switchSheet, addSheet, action, zoom, changeZoom }: Props) {
-  const id = useId();
   const strip = useRef<HTMLDivElement>(null);
   const menuPanel = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState({ left: false, right: false });
-  const [menu, setMenu] = useState<{ sheet: string; rename: boolean; confirm: boolean; anchor: HTMLButtonElement } | null>(null);
+  const [menu, setMenu] = useState<{ sheet: string; rename: boolean; anchor: HTMLButtonElement } | null>(null);
   const [drop, setDrop] = useState<{ sheet: string; after: boolean } | null>(null);
   const dragging = useRef<string | null>(null);
   const canStructure = editable && !busy;
   const menuSheet = sheets.find(sheet => sheet.id === menu?.sheet);
-  const position = sheets.findIndex(sheet => sheet.id === menu?.sheet);
 
   function checkOverflow() {
     const node = strip.current;
@@ -46,6 +42,38 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
     return () => observer.disconnect();
   }, [sheets, selected]);
 
+  useLayoutEffect(() => {
+    const anchor = menu?.anchor;
+    const popup = menuPanel.current;
+    const footer = popup?.parentElement;
+    const panel = footer?.closest('.office-panel');
+    const list = strip.current;
+    if (!anchor || !popup || !footer || !panel || !list) return;
+
+    const place = () => {
+      if (!anchor.isConnected) return;
+      const tab = anchor.getBoundingClientRect();
+      const area = panel.getBoundingClientRect();
+      const tabs = list.getBoundingClientRect();
+      const origin = footer.getBoundingClientRect();
+      if (tab.right <= tabs.left || tab.left >= tabs.right) { setMenu(null); return; }
+      const width = Math.max(0, Math.min(232, area.width - 12));
+      const left = Math.max(area.left + 6, Math.min(Math.max(tab.left, tabs.left), area.right - width - 6));
+      popup.style.width = `${width}px`;
+      popup.style.left = `${left - origin.left}px`;
+      popup.style.top = `${tab.top - origin.top - footer.clientTop - 4}px`;
+      popup.style.maxHeight = `${Math.max(0, tab.top - area.top - 10)}px`;
+    };
+
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    observer.observe(anchor);
+    observer.observe(list);
+    list.addEventListener('scroll', place);
+    return () => { observer.disconnect(); list.removeEventListener('scroll', place); };
+  }, [menu]);
+
   useEffect(() => {
     if (!menu) return;
     const owner = menu.anchor.ownerDocument;
@@ -54,7 +82,7 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
       if (!menuPanel.current?.contains(target) && !menu?.anchor.contains(target)) setMenu(null);
     }
     function escape(event: globalThis.KeyboardEvent) {
-      if (event.key !== 'Escape' || event.isComposing || !menu) return;
+      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || !menu) return;
       event.preventDefault();
       setMenu(null);
       menu.anchor.focus({ preventScroll: true });
@@ -79,7 +107,7 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
   }
 
   function showMenu(sheet: string, anchor: HTMLButtonElement, rename = false) {
-    setMenu({ sheet, anchor, rename, confirm: false });
+    setMenu({ sheet, anchor, rename });
   }
 
   function tabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -99,14 +127,11 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
   function closeMenu() {
     const trigger = menu?.anchor;
     setMenu(null);
-    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-  }
-
-  async function rename(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!menu || !canStructure) return;
-    const name = String(new FormData(event.currentTarget).get('name') ?? '');
-    if (await action('renameSheet', menu.sheet, { name })) closeMenu();
+    if (!trigger) return;
+    requestAnimationFrame(() => {
+      const fallback = strip.current?.querySelector<HTMLButtonElement>('[aria-selected=true]');
+      (trigger.isConnected ? trigger : fallback)?.focus({ preventScroll: true });
+    });
   }
 
   async function moveSheet(sheet: string, beforeSheetId?: string) {
@@ -155,20 +180,9 @@ export function ExcelWorksheetStrip({ sheets, selected, editable, busy, gridId, 
         onDragEnd={() => { dragging.current = null; setDrop(null); }}>{sheet.name}</button>)}
     </div>
     <button type="button" className="excel-add-sheet" title="新增工作表" aria-label="新增工作表" disabled={!canStructure} onClick={() => void addSheet()}><Plus size={15}/></button>
-    {menu && menuSheet && <div className="excel-sheet-menu" ref={menuPanel} role="dialog" aria-label={menuSheet.name + ' 工作表操作'}>
-      {menu.rename ? <form onSubmit={event => void rename(event)}>
-        <label htmlFor={id}>工作表名称</label><input autoFocus id={id} name="name" maxLength={31} required defaultValue={menuSheet.name}
-          onFocus={event => event.currentTarget.select()}/>
-        <button type="submit" disabled={!canStructure}>应用名称</button><button type="button" onClick={closeMenu}>取消</button>
-      </form> : <>
-        <button autoFocus type="button" disabled={!canStructure} onClick={() => setMenu({ ...menu, rename: true })}>重命名</button>
-        <button type="button" disabled={!canStructure || position <= 0} onClick={() => void moveSheet(menu.sheet, sheets[position - 1]?.id)}>左移</button>
-        <button type="button" disabled={!canStructure || position >= sheets.length - 1} onClick={() => void moveSheet(menu.sheet, sheets[position + 2]?.id)}>右移</button>
-        {menu.confirm ? <button type="button" disabled={!canStructure} onClick={async () => {
-          if (await action('deleteSheet', menu.sheet)) closeMenu();
-        }}>确认删除工作表</button> : <button type="button" disabled={!canStructure || sheets.length < 2}
-          onClick={() => setMenu({ ...menu, confirm: true })}>删除工作表</button>}
-      </>}
+    {menu && menuSheet && <div className="excel-worksheet-context" ref={menuPanel} role="dialog" aria-label={menuSheet.name + ' 工作表操作'}>
+      <ExcelWorksheetMenu key={menuSheet.id + ':' + menu.rename} sheet={menuSheet} sheets={sheets} editable={editable} busy={busy}
+        addSheet={addSheet} action={action} close={closeMenu} initialMode={menu.rename ? 'rename' : 'actions'}/>
     </div>}
     <div className="excel-workbook-zoom" role="group" aria-label="工作表缩放">
       <output aria-live="polite">{zoom}%</output>

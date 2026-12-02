@@ -112,6 +112,17 @@ internal static partial class ExcelDailyEdit
         return name;
     }
 
+    internal static XElement[] CopyLocalSheetNames(XElement workbook, int sourceIndex, string sourceName, string copyName) =>
+        Element(workbook, "definedNames")?.Elements(workbook.Name.Namespace + "definedName")
+            .Where(item => item.Attribute("localSheetId")?.Value.Integer(-1) == sourceIndex)
+            .Select(item =>
+            {
+                var copy = new XElement(item);
+                var formula = ChangeReferences(item.Value, sourceName, sourceName, copyName, null);
+                if (formula != item.Value) copy.Value = formula;
+                return copy;
+            }).ToArray() ?? [];
+
     static bool SheetEquals(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
     static XDocument? TrySheet(IReadOnlyDictionary<string, XDocument> sheets, string? name)

@@ -1,0 +1,44 @@
+.excel-worksheet-context {
+  position: absolute;
+  z-index: 24;
+  box-sizing: border-box;
+  transform: translateY(-100%);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--hive-ribbon-border);
+  border-radius: 6px;
+  background: var(--hive-popup-bg);
+  color: var(--hive-ribbon-text);
+  box-shadow: var(--hive-popup-shadow);
+}
+
+.excel-worksheet-menu, .excel-worksheet-menu form { display: grid; gap: 4px; min-width: 0; }
+.excel-worksheet-menu:focus { outline: 0; }
+.excel-worksheet-menu p { margin: 4px 0; overflow-wrap: anywhere; }
+.excel-worksheet-menu form label { display: block; }
+.excel-worksheet-menu form :is(input:not([type=checkbox]), select) {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 25px; padding: 3px 6px;
+  color: inherit; font: inherit; border: 1px solid var(--hive-ribbon-border); border-radius: 4px; background: var(--hive-popup-bg);
+}
+
+.excel-worksheet-context .excel-worksheet-menu > button,
+.excel-daily-actions .excel-worksheet-menu > button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  min-height: 29px;
+  padding: 4px 7px;
+  border-color: transparent;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+
+.excel-worksheet-menu > button > svg { width: 16px; height: 16px; flex: none; }
+.excel-worksheet-menu button[data-sheet-destructive] > svg { color: var(--hive-danger, #c54646); }
+.excel-worksheet-menu button[data-sheet-destructive]:not(:has(svg)) { font-weight: 600; }
+.excel-worksheet-menu > button:not(:disabled):is(:hover,:focus-visible) { background: var(--hive-selection-bg); color: var(--hive-selection-text); }
+.excel-worksheet-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.excel-worksheet-menu .excel-worksheet-copy-option { display: flex; align-items: center; gap: 6px; }

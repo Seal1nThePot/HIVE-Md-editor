@@ -1039,15 +1039,16 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     requestAnimationFrame(() => formula?.setSelectionRange(text.length - 1, text.length - 1));
   }
 
-  async function addSheet() {
-    if (!document.structureEditable || editor.busy || composing.current) return;
+  async function addSheet(beforeSheetId?: string) {
+    if (!document.structureEditable || editor.busy || composing.current) return false;
     const existing = new Set(document.sheets.map(item => item.name.toLowerCase()));
     let index = 1;
     while (existing.has('工作表' + index)) index++;
     const name = '工作表' + index;
-    const result = await command('addSheet', undefined, { name });
+    const result = await command('addSheet', undefined, { name, beforeSheetId });
     const added = result?.content.sheets.find(item => item.name === name);
-    if (added && await switchSheet(added.id)) requestAnimationFrame(focusGrid);
+    if (!beforeSheetId && added && await switchSheet(added.id)) requestAnimationFrame(focusGrid);
+    return !!added;
   }
 
   return <>
@@ -1077,7 +1078,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
         brush={{ armed: brushArmed, toggle: () => void toggleBrush() }}
         defaultFontFamily={document.defaultFontFamily} defaultFontSize={document.defaultFontSize} themeColors={document.themeColors}
         toggleWrap={() => void toggleWrap()} clearContents={() => void clearSelection()} addSheet={addSheet}
-        switchSheet={switchSheet} freezeFirst={() => void freezeFirstRow()}
+        freezeFirst={() => void freezeFirstRow()}
         disabled={ribbonBusy || composing.current} colorBusy={editor.busy} execute={command} startFormula={startFormula}
         locate={applyAddress} notice={setNotice} autoFit={autoFit} insertTracks={insertTracks}
         axisSelection={view.axis} reorderAxis={reorderAxis} restoreGridFocus={focusGrid}/>
