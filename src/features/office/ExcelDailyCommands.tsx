@@ -275,7 +275,8 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
       }
     }
     function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 ||
+        (event.target as Element | null)?.closest?.('dialog[open]')) return;
       if (open) {
         root.current?.querySelector<HTMLButtonElement>('.excel-daily-menu > button[aria-expanded=true]')?.focus({ preventScroll: true });
         setOpen(null);
@@ -563,7 +564,7 @@ export function ExcelDailyCommands({ tab, sheet, sheets, width, range, filterDef
         {group('排序', 'sort', <>
           <RibbonButton icon="sortAsc" label="升序排序" large disabled={readOnly} press={() => sort(false)}/>
           <RibbonButton icon="sortDesc" label="降序排序" large disabled={readOnly} press={() => sort(true)}/>
-          <RibbonButton icon="sort" label="自定义排序" large disabled={readOnly} press={customSort}/>
+          <RibbonButton icon="sort" label="自定义排序" large disabled={readOnly} press={() => { setOpenGroup(null); customSort(); }}/>
         </>)}
         {group('数字', 'decimal', <>
           <label className="excel-ribbon-select">
