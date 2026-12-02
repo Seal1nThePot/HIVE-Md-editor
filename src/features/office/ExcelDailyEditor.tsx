@@ -625,6 +625,10 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button === 0) contextRequest.current++;
+    if (event.button === 2 && (event.target as HTMLElement).closest('td[data-row][data-column]')) {
+      event.preventDefault();
+      return;
+    }
     if (event.button === 1 || event.button === 0 && space.current) {
       if (!(event.target as HTMLElement).closest('.excel-virtual-stage')) return;
       event.preventDefault();
@@ -717,7 +721,15 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
     const rect = anchor.getBoundingClientRect();
     if (composing.current || editor.busy) return;
     const request = ++contextRequest.current;
-    if (!await commitDraft() || request !== contextRequest.current || displayedSheet.current !== sheet.id || !anchor.isConnected) return;
+    const pending = draftRef.current;
+    if (!await commitDraft()) {
+      if (pending && draftRef.current === pending && request === contextRequest.current && displayedSheet.current === sheet.id) {
+        if (pending.source === 'bar') formulaBar.current?.focus({ preventScroll: true });
+        else focusGrid();
+      }
+      return;
+    }
+    if (request !== contextRequest.current || displayedSheet.current !== sheet.id || !anchor.isConnected) return;
     closeCellMenu();
     setQuickText(null);
     const inside = containsPosition(range, picked);
