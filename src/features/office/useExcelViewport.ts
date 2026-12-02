@@ -82,7 +82,8 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
   const geometry = useRef(new Map<string, Geometry>());
   const scope = `${sheet.id}/${editor.generation}/${editor.revision}/`;
   const request = editor.viewport;
-  const previousScope = previousGeneration === undefined ? undefined : sheet.id + '/' + previousGeneration + '/' + editor.revision + '/';
+  const previousScope = previousGeneration === undefined || previousGeneration === editor.generation
+    ? undefined : sheet.id + '/' + previousGeneration + '/' + editor.revision + '/';
   const windows = useMemo(() => {
     const result = new Map<string, ExcelViewport>();
     for (const [key, window] of cache) if (key.startsWith(scope)) result.set(key.slice(scope.length), window);
@@ -91,7 +92,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
 
   const earlierWindows = useMemo(() => {
     const result = new Map<string, ExcelViewport>();
-    if (previousScope && previousScope !== scope) {
+    if (previousScope) {
       for (const [key, window] of cache) {
         if (key.startsWith(previousScope)) result.set(key.slice(previousScope.length), window);
       }
@@ -121,8 +122,10 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
         for (const id of ids) next.set(scope + id, page!);
       }
       if (loaded.length) {
-        const former = geometry.current.get(scope);
-        for (const key of geometry.current.keys()) if (key.startsWith(sheet.id + '/') && key !== scope) geometry.current.delete(key);
+        const former = geometry.current.get(scope) ?? (previousScope ? geometry.current.get(previousScope) : undefined);
+        for (const key of geometry.current.keys()) {
+          if (key.startsWith(sheet.id + '/') && key !== scope && key !== previousScope) geometry.current.delete(key);
+        }
         geometry.current.delete(scope);
         geometry.current.set(scope, rememberGeometry(former, loaded));
         while (geometry.current.size > 8) geometry.current.delete(geometry.current.keys().next().value!);
@@ -137,7 +140,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
       setFailure(responses.some(result => result.status === 'rejected') ? { scope, requests } : undefined);
     }, retry ? 10 : 30);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [request, sheet.id, scope, retry]);
+  }, [request, sheet.id, scope, previousScope, retry]);
 
   const data = useMemo(() => {
     const source = geometry.current.get(scope);
@@ -149,9 +152,9 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
     const previous = previousScope ? geometry.current.get(previousScope) : undefined;
     const widths = { ...previous?.widths, ...sheet.widths, ...source?.widths };
     const heights = { ...previous?.heights, ...sheet.heights, ...source?.heights };
-    const manualRows = new Set([...(sheet.manualRows ?? []), ...(source?.manualRows ?? [])]);
-    const hiddenRows = new Set([...sheet.hiddenRows, ...(source?.hiddenRows ?? [])]);
-    const hiddenColumns = new Set([...sheet.hiddenColumns, ...(source?.hiddenColumns ?? [])]);
+    const manualRows = new Set([...(sheet.manualRows ?? []), ...(previous?.manualRows ?? []), ...(source?.manualRows ?? [])]);
+    const hiddenRows = new Set([...sheet.hiddenRows, ...(previous?.hiddenRows ?? []), ...(source?.hiddenRows ?? [])]);
+    const hiddenColumns = new Set([...sheet.hiddenColumns, ...(previous?.hiddenColumns ?? []), ...(source?.hiddenColumns ?? [])]);
     const blocked: ExcelViewport['merges'] = [];
     const retained = new Set([...earlierWindows].filter(([key]) => !windows.has(key)).map(([, page]) => page));
     for (const window of retained) {
@@ -170,7 +173,7 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
       if (window.blocked) blocked.push(...window.blocked);
     }
     return { sheet: { ...sheet, cells: [...cells.values()], merges: [...merged.values()], widths, heights, manualRows: [...manualRows], hiddenRows: [...hiddenRows],
-      hiddenColumns: [...hiddenColumns], freeze: source?.freeze ?? sheet.freeze, defaultWidth, defaultHeight }, defaultWidth, defaultHeight, blocked, cells };
+      hiddenColumns: [...hiddenColumns], freeze: source?.freeze ?? previous?.freeze ?? sheet.freeze, defaultWidth, defaultHeight }, defaultWidth, defaultHeight, blocked, cells };
   }, [sheet, windows, earlierWindows, scope, previousScope]);
 
   function known(range: ExcelRange) {
@@ -184,11 +187,11 @@ export function useExcelViewport(sheet: ExcelDailySheet, editor: ExcelEditorMode
     return true;
   }
 
-  const knowsCell = (position: ExcelPosition) => base({ top: position.row, left: position.column, bottom: position.row, right: position.column }) ||
-    windows.has(start(position.row, TILE_ROWS) + ',' + start(position.column, TILE_COLUMNS));
+  const knowsCell = useCallback((position: ExcelPosition) => position.row <= EXCEL_PREVIEW_ROWS && position.column <= EXCEL_PREVIEW_COLUMNS ||
+    windows.has(start(position.row, TILE_ROWS) + ',' + start(position.column, TILE_COLUMNS)), [windows]);
 
-  const displaysCell = (position: ExcelPosition) => knowsCell(position) ||
-    earlierWindows.has(start(position.row, TILE_ROWS) + ',' + start(position.column, TILE_COLUMNS));
+  const displaysCell = useCallback((position: ExcelPosition) => knowsCell(position) ||
+    earlierWindows.has(start(position.row, TILE_ROWS) + ',' + start(position.column, TILE_COLUMNS)), [earlierWindows, knowsCell]);
   return { ...data, known, knowsCell, displaysCell, load, loaded: (keys: string) => keys.split('|').every(key => windows.has(key)), failed: (key: string) => failure?.scope === scope && failure.requests === key,
     retry: () => setRetry(count => count + 1) };
 }
