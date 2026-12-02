@@ -35,18 +35,19 @@ const contextEnv = {
 };
 delete contextEnv.ELECTRON_RUN_AS_NODE;
 
-function run(executable, args, env, cwd = root) {
+function run(executable, args, env, { cwd = root, windowsHide = true } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { cwd, env, stdio: 'inherit', windowsHide: true });
+    const child = spawn(executable, args, { cwd, env, stdio: 'inherit', windowsHide });
     child.once('error', reject);
     child.once('exit', (code, signal) => code === 0 ? resolve() : reject(new Error('进程退出：' + (signal ?? code))));
   });
 }
 
 const buildAgentUi = async () => {
-  await run(process.execPath, [agentTypeScript, '--noEmit'], contextEnv, agentApp);
-  await run(process.execPath, [agentVite, 'build', '--base', './', '--outDir', agentDist, '--emptyOutDir'], contextEnv, agentApp);
+  await run(process.execPath, [agentTypeScript, '--noEmit'], contextEnv, { cwd: agentApp });
+  await run(process.execPath, [agentVite, 'build', '--base', './', '--outDir', agentDist, '--emptyOutDir'], contextEnv, { cwd: agentApp });
 };
+console.log('正在构建 HIVE Context 和 Hive-agent，完成后打开 HIVE Context 主窗口。');
 await Promise.all([
   buildAgentUi(),
   run('dotnet', ['build', agentProject, '--nologo', '-p:ArtifactsPath=' + agentArtifacts], contextEnv),
@@ -62,4 +63,5 @@ const agent = spawn(electron, [agentApp], {
 });
 await new Promise((resolve, reject) => { agent.once('spawn', resolve); agent.once('error', reject); });
 agent.unref();
-await run(electron, [root], contextEnv);
+// Windows uses the process startup show state when Electron first presents its main window.
+await run(electron, [root], contextEnv, { windowsHide: false });
