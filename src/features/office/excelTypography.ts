@@ -30,4 +30,3 @@ export function excelTextDecoration(style?: ExcelDailyCell['style']) {
   if (style?.strike) return 'line-through';
   return style?.underline ? 'underline' : undefined;
 }
-
