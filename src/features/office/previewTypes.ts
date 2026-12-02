@@ -1,4 +1,5 @@
 import type { ExcelCellBorders } from './excelCellBorders';
+import type { ExcelChart } from './charts/excelChartTypes';
 
 export type PreviewContent = WordDocument | ExcelDocument;
 
@@ -78,6 +79,8 @@ export type ExcelSheet = {
   heights: Record<number, number>;
   hiddenRows: number[];
   hiddenColumns: number[];
+  charts?: ExcelChart[];
+  chartSheet?: boolean;
 };
 export type ExcelCell = {
   row: number;

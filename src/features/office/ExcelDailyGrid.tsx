@@ -6,6 +6,7 @@ import { containsPosition, excelAddress, excelColumnName, sameExcelPosition, typ
 import { DEFAULT_EXCEL_FONT_SIZE, excelFontFamily, excelTextDecoration } from './excelTypography';
 import { EXCEL_COLUMNS, EXCEL_ROWS, type ExcelTrack, type excelAxisView } from './excelVirtualGeometry';
 import { useExcelTrackSizing, type ExcelTrackSizing } from './useExcelTrackSizing';
+import { ExcelChartsheet, ExcelWorksheetCharts } from './charts/ExcelWorksheetCharts';
 import './excel-sizing.css';
 
 type AxisView = ReturnType<typeof excelAxisView>;
@@ -187,6 +188,10 @@ type ExcelGridProps = {
 export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root, events, children, axisSelection, axisGuide, quickSort, filter, validation,
   vertical, horizontal, bounds, ready, panning, sizing, paintFormat, defaultFontFamily, defaultFontSize }: ExcelGridProps) {
   const resize = useExcelTrackSizing(sheet.id, vertical, horizontal, bounds, axisSelection, sizing);
+  if (sheet.chartSheet) return <div className="excel-preview-scroll excel-daily-grid" ref={root} id={id}
+    role="region" aria-label={sheet.name + ' 图表工作表'}>
+    <ExcelChartsheet charts={sheet.charts ?? []} width={bounds.width} height={bounds.height}/>
+  </div>;
   const axisSelected = (axis: ExcelAxis, index: number) => axisSelection?.axis === axis &&
     index >= axisSelection.start && index < axisSelection.start + axisSelection.count;
   return <div className="excel-preview-scroll excel-daily-grid" data-panning={panning || undefined}
@@ -232,6 +237,7 @@ export function ExcelDailyGrid({ sheet, model, selection, cut, active, id, root,
           active={row === (gridMerge(model, active)?.displayed.row ?? active.row) ? active : undefined}/>;
       })}</tbody>
     </table>
+    {sheet.charts?.length ? <ExcelWorksheetCharts charts={sheet.charts} horizontal={horizontal} vertical={vertical} bounds={bounds}/> : null}
     {axisGuide && <div className="excel-axis-guide" data-axis={axisGuide.axis} data-mode={axisGuide.mode}
       data-target={axisGuide.target} aria-hidden="true" style={axisGuide.style}/>}
     <div ref={resize.line} className="excel-track-resize-guide" aria-hidden="true" hidden/>

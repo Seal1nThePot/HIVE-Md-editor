@@ -125,7 +125,7 @@ export function ExcelDailyEditor({ document, editor }: { document: ExcelDailyDoc
   }));
   const openMenu = cellMenu?.sheetId === sheet.id ? cellMenu : null;
   const openFilterColumn = openMenu?.kind === 'filter' ? openMenu.values ?? sheet.filter?.columns.find(item => item.column === openMenu.column) : undefined;
-  const hasVisibleCells = rows.total > 0 && columns.total > 0;
+  const hasVisibleCells = !sheet.chartSheet && rows.total > 0 && columns.total > 0;
   const sheetWritable = sheet.editable && hasVisibleCells;
   const sortableRange = useMemo(() => {
     if (!sheetWritable || view.axis) return null;

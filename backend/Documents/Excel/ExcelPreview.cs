@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Hive.Documents.Excel.Charts;
 using Hive.Documents.Excel.Editing;
 using Hive.Documents.Excel.Formula;
 using Hive.Documents.Preview;
@@ -13,7 +14,7 @@ sealed record ExcelFormulaSummary(int Recalculated, int Skipped, bool Limited);
 sealed record ExcelSheet(string Name, int RowCount, int ColumnCount, List<ExcelCell> Cells, List<ExcelMerge> Merges,
     Dictionary<int, double> Widths, Dictionary<int, double> Heights, List<int> HiddenRows, List<int> HiddenColumns,
     string Id, bool Editable, ExcelFreeze? Freeze, ExcelFilterView? Filter, ExcelValidationView[]? Validations,
-    ExcelConditionalView[]? ConditionalFormats, int[]? ManualRows);
+    ExcelConditionalView[]? ConditionalFormats, int[]? ManualRows, ExcelChart[]? Charts = null, bool? ChartSheet = null);
 sealed record ExcelFreeze(int Rows, int Columns);
 sealed record ExcelCell(int Row, int Column, string Text, string? Formula, string? Cache, bool Numeric, CellStyle? Style,
     string? EditType, string? EditValue, string? FormulaStatus, string? FormulaReason, bool Editable, ExcelRawCell? Raw,
@@ -61,6 +62,9 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
         ReadStyles(stylesheet);
         var editAllowed = offerEdits && !ExcelLocalEdit.IsWorkbookReadOnly(workbook);
         var sheets = new List<ExcelSheet>();
+        ExcelChartPreview? charts = null;
+        var hasChartSheets = workbook.Child("sheets").Children("sheet").Any(declaration =>
+            package.TypedLinkedPart(package.MainPart, declaration.Attr("id"), "chartsheet") != null);
         var sheetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var current = workbook.Child("bookViews").Child("workbookView").Attr("activeTab").Integer();
         var active = 0;
@@ -73,9 +77,9 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
             Require(target != null, "Excel 工作簿缺少工作表关系。", 422);
             var xml = package.Xml(target);
             Require(xml != null, "Excel 工作簿缺少工作表内容。", 422);
-            if (xml.Name.LocalName != "worksheet")
+            if (xml.Name.LocalName is not ("worksheet" or "chartsheet"))
             {
-                package.Warnings.Add("图表工作表等非网格工作表未显示。");
+                package.Warnings.Add("部分非网格工作表未显示。");
                 continue;
             }
             if (sheets.Count == 24)
@@ -88,14 +92,26 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
             if (name != null) Require(sheetNames.Add(name), "Excel 工作簿含有重复的工作表名称。", 422);
             var sheetId = sheet.Attr("sheetId");
             var stable = uint.TryParse(sheetId, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
-            sheets.Add(ReadSheet(name ?? "工作表", xml, stable ? number.ToString(CultureInfo.InvariantCulture) : $"preview-{index}",
-                editAllowed && name is { Length: > 0 and <= 31 }, stable, stylesheet));
+            var displayName = name ?? "工作表";
+            var id = stable ? number.ToString(CultureInfo.InvariantCulture) : $"preview-{index}";
+            ExcelChart[]? drawings = null;
+            if (xml.Child("drawing") != null)
+            {
+                charts ??= new(package, new(package, workbook, ReadChartCell),
+                    (value, format) => FormatNumber(value, format, value.ToString("G", CultureInfo.InvariantCulture)), date1904);
+                drawings = charts.Read(target, xml, displayName);
+            }
+            if (xml.Name.LocalName == "chartsheet")
+                sheets.Add(new(displayName, 0, 0, [], [], [], [], [], [], id, false, null, null, null, null, null, drawings, true));
+            else
+                sheets.Add(ReadSheet(displayName, xml, id, editAllowed && name is { Length: > 0 and <= 31 }, stable, stylesheet)
+                    with { Charts = drawings });
         }
         Require(sheets.Count > 0, "Excel 工作簿没有可预览的工作表。", 422);
         var (recalculated, skipped) = calculation?.Counts ?? (0, 0);
         var summary = calculation?.Limited == true || recalculated != 0 || skipped != 0
             ? new ExcelFormulaSummary(recalculated, skipped, calculation?.Limited == true) : null;
-        var structureEditable = editAllowed && workbook.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true");
+        var structureEditable = editAllowed && !hasChartSheets && workbook.Child("workbookProtection").Attr("lockStructure") is not ("1" or "true");
         return new("cell", sheets, active, package.Warnings, summary, sheets.Any(sheet => sheet.Editable) || structureEditable,
             structureEditable, defaultFontFamily, defaultFontSize, ReadThemePalette());
     }
@@ -256,7 +272,6 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
             columnCount = Math.Max(columnCount, endColumn);
         }
         if (clipped) package.Warnings.Add($"每张工作表显示前 {MaxRows} 行、前 {MaxColumns} 列。");
-        if (sheet.Child("drawing") != null) package.Warnings.Add("图表暂未显示。");
         if (conditional.Unsupported) package.Warnings.Add("部分条件格式规则暂未显示。");
         if (formulas != null)
         {
@@ -371,11 +386,36 @@ sealed partial class ExcelPreview(OpenXmlPackage package, bool offerEdits, Excel
     static double ColumnWidth(double value) => Math.Clamp(Math.Floor(value * 7 + 5), 18, ExcelDailyEdit.MaxColumnWidth * 7 + 5);
     static double RowHeight(double value) => Math.Clamp(value * 4 / 3, 12, ExcelDailyEdit.MaxRowHeight * 4d / 3);
 
+    ExcelChartDatum ReadChartCell(XElement cell)
+    {
+        var type = cell.Attr("t");
+        var value = cell.Child("v")?.Value;
+        var styleIndex = cell.Attr("s").Integer();
+        var format = styleIndex >= 0 && styleIndex < styles.Count ? styles[styleIndex].Format : 0;
+        var number = type is null or "n" ? value.Number() : null;
+        var text = type switch
+        {
+            "inlineStr" => RichText(cell.Child("is")),
+            "s" => At(strings, value.Integer(-1)),
+            "b" => value == "1" ? "TRUE" : value == "0" ? "FALSE" : null,
+            "str" => ExcelLocalEdit.DecodeText(value ?? ""),
+            "e" => null,
+            _ => number != null && value != null ? Format(value, format) : value,
+        };
+        return new(number, text is { Length: > 360 } ? text[..360] : text);
+    }
+
     string Format(string value, int id)
     {
         if (id == 0 || value.Number() is not double number) return value;
         var code = customFormats.GetValueOrDefault(id) ?? BuiltIn.GetValueOrDefault(id);
-        if (code is "General" or "@") return value;
+        if (code == null) package.Warnings.Add("部分数字格式超出预览范围，按原始值显示。");
+        return FormatNumber(number, code, value);
+    }
+
+    string FormatNumber(double number, string? code, string value)
+    {
+        if (code is null or "General" or "@") return value;
         var dateFormat = code?.ToLowerInvariant() switch
         {
             "m/d/yy" => "M/d/yy", "d-mmm-yy" => "d-MMM-yy", "d-mmm" => "d-MMM", "mmm-yy" => "MMM-yy",

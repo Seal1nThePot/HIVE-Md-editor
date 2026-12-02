@@ -49,8 +49,8 @@ export function useExcelWorksheetView(
   const model = useMemo(() => makeExcelGrid(sheet, vertical, horizontal, viewport.cells),
     [sheet, vertical, horizontal, viewport.cells]);
   const requests = excelViewportKey(vertical.tracks, horizontal.tracks, view.selection.anchor, view.selection.focus, ...(draftCell ? [draftCell] : []));
-  useEffect(() => viewport.load(requests), [viewport.load, requests]);
-  const viewportFailed = viewport.failed(requests);
+  useEffect(() => { if (!sheet.chartSheet) viewport.load(requests); }, [viewport.load, requests, sheet.chartSheet]);
+  const viewportFailed = !sheet.chartSheet && viewport.failed(requests);
   const visualSettled = !!transition && editor.generation > transition.generation && viewport.loaded(requests);
   useEffect(() => {
     if (visualSettled) setVisualEdit(previous => previous === transition ? null : previous);
